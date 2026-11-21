@@ -38,6 +38,7 @@ export const C04_REQUIRED_TABLES = [
   'language_packs',
   'notification_events',
   'audit_logs',
+  'portal_activity_logs',
   'subscription_plans',
   'clinic_subscriptions',
   'clinic_usage_monthly',

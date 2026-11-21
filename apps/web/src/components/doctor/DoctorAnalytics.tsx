@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -8,22 +8,32 @@ import {
   fetchDoctorAnalytics,
   type DoctorAnalyticsData,
   type DoctorAnalyticsPoint,
+  type DoctorAnalyticsTrendGroups,
 } from '@/lib/api/doctor-analytics';
 
 type GroupBy = 'daily' | 'weekly' | 'monthly';
 type ChartType = 'area' | 'bar' | 'line';
 
 const CONDITION_COLORS = ['#0f766e', '#2563eb', '#d97706', '#dc2626', '#7c3aed'];
-const TREND_SERIES = [
+type TrendValueKey = 'total' | 'new_patients' | 'follow_ups';
+type TrendSeries = ReadonlyArray<{
+  key: TrendValueKey;
+  label: string;
+  color: string;
+}>;
+const CONFIRMED_TREND_SERIES: TrendSeries = [
   { key: 'total', label: 'Total', color: '#0f766e' },
   { key: 'new_patients', label: 'New', color: '#2563eb' },
   { key: 'follow_ups', label: 'Follow-up', color: '#d97706' },
 ] as const;
+const VISITED_TREND_SERIES: TrendSeries = [
+  { key: 'total', label: 'Total', color: '#7c3aed' },
+  { key: 'new_patients', label: 'New', color: '#0284c7' },
+  { key: 'follow_ups', label: 'Follow-up', color: '#db2777' },
+] as const;
 
 export function DoctorAnalytics() {
   const { clinicRole, me } = useAuth();
-  const [groupBy, setGroupBy] = useState<GroupBy>('daily');
-  const [chartType, setChartType] = useState<ChartType>('area');
   const [reloadKey, setReloadKey] = useState(0);
   const [loadState, setLoadState] = useState<
     | { status: 'loading' }
@@ -66,10 +76,6 @@ export function DoctorAnalytics() {
     loadState.doctorId === doctorId
       ? loadState.data
       : null;
-  const data = analytics?.trends[groupBy] ?? [];
-  const hasTrendData = data.some(
-    (point) => point.total > 0 || point.new_patients > 0 || point.follow_ups > 0,
-  );
   const topConditions = useMemo(
     () =>
       (analytics?.top_conditions ?? [])
@@ -140,53 +146,34 @@ export function DoctorAnalytics() {
           {/* Stats */}
           <div className="portal-stat-grid mb-5 gap-[14px]">
             <StatCard
-              label="Total This Month"
+              label="Confirmed This Month"
               value={totalThisMonth}
-              sub="confirmed appointments"
+              sub="appointments currently confirmed"
             />
-            <StatCard label="New Patients" value={totalNew} sub="confirmed appointments" />
-            <StatCard label="Avg Per Day" value={avgPerDay} sub="confirmed appointments" />
-            <StatCard label="Follow-ups" value={followUps} sub="confirmed appointments" />
+            <StatCard label="New Confirmed" value={totalNew} sub="new-patient appointments" />
+            <StatCard label="Avg Confirmed / Day" value={avgPerDay} sub="active appointment days" />
+            <StatCard label="Confirmed Follow-ups" value={followUps} sub="follow-up appointments" />
           </div>
 
-          {/* Trend Chart */}
-          <div className="mb-5 rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="text-base font-extrabold text-slate-900">Appointment Trends</p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Confirmed and completed appointments over time
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <FilterBox
-                  options={['daily', 'weekly', 'monthly'] as const}
-                  value={groupBy}
-                  onChange={setGroupBy}
-                />
-                <FilterBox
-                  options={['area', 'bar', 'line'] as const}
-                  value={chartType}
-                  onChange={setChartType}
-                />
-              </div>
-            </div>
-            <div className="min-h-[280px]">
-              {hasTrendData ? (
-                chartType === 'bar' ? (
-                  <BarChart data={data} />
-                ) : (
-                  <LineAreaChart data={data} filled={chartType === 'area'} />
-                )
-              ) : (
-                <EmptyPanel message="No confirmed or completed appointment trend data is available yet." />
-              )}
-            </div>
-            <div className="mt-[10px] flex flex-wrap justify-center gap-[14px]">
-              {TREND_SERIES.map((series) => (
-                <LegendDot key={series.key} color={series.color} label={series.label} />
-              ))}
-            </div>
+          <div className="mb-5 space-y-5">
+            <TrendCard
+              chartId="confirmed-trend-chart"
+              statusLabel="Confirmed"
+              title="Confirmed Appointment Trend"
+              description="Appointments currently confirmed, grouped by their scheduled date."
+              trends={analytics.trends.confirmed}
+              series={CONFIRMED_TREND_SERIES}
+              accentClass="border-t-teal-600"
+            />
+            <TrendCard
+              chartId="visited-trend-chart"
+              statusLabel="Visited"
+              title="Visited Appointment Trend"
+              description="Completed appointments marked as visited, grouped by their scheduled date."
+              trends={analytics.trends.visited}
+              series={VISITED_TREND_SERIES}
+              accentClass="border-t-violet-600"
+            />
           </div>
 
           {/* Bottom Grid */}
@@ -196,9 +183,14 @@ export function DoctorAnalytics() {
           >
             {/* Top Conditions */}
             <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
-              <p className="mb-4 flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
-                ◉ Top Conditions
-              </p>
+              <div className="mb-4">
+                <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
+                  ◉ Top Conditions
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Based on reasons for appointments currently confirmed.
+                </p>
+              </div>
               <div className="grid min-w-0 gap-4 sm:grid-cols-[150px_minmax(0,1fr)] sm:items-center">
                 <div
                   className="mx-auto h-[150px] w-[150px] rounded-full"
@@ -223,7 +215,9 @@ export function DoctorAnalytics() {
                       </div>
                     ))
                   ) : (
-                    <p className="text-sm text-slate-500">No diagnosed conditions recorded yet.</p>
+                    <p className="text-sm text-slate-500">
+                      No appointment reasons are recorded for confirmed appointments yet.
+                    </p>
                   )}
                 </div>
               </div>
@@ -238,11 +232,16 @@ export function DoctorAnalytics() {
             </div>
           </div>
 
-          {/* Monthly Summary Table */}
+          {/* Confirmed Monthly Summary Table */}
           <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="mb-4 flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
-              Monthly Summary
-            </p>
+            <div className="mb-4">
+              <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
+                Confirmed Monthly Summary
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Confirmed appointments only, matching the current-month cards above.
+              </p>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse">
                 <thead>
@@ -251,16 +250,16 @@ export function DoctorAnalytics() {
                       Month
                     </th>
                     <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      Total Patients
+                      Confirmed Appointments
                     </th>
                     <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      New Patients
+                      New Confirmed
                     </th>
                     <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      Follow-ups
+                      Confirmed Follow-ups
                     </th>
                     <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      Avg / Day
+                      Avg Confirmed / Day
                     </th>
                   </tr>
                 </thead>
@@ -286,7 +285,7 @@ export function DoctorAnalytics() {
                   ) : (
                     <tr>
                       <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
-                        No appointment data is available for the last six months.
+                        No confirmed appointment data is available for the last six months.
                       </td>
                     </tr>
                   )}
@@ -302,6 +301,93 @@ export function DoctorAnalytics() {
 
 /* ─── Sub-components ─── */
 
+function TrendCard({
+  chartId,
+  statusLabel,
+  title,
+  description,
+  trends,
+  series,
+  accentClass,
+}: {
+  chartId: string;
+  statusLabel: 'Confirmed' | 'Visited';
+  title: string;
+  description: string;
+  trends: DoctorAnalyticsTrendGroups;
+  series: TrendSeries;
+  accentClass: string;
+}) {
+  const [groupBy, setGroupBy] = useState<GroupBy>('daily');
+  const [chartType, setChartType] = useState<ChartType>('area');
+  const data = trends[groupBy];
+  const hasData = data.some(
+    (point) => point.total > 0 || point.new_patients > 0 || point.follow_ups > 0,
+  );
+  const statusSlug = statusLabel.toLowerCase();
+  const accentColor = series[0]?.color ?? '#0f766e';
+
+  return (
+    <section
+      data-testid={`${statusSlug}-trend-card`}
+      className={`rounded-[22px] border border-t-4 border-slate-200 bg-white p-5 shadow-sm ${accentClass}`}
+    >
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-extrabold text-slate-900">{title}</h2>
+            <span
+              className="rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide"
+              style={{ color: accentColor, backgroundColor: `${accentColor}14` }}
+            >
+              {statusLabel} only
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">{description}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <FilterBox
+            ariaLabel={`${statusLabel} trend range`}
+            options={['daily', 'weekly', 'monthly'] as const}
+            value={groupBy}
+            onChange={setGroupBy}
+          />
+          <FilterBox
+            ariaLabel={`${statusLabel} chart type`}
+            options={['area', 'bar', 'line'] as const}
+            value={chartType}
+            onChange={setChartType}
+          />
+        </div>
+      </div>
+      <div className="min-h-[280px]">
+        {hasData ? (
+          chartType === 'bar' ? (
+            <BarChart chartId={chartId} statusLabel={statusLabel} data={data} series={series} />
+          ) : (
+            <LineAreaChart
+              chartId={chartId}
+              statusLabel={statusLabel}
+              data={data}
+              filled={chartType === 'area'}
+              series={series}
+            />
+          )
+        ) : (
+          <EmptyPanel
+            message={`No ${statusLabel.toLowerCase()} appointment trend data is available yet.`}
+          />
+        )}
+      </div>
+      <div className="mt-[10px] flex flex-wrap justify-center gap-[14px]">
+        {series.map((item) => (
+          <LegendDot key={item.key} color={item.color} label={item.label} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function StatCard({ label, value, sub }: { label: string; value: number; sub: string }) {
   return (
     <div className="rounded-[22px] border border-slate-200 bg-white px-5 py-[18px] shadow-sm">
@@ -313,20 +399,27 @@ function StatCard({ label, value, sub }: { label: string; value: number; sub: st
 }
 
 function FilterBox<T extends string>({
+  ariaLabel,
   options,
   value,
   onChange,
 }: {
+  ariaLabel: string;
   options: readonly T[];
   value: T;
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="flex gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
+    >
       {options.map((opt) => (
         <button
           key={opt}
           type="button"
+          aria-pressed={value === opt}
           onClick={() => onChange(opt)}
           className={`rounded-[10px] border px-[13px] py-[7px] text-[13px] font-bold transition-colors ${
             value === opt
@@ -341,100 +434,377 @@ function FilterBox<T extends string>({
   );
 }
 
-function BarChart({ data }: { data: DoctorAnalyticsPoint[] }) {
-  const max = Math.max(...data.map((d) => d.total), 1);
-  const height = (value: number) => (value > 0 ? Math.max(8, (value / max) * 205) : 0);
+type CountScale = { max: number; ticks: number[] };
+
+function buildCountScale(values: number[]): CountScale {
+  const maximum = Math.max(0, ...values.filter(Number.isFinite));
+  if (maximum <= 1) return { max: 1, ticks: [0, 1] };
+
+  const roughStep = maximum / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const normalized = roughStep / magnitude;
+  const multiplier = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  const step = Math.max(1, Math.ceil(multiplier * magnitude));
+  const max = Math.ceil(maximum / step) * step;
+  return {
+    max,
+    ticks: Array.from({ length: Math.round(max / step) + 1 }, (_, index) => index * step),
+  };
+}
+
+function trendScale(data: DoctorAnalyticsPoint[], series: TrendSeries): CountScale {
+  return buildCountScale(data.flatMap((point) => series.map((item) => point[item.key])));
+}
+
+function periodXPercent(index: number, length: number): number {
+  return ((index + 0.5) / Math.max(length, 1)) * 100;
+}
+
+function CountChartFrame({
+  ariaLabel,
+  testId,
+  scale,
+  labels,
+  compact = false,
+  children,
+}: {
+  ariaLabel: string;
+  testId: string;
+  scale: CountScale;
+  labels: string[];
+  compact?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex h-[235px] items-end gap-3 border-b border-slate-100 px-1.5 pt-5">
-      {data.map((d) => {
-        return (
-          <div
-            key={d.period_start}
-            className="flex min-w-0 flex-1 flex-col items-center justify-end gap-2"
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      data-testid={testId}
+      className={`grid min-w-0 grid-cols-[2.25rem_minmax(0,1fr)] gap-x-2 ${
+        compact ? 'grid-rows-[180px_auto]' : 'grid-rows-[220px_auto]'
+      }`}
+    >
+      <div className="relative" aria-label="Count axis">
+        <span className="absolute -top-5 right-0 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">
+          Count
+        </span>
+        {scale.ticks.map((tick) => {
+          const isMinimum = tick === 0;
+          const isMaximum = tick === scale.max;
+          return (
+            <span
+              key={tick}
+              data-axis-value={tick}
+              className="absolute right-0 text-[11px] tabular-nums text-slate-500"
+              style={{
+                top: `${100 - (tick / scale.max) * 100}%`,
+                transform: isMinimum
+                  ? 'translateY(-100%)'
+                  : isMaximum
+                    ? 'translateY(0)'
+                    : 'translateY(-50%)',
+              }}
+            >
+              {tick}
+            </span>
+          );
+        })}
+      </div>
+      <div className="relative min-w-0 border-b border-slate-200">
+        {scale.ticks.map((tick) => (
+          <span
+            key={tick}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 border-t border-slate-100"
+            style={{ top: `${100 - (tick / scale.max) * 100}%` }}
+          />
+        ))}
+        {children}
+      </div>
+      <div className="col-start-2 flex min-w-0 gap-1 pt-2">
+        {labels.map((label, index) => (
+          <span
+            key={`${label}-${index}`}
+            title={label}
+            className="min-w-0 flex-1 truncate text-center text-[11px] text-slate-500"
           >
-            <div className="flex h-[205px] w-full max-w-[72px] items-end justify-center gap-1">
-              {TREND_SERIES.map((series) => (
-                <div
-                  key={series.key}
-                  className="min-w-0 flex-1 rounded-t-[5px]"
-                  style={{ height: height(d[series.key]), background: series.color }}
-                  title={`${d.label}: ${series.label} ${d[series.key]}`}
-                />
-              ))}
-            </div>
-            <span className="text-center text-[11px] text-slate-400">{d.label}</span>
-          </div>
-        );
-      })}
+            {label}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
 
-function LineAreaChart({ data, filled }: { data: DoctorAnalyticsPoint[]; filled: boolean }) {
-  const max = Math.max(...data.map((d) => d.total), 1);
-  const seriesPoints = TREND_SERIES.map((series) => ({
-    ...series,
-    points: data.map((d, i) => {
-      const value = d[series.key];
-      const x = data.length === 1 ? 40 : 40 + i * (520 / (data.length - 1));
-      const y = 220 - (value / max) * 180;
-      return { x, y, value, d };
+function TrendInteractionLayer({
+  chartId,
+  statusLabel,
+  data,
+  scale,
+  accentColor,
+  activeIndex,
+  setActiveIndex,
+}: {
+  chartId: string;
+  statusLabel: string;
+  data: DoctorAnalyticsPoint[];
+  scale: CountScale;
+  accentColor: string;
+  activeIndex: number | null;
+  setActiveIndex: (index: number | null) => void;
+}) {
+  const active = activeIndex === null ? null : data[activeIndex];
+  const activeX = activeIndex === null ? 50 : periodXPercent(activeIndex, data.length);
+  const activeY = active ? 100 - (active.total / scale.max) * 100 : 50;
+  const placeBelow = activeY < 32;
+
+  return (
+    <>
+      <div className="absolute inset-0 z-10 flex">
+        {data.map((point, index) => {
+          const tooltipId = `${chartId}-tooltip-${point.period_start}`;
+          const description = `${point.label}: Total ${point.total}, New ${point.new_patients}, Follow-up ${point.follow_ups}`;
+          return (
+            <button
+              key={point.period_start}
+              type="button"
+              data-testid={`${chartId}-period-${point.period_start}`}
+              aria-label={`Show ${statusLabel.toLowerCase()} values for ${description}`}
+              aria-expanded={activeIndex === index}
+              aria-describedby={activeIndex === index ? tooltipId : undefined}
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseLeave={(event) => {
+                if (document.activeElement !== event.currentTarget) setActiveIndex(null);
+              }}
+              onFocus={() => setActiveIndex(index)}
+              onBlur={() => setActiveIndex(null)}
+              onClick={() => setActiveIndex(activeIndex === index ? null : index)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  setActiveIndex(null);
+                  event.currentTarget.blur();
+                }
+              }}
+              className="group relative h-full min-w-0 flex-1 cursor-crosshair appearance-none border-0 bg-transparent p-0 focus-visible:outline-none"
+            >
+              <span
+                className="pointer-events-none absolute inset-y-0 left-1/2 border-l-2 opacity-0 transition-opacity group-focus-visible:opacity-60"
+                style={{ borderColor: accentColor }}
+              />
+              <span className="sr-only">{description}</span>
+            </button>
+          );
+        })}
+      </div>
+      {active ? (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 z-[5] border-l border-dashed border-slate-400"
+            style={{ left: `${activeX}%` }}
+          />
+          <div
+            id={`${chartId}-tooltip-${active.period_start}`}
+            role="tooltip"
+            className="pointer-events-none absolute z-20 w-[176px] rounded-xl bg-slate-900 px-3 py-2 text-xs text-white shadow-xl"
+            style={{
+              left: `clamp(88px, ${activeX}%, calc(100% - 88px))`,
+              top: `${placeBelow ? activeY + 5 : activeY - 5}%`,
+              transform: `translate(-50%, ${placeBelow ? '0' : '-100%'})`,
+            }}
+          >
+            <p className="mb-1 font-extrabold">{active.label}</p>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-slate-200">
+              <span>Total</span>
+              <strong className="text-right text-white">{active.total}</strong>
+              <span>New</span>
+              <strong className="text-right text-white">{active.new_patients}</strong>
+              <span>Follow-up</span>
+              <strong className="text-right text-white">{active.follow_ups}</strong>
+            </div>
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function TrendAccessibleSummary({
+  data,
+  statusLabel,
+}: {
+  data: DoctorAnalyticsPoint[];
+  statusLabel: string;
+}) {
+  return (
+    <ul className="sr-only" aria-label={`${statusLabel} appointment trend values`}>
+      {data.map((point) => (
+        <li key={point.period_start}>
+          {point.label}: Total {point.total}, New {point.new_patients}, Follow-up {point.follow_ups}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function BarChart({
+  chartId,
+  statusLabel,
+  data,
+  series,
+}: {
+  chartId: string;
+  statusLabel: string;
+  data: DoctorAnalyticsPoint[];
+  series: TrendSeries;
+}) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const scale = trendScale(data, series);
+  const accentColor = series[0]?.color ?? '#0f766e';
+
+  useEffect(() => setActiveIndex(null), [data]);
+
+  return (
+    <>
+      <CountChartFrame
+        ariaLabel={`${statusLabel} appointment trend chart`}
+        testId={chartId}
+        scale={scale}
+        labels={data.map((point) => point.label)}
+      >
+        <div className="pointer-events-none absolute inset-0 flex items-end">
+          {data.map((point) => (
+            <div
+              key={point.period_start}
+              className="flex h-full min-w-0 flex-1 items-end justify-center gap-1 px-1"
+            >
+              {series.map((item) => {
+                const value = point[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    className="min-w-[3px] max-w-[18px] flex-1 rounded-t-[5px]"
+                    style={{
+                      height: value > 0 ? `${Math.max(3, (value / scale.max) * 100)}%` : '2px',
+                      background: item.color,
+                      opacity: value > 0 ? 1 : 0.35,
+                    }}
+                    title={`${point.label}: ${item.label} ${value}`}
+                  />
+                );
+              })}
+            </div>
+          ))}
+        </div>
+        <TrendInteractionLayer
+          chartId={chartId}
+          statusLabel={statusLabel}
+          data={data}
+          scale={scale}
+          accentColor={accentColor}
+          activeIndex={activeIndex}
+          setActiveIndex={setActiveIndex}
+        />
+      </CountChartFrame>
+      <TrendAccessibleSummary data={data} statusLabel={statusLabel} />
+    </>
+  );
+}
+
+function LineAreaChart({
+  chartId,
+  statusLabel,
+  data,
+  filled,
+  series,
+}: {
+  chartId: string;
+  statusLabel: string;
+  data: DoctorAnalyticsPoint[];
+  filled: boolean;
+  series: TrendSeries;
+}) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const scale = trendScale(data, series);
+  const accentColor = series[0]?.color ?? '#0f766e';
+  const seriesPoints = series.map((item) => ({
+    ...item,
+    points: data.map((point, index) => {
+      const value = point[item.key];
+      const x = periodXPercent(index, data.length) * 10;
+      const y = 214 - (value / scale.max) * 208;
+      return { x, y, value, point };
     }),
   }));
   const totalPoints = seriesPoints[0]?.points ?? [];
   const totalLine = totalPoints.map((point) => `${point.x},${point.y}`).join(' ');
 
+  useEffect(() => setActiveIndex(null), [data, filled]);
+
   return (
-    <svg
-      viewBox="0 0 600 260"
-      role="img"
-      aria-label="Patient trend chart"
-      className="h-[260px] w-full"
-    >
-      <line x1="40" y1="40" x2="560" y2="40" stroke="#f1f5f9" strokeWidth="1" />
-      <line x1="40" y1="100" x2="560" y2="100" stroke="#f1f5f9" strokeWidth="1" />
-      <line x1="40" y1="160" x2="560" y2="160" stroke="#f1f5f9" strokeWidth="1" />
-      <line x1="40" y1="220" x2="560" y2="220" stroke="#f1f5f9" strokeWidth="1" />
-      {filled && <polygon points={`40,220 ${totalLine} 560,220`} fill="rgba(15,118,110,0.12)" />}
-      {seriesPoints.map((series) => (
-        <polyline
-          key={series.key}
-          points={series.points.map((point) => `${point.x},${point.y}`).join(' ')}
-          fill="none"
-          stroke={series.color}
-          strokeWidth={series.key === 'total' ? 4 : 3}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ))}
-      {seriesPoints.flatMap((series) =>
-        series.points.map((point) => (
-          <circle
-            key={`${series.key}-${point.d.period_start}`}
-            cx={point.x}
-            cy={point.y}
-            r={series.key === 'total' ? 5 : 4}
-            fill={series.color}
-          >
-            <title>
-              {point.d.label}: {series.label} {point.value}
-            </title>
-          </circle>
-        )),
-      )}
-      {totalPoints.map((point) => (
-        <text
-          key={`label-${point.d.period_start}`}
-          x={point.x}
-          y="245"
-          textAnchor="middle"
-          fill="#94a3b8"
-          fontSize="12"
+    <>
+      <CountChartFrame
+        ariaLabel={`${statusLabel} appointment trend chart`}
+        testId={chartId}
+        scale={scale}
+        labels={data.map((point) => point.label)}
+      >
+        <svg
+          viewBox="0 0 1000 220"
+          aria-hidden="true"
+          focusable="false"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
         >
-          {point.d.label}
-        </text>
-      ))}
-    </svg>
+          {filled && totalPoints.length ? (
+            <polygon
+              points={`${totalPoints[0]!.x},214 ${totalLine} ${totalPoints.at(-1)!.x},214`}
+              fill={`${accentColor}1f`}
+            />
+          ) : null}
+          {seriesPoints.map((series) => (
+            <polyline
+              key={series.key}
+              points={series.points.map((point) => `${point.x},${point.y}`).join(' ')}
+              fill="none"
+              stroke={series.color}
+              strokeWidth={series.key === 'total' ? 4 : 3}
+              vectorEffect="non-scaling-stroke"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+          {seriesPoints.flatMap((series) =>
+            series.points.map((point) => (
+              <circle
+                key={`${series.key}-${point.point.period_start}`}
+                cx={point.x}
+                cy={point.y}
+                r={series.key === 'total' ? 6 : 5}
+                fill={series.color}
+                stroke="white"
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              >
+                <title>
+                  {point.point.label}: {series.label} {point.value}
+                </title>
+              </circle>
+            )),
+          )}
+        </svg>
+        <TrendInteractionLayer
+          chartId={chartId}
+          statusLabel={statusLabel}
+          data={data}
+          scale={scale}
+          accentColor={accentColor}
+          activeIndex={activeIndex}
+          setActiveIndex={setActiveIndex}
+        />
+      </CountChartFrame>
+      <TrendAccessibleSummary data={data} statusLabel={statusLabel} />
+    </>
   );
 }
 
@@ -451,27 +821,88 @@ function LegendDot({ color, label }: { color: string; label: string }) {
 }
 
 function AgeDistribution({ data }: { data: Array<{ label: string; count: number }> }) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+
+  useEffect(() => setActiveIndex(null), [data]);
+
   if (!data.some((item) => item.count > 0)) {
     return <EmptyPanel message="No patient age data is available yet." compact />;
   }
-  const max = Math.max(...data.map((item) => item.count), 1);
+  const scale = buildCountScale(data.map((item) => item.count));
+  const active = activeIndex === null ? null : data[activeIndex];
+  const activeX = activeIndex === null ? 50 : periodXPercent(activeIndex, data.length);
+  const activeY = active ? 100 - (active.count / scale.max) * 100 : 50;
+  const placeBelow = activeY < 32;
+
   return (
-    <div className="flex h-[210px] items-end gap-2">
-      {data.map(({ label, count }, idx) => (
+    <CountChartFrame
+      ariaLabel="Patient age distribution"
+      testId="age-distribution-chart"
+      scale={scale}
+      labels={data.map((item) => item.label)}
+      compact
+    >
+      <div className="absolute inset-0 z-10 flex">
+        {data.map(({ label, count }, index) => {
+          const description = `Age ${label}: ${count} patients`;
+          return (
+            <button
+              key={label}
+              type="button"
+              data-testid={`age-group-${index}`}
+              aria-label={description}
+              aria-expanded={activeIndex === index}
+              aria-describedby={activeIndex === index ? `age-tooltip-${index}` : undefined}
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseLeave={(event) => {
+                if (document.activeElement !== event.currentTarget) setActiveIndex(null);
+              }}
+              onFocus={() => setActiveIndex(index)}
+              onBlur={() => setActiveIndex(null)}
+              onClick={() => setActiveIndex(activeIndex === index ? null : index)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  setActiveIndex(null);
+                  event.currentTarget.blur();
+                }
+              }}
+              className="group relative flex h-full min-w-0 flex-1 appearance-none items-end justify-center border-0 bg-transparent px-1 focus-visible:outline-none"
+            >
+              <span className="pointer-events-none absolute inset-y-0 left-1/2 border-l-2 border-amber-600 opacity-0 group-focus-visible:opacity-40" />
+              <span
+                className={`pointer-events-none relative w-full max-w-[34px] rounded-t-[5px] ${
+                  index % 2 === 0 ? 'bg-amber-600' : 'bg-amber-400'
+                }`}
+                style={{
+                  height: count > 0 ? `${Math.max(3, (count / scale.max) * 100)}%` : '2px',
+                  opacity: count > 0 ? 1 : 0.35,
+                }}
+                title={`${label}: ${count}`}
+              >
+                <span className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 text-xs font-extrabold tabular-nums text-slate-700">
+                  {count}
+                </span>
+              </span>
+              <span className="sr-only">{description}</span>
+            </button>
+          );
+        })}
+      </div>
+      {active ? (
         <div
-          key={label}
-          className="flex flex-1 flex-col items-center justify-end gap-1.5"
-          style={{ height: '100%' }}
+          id={`age-tooltip-${activeIndex}`}
+          role="tooltip"
+          className="pointer-events-none absolute z-20 w-[136px] rounded-xl bg-slate-900 px-3 py-2 text-center text-xs font-bold text-white shadow-xl"
+          style={{
+            left: `clamp(68px, ${activeX}%, calc(100% - 68px))`,
+            top: `${placeBelow ? activeY + 6 : activeY - 6}%`,
+            transform: `translate(-50%, ${placeBelow ? '0' : '-100%'})`,
+          }}
         >
-          <div
-            className={`w-full max-w-[34px] rounded-t-[5px] ${idx % 2 === 0 ? 'bg-amber-600' : 'bg-amber-400'}`}
-            style={{ height: count > 0 ? `${Math.max(8, (count / max) * 180)}px` : 0 }}
-            title={`${label}: ${count}`}
-          />
-          <span className="text-[11px] text-slate-400">{label}</span>
+          {active.label}: {active.count} patients
         </div>
-      ))}
-    </div>
+      ) : null}
+    </CountChartFrame>
   );
 }
 

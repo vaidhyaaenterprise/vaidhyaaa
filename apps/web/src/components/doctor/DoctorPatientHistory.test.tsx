@@ -8,11 +8,19 @@ import {
   type PatientHistoryItemApiRow,
 } from '@/lib/api/clinic-clinical';
 import { updateAppointmentStatus } from '@/lib/api/appointments';
+import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
+import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 
 let effectiveRole: 'admin' | 'doctor' = 'admin';
+let clinicRole: {
+  clinic_id: string;
+  role: 'clinic_admin' | 'doctor';
+  doctor_id: string | null;
+  active: boolean;
+} | null = null;
 
 vi.mock('@/components/auth/AuthProvider', () => ({
-  useAuth: () => ({ effectiveRole }),
+  useAuth: () => ({ effectiveRole, clinicRole }),
 }));
 
 vi.mock('@/hooks/useActiveClinicId', () => ({
@@ -24,15 +32,24 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
 }));
 
 vi.mock('@/lib/api/appointments', () => ({ updateAppointmentStatus: vi.fn() }));
+vi.mock('@/lib/api/doctor-activity', () => ({
+  recordDoctorPortalEvent: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@/lib/api/clinic-activity', () => ({
+  recordAdminPortalEvent: vi.fn().mockResolvedValue(undefined),
+}));
 
 const mockedSearchPatientHistory = vi.mocked(searchPatientHistory);
 const mockedUpdateAppointmentStatus = vi.mocked(updateAppointmentStatus);
 
 beforeEach(() => {
   effectiveRole = 'admin';
+  clinicRole = null;
   vi.clearAllMocks();
   mockedSearchPatientHistory.mockReset();
   mockedUpdateAppointmentStatus.mockReset();
+  vi.mocked(recordAdminPortalEvent).mockReset().mockResolvedValue(undefined);
+  vi.mocked(recordDoctorPortalEvent).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(cleanup);
@@ -195,6 +212,43 @@ function historyRow(dialog: HTMLElement, text: string) {
   return within(dialog).getByText(text).closest('tr')!;
 }
 
+describe('Patient history activity tracking', () => {
+  it('records the actual patient only when a clinic admin opens history details', async () => {
+    clinicRole = { clinic_id: 'clinic-1', role: 'clinic_admin', doctor_id: null, active: true };
+    mockedSearchPatientHistory.mockResolvedValue([patient]);
+    render(<DoctorPatientHistory />);
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: patient.phone } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search History' }));
+    const open = await screen.findByRole('button', { name: /View details/ });
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(recordAdminPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'patient_history_viewed',
+      target_id: patient.id,
+    });
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(recordAdminPortalEvent).toHaveBeenCalledOnce();
+  });
+
+  it('keeps history details available if admin activity tracking fails', async () => {
+    clinicRole = { clinic_id: 'clinic-1', role: 'clinic_admin', doctor_id: null, active: true };
+    vi.mocked(recordAdminPortalEvent).mockRejectedValueOnce(new Error('logging unavailable'));
+    const dialog = await searchAndOpen();
+    expect(within(dialog).getByText('First reason')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not invent an admin identity from an admin-looking effective role alone', async () => {
+    await searchAndOpen();
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
+  });
+});
+
 describe('Patient history appointment status editing', () => {
   it('edits only the selected status, saves it, and retains the change when reopening history', async () => {
     mockedUpdateAppointmentStatus.mockResolvedValue({
@@ -243,6 +297,22 @@ describe('Patient history appointment status editing', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Cancel editing status' }));
     expect(within(row).getByText('Confirmed')).toBeInTheDocument();
     expect(mockedUpdateAppointmentStatus).toHaveBeenCalledOnce();
+  });
+
+  it('focuses the status selector and lets Escape cancel editing before closing details', async () => {
+    const dialog = await searchAndOpen();
+    const row = historyRow(dialog, 'First reason');
+    fireEvent.click(within(row).getByRole('button', { name: /Edit appointment status/ }));
+    const select = within(row).getByRole('combobox');
+    expect(select).toHaveFocus();
+    expect(within(row).getByRole('button', { name: 'Save appointment status' })).toBeDisabled();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(within(row).queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockedUpdateAppointmentStatus).not.toHaveBeenCalled();
   });
 
   it('uses the appointment ID for a linked visit, updates both rows and preserves clinical notes', async () => {
@@ -306,8 +376,72 @@ describe('Patient history appointment status editing', () => {
     expect(screen.getByText(/Last visited:/)).toBeInTheDocument();
   });
 
-  it('keeps history read-only for doctors', async () => {
+  it("lets a doctor edit every owned appointment record but not another doctor's record", async () => {
     effectiveRole = 'doctor';
+    clinicRole = {
+      clinic_id: 'clinic-1',
+      role: 'doctor',
+      doctor_id: 'doctor-1',
+      active: true,
+    };
+    mockedUpdateAppointmentStatus.mockResolvedValue({
+      appointment: { id: appointment.id, status: 'cancelled' },
+    });
+    const dialog = await searchAndOpen([
+      ...patient.history,
+      {
+        ...appointment,
+        id: 'appointment-3',
+        doctor_id: 'doctor-2',
+        doctor_name: 'Dr. Other',
+        reason_for_visit: 'Other doctor reason',
+      },
+    ]);
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'patient_history_viewed',
+      target_id: patient.id,
+    });
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
+    const ownRows = [historyRow(dialog, 'First reason'), historyRow(dialog, 'Second reason')];
+    for (const row of ownRows) {
+      expect(
+        within(row).getByRole('button', { name: /Edit appointment status/ }),
+      ).toBeInTheDocument();
+    }
+    expect(
+      within(historyRow(dialog, 'Other doctor reason')).queryByRole('button', {
+        name: /Edit appointment status/,
+      }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(ownRows[0]!).getByRole('button', { name: /Edit appointment status/ }));
+    const select = within(ownRows[0]!).getByRole('combobox');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Confirmed', 'Cancelled', 'No show', 'Visited']);
+    fireEvent.change(select, { target: { value: 'cancelled' } });
+    fireEvent.click(within(ownRows[0]!).getByRole('button', { name: 'Save appointment status' }));
+    await waitFor(() =>
+      expect(mockedUpdateAppointmentStatus).toHaveBeenCalledWith(
+        'clinic-1',
+        appointment.id,
+        'cancelled',
+      ),
+    );
+    expect(await within(ownRows[0]!).findByText('Cancelled')).toBeInTheDocument();
+    expect(within(ownRows[1]!).getByText('Confirmed')).toBeInTheDocument();
+  });
+
+  it('keeps status editing unavailable when a doctor login is not linked to a doctor', async () => {
+    effectiveRole = 'doctor';
+    clinicRole = {
+      clinic_id: 'clinic-1',
+      role: 'doctor',
+      doctor_id: null,
+      active: true,
+    };
     const dialog = await searchAndOpen();
     expect(
       within(dialog).queryByRole('button', { name: /Edit appointment status/ }),

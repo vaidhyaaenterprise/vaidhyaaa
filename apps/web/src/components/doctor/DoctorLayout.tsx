@@ -1,6 +1,14 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+  type ReactNode,
+} from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -11,7 +19,8 @@ import {
   fetchServices,
   type DoctorApiRow,
 } from '@/lib/api/clinic-clinical';
-import { clearDevAuthProfile } from '@/lib/dev-auth/storage';
+import { clearDevAuthProfile, getAuthSessionVersion } from '@/lib/dev-auth/storage';
+import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
 
 import {
   DOCTOR_NAV_ITEMS,
@@ -49,6 +58,23 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
   const [patientCount, setPatientCount] = useState(0);
   const clinicId = clinicRole?.clinic_id ?? null;
   const doctorId = clinicRole?.active && clinicRole.role === 'doctor' ? clinicRole.doctor_id : null;
+  const lastLoggedPage = useRef<string | null>(null);
+  const loggingOut = useRef(false);
+  useEffect(() => {
+    if (!clinicId || !doctorId) {
+      lastLoggedPage.current = null;
+      return;
+    }
+    const key = `${me?.user.id ?? ''}:${clinicId}:${doctorId}:${activeSection}`;
+    if (lastLoggedPage.current === key) return;
+    lastLoggedPage.current = key;
+    void recordDoctorPortalEvent(clinicId, {
+      event: 'portal_page_viewed',
+      page: activeSection,
+    }).catch(() => {
+      // A logging failure must not prevent access to the doctor's workspace.
+    });
+  }, [activeSection, clinicId, doctorId, me?.user.id]);
   const [doctorProfile, setDoctorProfile] = useState<{
     clinicId: string;
     doctorId: string;
@@ -132,9 +158,32 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
   const serviceLabel = serviceNames.length > 1 ? 'Services' : 'Service';
 
   async function handleLogout() {
-    clearDevAuthProfile();
-    await refresh();
-    router.push('/login');
+    if (loggingOut.current) return;
+    loggingOut.current = true;
+    const sessionVersion = getAuthSessionVersion();
+    try {
+      if (clinicId && doctorId) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 1500);
+        try {
+          await recordDoctorPortalEvent(
+            clinicId,
+            { event: 'portal_signed_out' },
+            controller.signal,
+          );
+        } catch {
+          // Sign-out must remain available even if the logging service is down.
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      if (getAuthSessionVersion() !== sessionVersion) return;
+      clearDevAuthProfile();
+      await refresh();
+      router.push('/login');
+    } finally {
+      loggingOut.current = false;
+    }
   }
 
   return (

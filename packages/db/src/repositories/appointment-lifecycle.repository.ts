@@ -14,6 +14,7 @@ import {
   patientVisits,
 } from '../schema';
 import { ACTIVE_APPOINTMENT_STATUSES } from '../services/slot-capacity';
+import { PortalActivityRepository } from './portal-activity.repository';
 
 function clinicLocalNow(clinicId: string) {
   return sql`(
@@ -53,6 +54,12 @@ export type DoctorMonthlyAnalyticsPoint = DoctorAnalyticsPoint & {
   averagePerDay: number;
 };
 
+export type DoctorAnalyticsTrendSet = {
+  daily: DoctorAnalyticsPoint[];
+  weekly: DoctorAnalyticsPoint[];
+  monthly: DoctorAnalyticsPoint[];
+};
+
 export type DoctorAnalyticsResult = {
   stats: {
     confirmedThisMonth: number;
@@ -61,9 +68,8 @@ export type DoctorAnalyticsResult = {
     averageConfirmedPerDay: number;
   };
   trends: {
-    daily: DoctorAnalyticsPoint[];
-    weekly: DoctorAnalyticsPoint[];
-    monthly: DoctorAnalyticsPoint[];
+    confirmed: DoctorAnalyticsTrendSet;
+    visited: DoctorAnalyticsTrendSet;
   };
   topConditions: Array<{ condition: string; count: number }>;
   ageGroups: Array<{ label: string; count: number }>;
@@ -71,6 +77,7 @@ export type DoctorAnalyticsResult = {
 };
 
 type AnalyticsPeriodRow = {
+  status: 'confirmed' | 'visited';
   period_start: string;
   label: string;
   total: number;
@@ -413,9 +420,12 @@ export class AppointmentLifecycleRepository {
               interval '1 day'
             )::date AS period_start
             FROM bounds AS b
+          ), statuses(status) AS (
+            VALUES ('confirmed'), ('visited')
           ), counts AS (
             SELECT
               a.appointment_start::date AS period_start,
+              a.status::text AS status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
@@ -426,17 +436,20 @@ export class AppointmentLifecycleRepository {
               AND a.status IN ('confirmed', 'visited')
               AND a.appointment_start >= b.today - interval '6 days'
               AND a.appointment_start < b.today + interval '1 day'
-            GROUP BY a.appointment_start::date
+            GROUP BY a.appointment_start::date, a.status
           )
           SELECT
+            s.status,
             p.period_start::text AS period_start,
             to_char(p.period_start, 'DD Mon') AS label,
             coalesce(c.total, 0)::int AS total,
             coalesce(c.new_patients, 0)::int AS new_patients,
             coalesce(c.follow_ups, 0)::int AS follow_ups
           FROM periods AS p
-          LEFT JOIN counts AS c USING (period_start)
-          ORDER BY p.period_start
+          CROSS JOIN statuses AS s
+          LEFT JOIN counts AS c
+            ON c.period_start = p.period_start AND c.status = s.status
+          ORDER BY p.period_start, s.status
         `),
         this.db.execute<AnalyticsPeriodRow>(sql`
           WITH bounds AS (
@@ -450,9 +463,12 @@ export class AppointmentLifecycleRepository {
               interval '1 week'
             )::date AS period_start
             FROM bounds AS b
+          ), statuses(status) AS (
+            VALUES ('confirmed'), ('visited')
           ), counts AS (
             SELECT
               date_trunc('week', a.appointment_start)::date AS period_start,
+              a.status::text AS status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
@@ -463,17 +479,20 @@ export class AppointmentLifecycleRepository {
               AND a.status IN ('confirmed', 'visited')
               AND a.appointment_start >= b.current_week - interval '5 weeks'
               AND a.appointment_start < b.current_week + interval '1 week'
-            GROUP BY date_trunc('week', a.appointment_start)::date
+            GROUP BY date_trunc('week', a.appointment_start)::date, a.status
           )
           SELECT
+            s.status,
             p.period_start::text AS period_start,
             to_char(p.period_start, 'DD Mon') AS label,
             coalesce(c.total, 0)::int AS total,
             coalesce(c.new_patients, 0)::int AS new_patients,
             coalesce(c.follow_ups, 0)::int AS follow_ups
           FROM periods AS p
-          LEFT JOIN counts AS c USING (period_start)
-          ORDER BY p.period_start
+          CROSS JOIN statuses AS s
+          LEFT JOIN counts AS c
+            ON c.period_start = p.period_start AND c.status = s.status
+          ORDER BY p.period_start, s.status
         `),
         this.db.execute<MonthlyAnalyticsPeriodRow>(sql`
           WITH bounds AS (
@@ -487,9 +506,12 @@ export class AppointmentLifecycleRepository {
               interval '1 month'
             )::date AS period_start
             FROM bounds AS b
+          ), statuses(status) AS (
+            VALUES ('confirmed'), ('visited')
           ), counts AS (
             SELECT
               date_trunc('month', a.appointment_start)::date AS period_start,
+              a.status::text AS status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups,
@@ -507,9 +529,10 @@ export class AppointmentLifecycleRepository {
               AND a.status IN ('confirmed', 'visited')
               AND a.appointment_start >= b.current_month - interval '5 months'
               AND a.appointment_start < b.current_month + interval '1 month'
-            GROUP BY date_trunc('month', a.appointment_start)::date
+            GROUP BY date_trunc('month', a.appointment_start)::date, a.status
           )
           SELECT
+            s.status,
             p.period_start::text AS period_start,
             to_char(p.period_start, 'Mon YYYY') AS label,
             coalesce(c.total, 0)::int AS total,
@@ -517,22 +540,24 @@ export class AppointmentLifecycleRepository {
             coalesce(c.follow_ups, 0)::int AS follow_ups,
             coalesce(c.average_per_day, 0)::int AS average_per_day
           FROM periods AS p
-          LEFT JOIN counts AS c USING (period_start)
-          ORDER BY p.period_start
+          CROSS JOIN statuses AS s
+          LEFT JOIN counts AS c
+            ON c.period_start = p.period_start AND c.status = s.status
+          ORDER BY p.period_start, s.status
         `),
         this.db.execute<{ condition: string; count: number }>(sql`
           WITH grouped AS (
             SELECT
-              lower(regexp_replace(btrim(v.diagnosis), '\\s+', ' ', 'g'))
+              lower(regexp_replace(btrim(a.reason_for_visit), '\\s+', ' ', 'g'))
                 AS normalized_condition,
-              min(regexp_replace(btrim(v.diagnosis), '\\s+', ' ', 'g')) AS condition,
+              min(regexp_replace(btrim(a.reason_for_visit), '\\s+', ' ', 'g')) AS condition,
               count(*)::int AS count
-            FROM patient_visits AS v
-            WHERE v.clinic_id = ${clinicId}::uuid
-              AND v.doctor_id = ${doctorId}::uuid
-              AND v.diagnosis IS NOT NULL
-              AND btrim(v.diagnosis) <> ''
-            GROUP BY lower(regexp_replace(btrim(v.diagnosis), '\\s+', ' ', 'g'))
+            FROM appointment_requests AS a
+            WHERE a.clinic_id = ${clinicId}::uuid
+              AND a.doctor_id = ${doctorId}::uuid
+              AND a.status = 'confirmed'
+              AND btrim(a.reason_for_visit) <> ''
+            GROUP BY lower(regexp_replace(btrim(a.reason_for_visit), '\\s+', ' ', 'g'))
           )
           SELECT condition, count
           FROM grouped
@@ -588,10 +613,14 @@ export class AppointmentLifecycleRepository {
       ]);
 
     const stats = statsRows[0];
-    const monthlySummary = monthlyRows.map((row) => ({
-      ...mapAnalyticsPoint(row),
-      averagePerDay: Number(row.average_per_day),
-    }));
+    const pointsForStatus = (rows: AnalyticsPeriodRow[], status: AnalyticsPeriodRow['status']) =>
+      rows.filter((row) => row.status === status).map(mapAnalyticsPoint);
+    const monthlySummary = monthlyRows
+      .filter((row) => row.status === 'confirmed')
+      .map((row) => ({
+        ...mapAnalyticsPoint(row),
+        averagePerDay: Number(row.average_per_day),
+      }));
 
     return {
       stats: {
@@ -601,9 +630,16 @@ export class AppointmentLifecycleRepository {
         averageConfirmedPerDay: Number(stats?.average_confirmed_per_day ?? 0),
       },
       trends: {
-        daily: dailyRows.map(mapAnalyticsPoint),
-        weekly: weeklyRows.map(mapAnalyticsPoint),
-        monthly: monthlySummary.map(({ averagePerDay: _averagePerDay, ...row }) => row),
+        confirmed: {
+          daily: pointsForStatus(dailyRows, 'confirmed'),
+          weekly: pointsForStatus(weeklyRows, 'confirmed'),
+          monthly: pointsForStatus(monthlyRows, 'confirmed'),
+        },
+        visited: {
+          daily: pointsForStatus(dailyRows, 'visited'),
+          weekly: pointsForStatus(weeklyRows, 'visited'),
+          monthly: pointsForStatus(monthlyRows, 'visited'),
+        },
       },
       topConditions: topConditionRows.slice(0, 5).map((row) => ({
         condition: row.condition,
@@ -810,7 +846,54 @@ export class AppointmentLifecycleRepository {
   }
 
   insertAppointmentEvent(values: typeof appointmentEvents.$inferInsert, db: Database = this.db) {
-    return db.insert(appointmentEvents).values(values).returning();
+    if (values.actorType !== 'clinic_admin' || !values.actorUserId) {
+      return db.insert(appointmentEvents).values(values).returning();
+    }
+    const insert = async (transaction: Database) => {
+      const events = await transaction.insert(appointmentEvents).values(values).returning();
+      if (values.actorType === 'clinic_admin' && values.actorUserId) {
+        const [appointment] = await transaction
+          .select({
+            patientName: appointmentRequests.patientName,
+            appointmentStart: appointmentRequests.appointmentStart,
+            status: appointmentRequests.status,
+          })
+          .from(appointmentRequests)
+          .where(
+            and(
+              eq(appointmentRequests.clinicId, values.clinicId),
+              eq(appointmentRequests.id, values.appointmentRequestId),
+            ),
+          )
+          .limit(1);
+        if (!appointment) throw new Error('Appointment not found while recording its activity.');
+        const actions: Record<string, string> = {
+          'appointment.created_manual': 'Created an appointment',
+          'appointment.confirmed': 'Confirmed an appointment',
+          'appointment.cancelled': 'Cancelled an appointment',
+          'appointment.rescheduled': 'Rescheduled an appointment',
+          'appointment.patient_name_updated': 'Updated the patient name on an appointment',
+          'appointment.status_corrected': `Changed appointment status to ${appointment.status.replaceAll('_', ' ')}`,
+          'appointment.visited': 'Marked an appointment as visited',
+        };
+        const slot = appointment.appointmentStart.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+        await new PortalActivityRepository(transaction).insertAdmin({
+          clinicId: values.clinicId,
+          actorUserId: values.actorUserId,
+          action: values.eventType.replaceAll('.', '_'),
+          source: 'automatic',
+          targetType: 'appointment',
+          targetId: values.appointmentRequestId,
+          summary:
+            `${actions[values.eventType] ?? 'Updated an appointment'}${appointment.patientName ? ` for ${appointment.patientName}` : ''}${slot ? ` (${slot[1]}, ${slot[2]})` : ''}.`.slice(
+              0,
+              1000,
+            ),
+        });
+      }
+      return events;
+    };
+    return db === this.db ? this.db.transaction(insert) : insert(db);
   }
 
   async insertNotificationEvent(values: typeof notificationEvents.$inferInsert) {

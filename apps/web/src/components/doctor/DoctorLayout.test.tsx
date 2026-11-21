@@ -11,11 +11,13 @@ import {
   type ServiceApiRow,
 } from '@/lib/api/clinic-clinical';
 import { clearDevAuthProfile } from '@/lib/dev-auth/storage';
+import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
 import { ClinicSwitcher } from '@/components/layout/ClinicSwitcher';
 import { DoctorLayout, useDoctorNav } from './DoctorLayout';
 import { DoctorPortalContent } from './DoctorPortalContent';
 
-const { push, refresh, auth, navigation } = vi.hoisted(() => ({
+const { push, refresh, auth, navigation, authStorage } = vi.hoisted(() => ({
+  authStorage: { version: 0 },
   navigation: { pathname: '/doctor' },
   push: vi.fn(),
   refresh: vi.fn().mockResolvedValue(undefined),
@@ -65,13 +67,20 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
   fetchDoctorServices: vi.fn(),
   fetchServices: vi.fn(),
 }));
-vi.mock('@/lib/dev-auth/storage', () => ({ clearDevAuthProfile: vi.fn() }));
+vi.mock('@/lib/dev-auth/storage', () => ({
+  clearDevAuthProfile: vi.fn(),
+  getAuthSessionVersion: () => authStorage.version,
+}));
+vi.mock('@/lib/api/doctor-activity', () => ({
+  recordDoctorPortalEvent: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('./TodayQueue', () => ({ TodayQueue: () => <h1>Today queue</h1> }));
 vi.mock('./DoctorAnalytics', () => ({ DoctorAnalytics: () => <h1>Doctor analytics</h1> }));
 vi.mock('./DoctorPatientHistory', () => ({
   DoctorPatientHistory: () => <h1>Full patient history</h1>,
 }));
 vi.mock('./DoctorSettings', () => ({ DoctorSettings: () => <h1>Doctor settings</h1> }));
+vi.mock('./DoctorActivityLog', () => ({ DoctorActivityLog: () => <h1>Doctor activity log</h1> }));
 
 const doctor: DoctorApiRow = {
   id: 'doctor-1',
@@ -207,6 +216,14 @@ describe('doctor portal sidebar and navigation', () => {
       '/doctor',
     );
     const mobile = screen.getByRole('navigation', { name: 'Doctor mobile navigation' });
+    expect(within(navigationMenu).getByRole('link', { name: 'Activity Log' })).toHaveAttribute(
+      'href',
+      '/doctor/activity-log',
+    );
+    expect(within(mobile).getByRole('link', { name: 'Activity Log' })).toHaveAttribute(
+      'href',
+      '/doctor/activity-log',
+    );
     expect(within(mobile).getByRole('link', { name: 'Patient History' })).toHaveAttribute(
       'href',
       '/doctor/patient-history',
@@ -217,6 +234,7 @@ describe('doctor portal sidebar and navigation', () => {
     );
 
     for (const [path, title, label] of [
+      ['/doctor/activity-log', 'Doctor activity log', 'Activity Log'],
       ['/doctor/settings', 'Doctor settings', 'Settings'],
       ['/doctor/patient-history', 'Full patient history', 'Patient History'],
       ['/doctor/analytics', 'Doctor analytics', 'Analytics'],
@@ -262,7 +280,59 @@ describe('doctor portal sidebar and navigation', () => {
     fireEvent.click(within(sidebar).getByRole('button', { name: /Logout/ }));
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
     expect(clearDevAuthProfile).toHaveBeenCalledOnce();
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith(
+      'clinic-1',
+      { event: 'portal_signed_out' },
+      expect.any(AbortSignal),
+    );
     expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('records a page once per navigation rather than on profile refreshes', async () => {
+    const view = render(portal());
+    await within(screen.getByRole('complementary')).findByText('Dr. Merp');
+    expect(recordDoctorPortalEvent).toHaveBeenCalledTimes(1);
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'portal_page_viewed',
+      page: 'today',
+    });
+    view.rerender(portal());
+    expect(recordDoctorPortalEvent).toHaveBeenCalledTimes(1);
+    navigation.pathname = '/doctor/activity-log';
+    view.rerender(portal());
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'portal_page_viewed',
+      page: 'activity',
+    });
+    expect(recordDoctorPortalEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not let a delayed sign-out log clear a newer login or submit twice', async () => {
+    let finishLog!: () => void;
+    vi.mocked(recordDoctorPortalEvent).mockImplementation((_clinicId, event) =>
+      event.event === 'portal_signed_out'
+        ? new Promise<void>((resolve) => {
+            finishLog = resolve;
+          })
+        : Promise.resolve(),
+    );
+    render(portal());
+    await within(screen.getByRole('complementary')).findByText('Dr. Merp');
+    const logout = within(screen.getByRole('complementary')).getByRole('button', {
+      name: /Logout/,
+    });
+    fireEvent.click(logout);
+    fireEvent.click(logout);
+    expect(
+      vi
+        .mocked(recordDoctorPortalEvent)
+        .mock.calls.filter(([, event]) => event.event === 'portal_signed_out'),
+    ).toHaveLength(1);
+    authStorage.version += 1;
+    await act(async () => finishLog());
+    expect(clearDevAuthProfile).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalledWith('/login');
+    vi.mocked(recordDoctorPortalEvent).mockResolvedValue(undefined);
   });
 
   it('does not show a previous doctor qualification after the active membership changes', async () => {

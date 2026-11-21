@@ -10,12 +10,14 @@ import {
 } from '@/lib/api/appointments';
 import { fetchHolidays, searchPatientHistory, type HolidayApiRow } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
+import { getClinicDate } from '@/lib/home-dashboard';
 import type { BookingRules } from './types';
 
 interface ManualAppointmentModalProps {
   isOpen: boolean;
   onClose: () => void;
   bookingRules: BookingRules;
+  clinicTimezone: string | null;
   doctors: Array<{ id: string; name: string }>;
   services: Array<{ id: string; name: string }>;
   doctorServiceMappings: Array<{ doctorId: string; serviceId: string }>;
@@ -126,6 +128,18 @@ function buildCalendarDays(visibleMonth: Date): CalendarDay[] {
   });
 }
 
+function getCurrentClinicDate(timezone: string | null): string | null {
+  if (!timezone) {
+    return null;
+  }
+
+  try {
+    return getClinicDate(new Date(), timezone);
+  } catch {
+    return null;
+  }
+}
+
 function extractTime(isoLike: string): string {
   const match = isoLike.match(/(?:T|\s)(\d{2}:\d{2})/);
   return match?.[1] ?? '';
@@ -181,6 +195,7 @@ export function ManualAppointmentModal({
   isOpen,
   onClose,
   bookingRules: _bookingRules,
+  clinicTimezone,
   doctors,
   services,
   doctorServiceMappings,
@@ -208,9 +223,14 @@ export function ManualAppointmentModal({
     overrideReason: '',
   });
 
-  const todayIsoDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const [todayIsoDate, setTodayIsoDate] = useState<string | null>(() =>
+    getCurrentClinicDate(clinicTimezone),
+  );
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
-  const [calendarMonth, setCalendarMonth] = useState(() => startOfMonth(new Date()));
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    return startOfMonth((clinicToday && parseIsoDate(clinicToday)) || new Date());
+  });
   const [holidayRows, setHolidayRows] = useState<HolidayApiRow[]>([]);
   const datePickerRef = useRef<HTMLDivElement | null>(null);
 
@@ -228,6 +248,39 @@ export function ManualAppointmentModal({
   const [checkingFollowupIdentity, setCheckingFollowupIdentity] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const refreshClinicDate = () => {
+      const clinicToday = getCurrentClinicDate(clinicTimezone);
+      setTodayIsoDate(clinicToday);
+      if (!clinicToday) {
+        setIsDatePickerOpen(false);
+        return;
+      }
+
+      const currentMonth = parseIsoDate(clinicToday);
+      if (!currentMonth) {
+        return;
+      }
+      setCalendarMonth((previous) =>
+        formatIsoDate(previous).slice(0, 7) < clinicToday.slice(0, 7)
+          ? startOfMonth(currentMonth)
+          : previous,
+      );
+    };
+
+    refreshClinicDate();
+    const timer = window.setInterval(refreshClinicDate, 60_000);
+    document.addEventListener('visibilitychange', refreshClinicDate);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshClinicDate);
+    };
+  }, [clinicTimezone, isOpen]);
 
   useEffect(() => {
     setManualOverrideTime(null);
@@ -403,9 +456,17 @@ export function ManualAppointmentModal({
     if (!isOpen) {
       return;
     }
-    if (!clinicId || !formData.doctorId || !formData.serviceId || !formData.appointmentDate) {
+    if (
+      !clinicId ||
+      !formData.doctorId ||
+      !formData.serviceId ||
+      !formData.appointmentDate ||
+      !todayIsoDate ||
+      formData.appointmentDate < todayIsoDate
+    ) {
       setSlotOptions([]);
       setSlotsError(null);
+      setSlotsLoading(false);
       return;
     }
 
@@ -485,7 +546,14 @@ export function ManualAppointmentModal({
     return () => {
       controller.abort();
     };
-  }, [clinicId, formData.appointmentDate, formData.doctorId, formData.serviceId, isOpen]);
+  }, [
+    clinicId,
+    formData.appointmentDate,
+    formData.doctorId,
+    formData.serviceId,
+    isOpen,
+    todayIsoDate,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !clinicId || formData.visitType !== 'follow_up') {
@@ -632,6 +700,17 @@ export function ManualAppointmentModal({
       return;
     }
 
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    setTodayIsoDate(clinicToday);
+    if (!clinicToday) {
+      setSubmitError('The clinic date is unavailable. Refresh the page and try again.');
+      return;
+    }
+    if (formData.appointmentDate < clinicToday) {
+      setSubmitError('Appointment date cannot be in the past. Choose today or a future date.');
+      return;
+    }
+
     if (
       formData.visitType === 'follow_up' &&
       !formData.patientDateOfBirth &&
@@ -678,12 +757,30 @@ export function ManualAppointmentModal({
   };
 
   const openDatePicker = () => {
-    const selectedDate = parseIsoDate(formData.appointmentDate) ?? new Date();
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    setTodayIsoDate(clinicToday);
+    if (!clinicToday) {
+      setSubmitError('The clinic date is unavailable. Refresh the page and try again.');
+      return;
+    }
+    const selectedDate =
+      formData.appointmentDate >= clinicToday
+        ? parseIsoDate(formData.appointmentDate)
+        : parseIsoDate(clinicToday);
+    if (!selectedDate) {
+      return;
+    }
     setCalendarMonth(startOfMonth(selectedDate));
     setIsDatePickerOpen(true);
   };
 
   const handleDateSelection = (isoDate: string, selectedDate: Date) => {
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    setTodayIsoDate(clinicToday);
+    if (!clinicToday || isoDate < clinicToday) {
+      return;
+    }
+    setSubmitError(null);
     setFormData((previous) => ({
       ...previous,
       appointmentDate: isoDate,
@@ -709,9 +806,16 @@ export function ManualAppointmentModal({
   };
 
   const pickTodayDate = () => {
-    const today = new Date();
-    handleDateSelection(formatIsoDate(today), today);
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    const today = clinicToday ? parseIsoDate(clinicToday) : null;
+    if (clinicToday && today) {
+      handleDateSelection(clinicToday, today);
+    }
   };
+
+  const canViewPreviousMonth = Boolean(
+    todayIsoDate && formatIsoDate(calendarMonth).slice(0, 7) > todayIsoDate.slice(0, 7),
+  );
 
   if (!isOpen) return null;
 
@@ -807,7 +911,10 @@ export function ManualAppointmentModal({
           </div>
 
           <div>
-            <label htmlFor="manual-patient-phone" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+            <label
+              htmlFor="manual-patient-phone"
+              className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500"
+            >
               Patient phone *
             </label>
             <DigitsInput
@@ -822,7 +929,9 @@ export function ManualAppointmentModal({
               className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
               required
             />
-            <p id="manual-patient-phone-help" className="mt-1.5 text-xs text-slate-500">Enter 10 digits without a country code.</p>
+            <p id="manual-patient-phone-help" className="mt-1.5 text-xs text-slate-500">
+              Enter 10 digits without a country code.
+            </p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -850,7 +959,7 @@ export function ManualAppointmentModal({
                 value={formData.patientDateOfBirth}
                 onChange={(e) => setFormData({ ...formData, patientDateOfBirth: e.target.value })}
                 className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-                max={todayIsoDate}
+                max={todayIsoDate ?? undefined}
               />
               {formData.visitType === 'follow_up' &&
                 !formData.patientDateOfBirth &&
@@ -933,6 +1042,7 @@ export function ManualAppointmentModal({
               <div className="relative" ref={datePickerRef}>
                 <button
                   type="button"
+                  disabled={!todayIsoDate}
                   onClick={() => {
                     if (isDatePickerOpen) {
                       setIsDatePickerOpen(false);
@@ -942,22 +1052,31 @@ export function ManualAppointmentModal({
                   }}
                   aria-haspopup="dialog"
                   aria-expanded={isDatePickerOpen}
-                  className="flex w-full items-center justify-between rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="flex w-full items-center justify-between rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                 >
                   <span>
                     {formData.appointmentDate
                       ? formatDisplayDate(formData.appointmentDate)
-                      : 'Select date'}
+                      : todayIsoDate
+                        ? 'Select date'
+                        : 'Clinic date unavailable'}
                   </span>
-                  <span className="text-base leading-none text-slate-400">▾</span>
+                  <span aria-hidden="true" className="text-base leading-none text-slate-400">
+                    ▾
+                  </span>
                 </button>
                 {isDatePickerOpen && (
                   <div className="absolute left-0 z-30 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
                     <div className="mb-3 flex items-center justify-between">
                       <button
                         type="button"
-                        onClick={() => setCalendarMonth((previous) => addMonths(previous, -1))}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
+                        disabled={!canViewPreviousMonth}
+                        onClick={() => {
+                          if (canViewPreviousMonth) {
+                            setCalendarMonth((previous) => addMonths(previous, -1));
+                          }
+                        }}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-300"
                         aria-label="Previous month"
                       >
                         ←
@@ -988,6 +1107,7 @@ export function ManualAppointmentModal({
                         const isSunday = day.date.getDay() === 0;
                         const holidayReason = holidayByDate.get(day.isoDate);
                         const isHoliday = Boolean(holidayReason);
+                        const isPastDate = !todayIsoDate || day.isoDate < todayIsoDate;
 
                         let styleClass = day.inCurrentMonth
                           ? 'text-slate-700 hover:bg-slate-100'
@@ -1005,7 +1125,11 @@ export function ManualAppointmentModal({
                           styleClass = `${styleClass} ring-1 ring-teal-300`;
                         }
 
-                        const title = [isHoliday ? holidayReason : null, isSunday ? 'Sunday' : null]
+                        const title = [
+                          isHoliday ? holidayReason : null,
+                          isSunday ? 'Sunday' : null,
+                          isPastDate ? 'Past date unavailable' : null,
+                        ]
                           .filter(Boolean)
                           .join(' · ');
 
@@ -1013,9 +1137,13 @@ export function ManualAppointmentModal({
                           <button
                             key={day.isoDate}
                             type="button"
+                            disabled={isPastDate}
+                            aria-label={`${isPastDate ? 'Unavailable' : 'Select'} ${day.isoDate}`}
+                            aria-current={isToday ? 'date' : undefined}
+                            aria-pressed={isSelected}
                             title={title || undefined}
                             onClick={() => handleDateSelection(day.isoDate, day.date)}
-                            className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-semibold transition-colors ${styleClass}`}
+                            className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${styleClass}`}
                           >
                             {day.date.getDate()}
                           </button>
@@ -1044,8 +1172,9 @@ export function ManualAppointmentModal({
                       </button>
                       <button
                         type="button"
+                        disabled={!todayIsoDate}
                         onClick={pickTodayDate}
-                        className="text-xs font-bold text-teal-700 hover:text-teal-800"
+                        className="text-xs font-bold text-teal-700 hover:text-teal-800 disabled:cursor-not-allowed disabled:text-slate-300"
                       >
                         Today
                       </button>

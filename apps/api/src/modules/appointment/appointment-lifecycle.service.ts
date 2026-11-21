@@ -31,38 +31,44 @@ export class AppointmentLifecycleService {
     appointmentId: string;
     actorUserId?: string;
   }) {
-    const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
-      input.clinicId,
-      input.appointmentId,
-    );
-    if (!appointment) {
-      throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
-    }
+    const { appointment, updated } = await this.dbService.withTransaction(async (tx) => {
+      const [appointment] = await this.repos.appointmentLifecycle.findAppointmentByIdForUpdate(
+        input.clinicId,
+        input.appointmentId,
+        tx,
+      );
+      if (!appointment) {
+        throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
+      }
 
-    if (appointment.status !== 'pending_confirmation') {
-      throw new AppError('APPOINTMENT_NOT_CONFIRMABLE', 'Only pending appointments can be confirmed.', {
-        appointment_id: appointment.id,
-        status: appointment.status,
-      });
-    }
+      if (appointment.status !== 'pending_confirmation') {
+        throw new AppError('APPOINTMENT_NOT_CONFIRMABLE', 'Only pending appointments can be confirmed.', {
+          appointment_id: appointment.id,
+          status: appointment.status,
+        });
+      }
 
-    const [updated] = await this.repos.slots.updateAppointmentStatus(
-      input.clinicId,
-      appointment.id,
-      'confirmed',
-    );
-    if (!updated) {
-      throw new AppError('INTERNAL_ERROR', 'Failed to confirm appointment.');
-    }
+      const [updated] = await this.repos.slots.updateAppointmentStatus(
+        input.clinicId,
+        appointment.id,
+        'confirmed',
+        tx,
+      );
+      if (!updated) {
+        throw new AppError('INTERNAL_ERROR', 'Failed to confirm appointment.');
+      }
 
-    await this.repos.appointmentLifecycle.insertAppointmentEvent({
-      clinicId: input.clinicId,
-      appointmentRequestId: appointment.id,
-      eventType: 'appointment.confirmed',
-      actorType: 'clinic_admin',
-      ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
-      newValuesJson: { status: 'confirmed' },
-      oldValuesJson: { status: appointment.status },
+      await this.repos.appointmentLifecycle.insertAppointmentEvent({
+        clinicId: input.clinicId,
+        appointmentRequestId: appointment.id,
+        eventType: 'appointment.confirmed',
+        actorType: 'clinic_admin',
+        ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
+        newValuesJson: { status: 'confirmed' },
+        oldValuesJson: { status: appointment.status },
+      }, tx);
+
+      return { appointment, updated };
     });
 
     if (appointment.patientPhone) {

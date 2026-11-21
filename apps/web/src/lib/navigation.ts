@@ -7,6 +7,7 @@ export type PortalTabId =
   | 'patient-history'
   | 'clinic-setup'
   | 'knowledge-base'
+  | 'activity-log'
   | 'settings';
 
 export type PortalNavItem = {
@@ -23,6 +24,7 @@ export const PORTAL_NAV_ITEMS: PortalNavItem[] = [
   { id: 'patient-history', label: 'Patient History', href: '/patient-history', adminOnly: true },
   { id: 'clinic-setup', label: 'Clinic setup', href: '/clinic-setup' },
   { id: 'settings', label: 'Settings', href: '/settings' },
+  { id: 'activity-log', label: 'Activity Log', href: '/activity-log', adminOnly: true },
   { id: 'knowledge-base', label: 'Knowledge base', href: '/knowledge-base', adminOnly: true },
 ];
 
@@ -41,10 +43,7 @@ export function resolveEffectiveRole(input: {
   return 'doctor';
 }
 
-export function canAccessRoute(
-  pathname: string,
-  effectiveRole: EffectiveRole,
-): boolean {
+export function canAccessRoute(pathname: string, effectiveRole: EffectiveRole): boolean {
   const item = PORTAL_NAV_ITEMS.find((nav) => nav.href === pathname);
   if (!item) {
     return true;

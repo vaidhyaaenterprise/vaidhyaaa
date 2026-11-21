@@ -9,6 +9,8 @@ export type CallLinkType = 'appointment' | 'callback' | 'emergency' | 'none';
 
 export interface Call {
   id: string;
+  /** Feed IDs may refer to appointments; this is the actual call record ID. */
+  canonicalCallId?: string;
   callTime: string;
   callerPhone: string;
   patientName?: string;

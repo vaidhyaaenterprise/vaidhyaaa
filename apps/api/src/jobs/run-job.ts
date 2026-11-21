@@ -15,6 +15,8 @@ const JOB_ALIASES: Record<string, string> = {
   'slot-generation': JOB_TYPES.GENERATE_SLOTS,
   'slot-hold-expiry': JOB_TYPES.EXPIRE_SLOT_HOLDS,
   'call-retention': JOB_TYPES.CLEANUP_EXPIRED_CALLS,
+  'doctor-activity-retention': JOB_TYPES.CLEANUP_DOCTOR_ACTIVITY,
+  'activity-retention': JOB_TYPES.CLEANUP_DOCTOR_ACTIVITY,
   'appointment-no-shows': JOB_TYPES.MARK_APPOINTMENT_NO_SHOWS,
 };
 
@@ -22,7 +24,7 @@ async function main(): Promise<void> {
   const alias = process.argv[2];
   if (!alias) {
     console.error(
-      'Usage: pnpm --filter @vaidya/api jobs:run <slot-generation|slot-hold-expiry|slot-reconciliation|call-retention|appointment-no-shows> [--retry-failed]',
+      'Usage: pnpm --filter @vaidya/api jobs:run <slot-generation|slot-hold-expiry|slot-reconciliation|call-retention|activity-retention|doctor-activity-retention|appointment-no-shows> [--retry-failed]',
     );
     process.exit(1);
   }

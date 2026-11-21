@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TodayQueue } from './TodayQueue';
+import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
 import {
   fetchAppointments,
   markAppointmentVisited,
@@ -36,6 +37,9 @@ vi.mock('@/components/auth/AuthProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/components/clinic/ClinicProfileProvider', () => ({ useClinicProfile: () => profile }));
 vi.mock('@/hooks/useActiveClinicId', () => ({ useActiveClinicId: () => 'clinic-1' }));
 vi.mock('./DoctorLayout', () => ({ useDoctorNav: () => ({ setPatientCount }) }));
+vi.mock('@/lib/api/doctor-activity', () => ({
+  recordDoctorPortalEvent: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('@/lib/api/appointments', () => ({
   fetchAppointments: vi.fn(),
   markAppointmentVisited: vi.fn(),
@@ -156,6 +160,35 @@ async function settledQueue() {
 }
 
 describe('database-backed doctor dashboard', () => {
+  it('tracks appointment views and local consultation actions without sending clinical text into the activity log', async () => {
+    vi.mocked(fetchAppointments).mockResolvedValue([appointment()]);
+    render(<TodayQueue />);
+    await settledQueue();
+    fireEvent.click(screen.getByText('Arun Kumar'));
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'appointment_viewed',
+      target_id: 'appointment-1',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'consultation_skipped',
+      target_id: 'appointment-1',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Start Consultation/ }));
+    fireEvent.change(screen.getByLabelText('Findings / Notes'), {
+      target: { value: 'Private examination text' },
+    });
+    vi.mocked(recordDoctorPortalEvent).mockRejectedValueOnce(new Error('Logging unavailable'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Draft/ }));
+    expect(screen.getByText('Draft saved.')).toBeInTheDocument();
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'consultation_draft_saved',
+      target_id: 'appointment-1',
+    });
+    expect(JSON.stringify(vi.mocked(recordDoctorPortalEvent).mock.calls)).not.toContain('Private');
+    expect(markAppointmentVisited).not.toHaveBeenCalled();
+  });
+
   it('shows the real title, own schedule/service and database appointment counts', async () => {
     vi.mocked(fetchAppointments).mockResolvedValue([
       appointment(),
@@ -194,6 +227,10 @@ describe('database-backed doctor dashboard', () => {
     expect(screen.getByText('Confirmed', { exact: true }).parentElement).toHaveTextContent('1');
     expect(screen.getByText('Total', { exact: true }).parentElement).toHaveTextContent('2');
     fireEvent.click(screen.getByRole('button', { name: /Start Consultation/ }));
+    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
+      event: 'consultation_started',
+      target_id: 'appointment-1',
+    });
     expect(screen.getByText('Confirmed', { exact: true }).parentElement).toHaveTextContent('1');
     expect(screen.getByText('Total', { exact: true }).parentElement).toHaveTextContent('2');
   });

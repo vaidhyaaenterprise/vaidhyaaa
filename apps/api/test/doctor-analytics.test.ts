@@ -29,28 +29,43 @@ const repositoryResult = {
     averageConfirmedPerDay: 3,
   },
   trends: {
-    daily: [
-      {
-        periodStart: '2026-11-17',
-        label: '17 Nov',
-        total: 3,
-        newPatients: 2,
-        followUps: 1,
-      },
-    ],
-    weekly: [],
-    monthly: [],
+    confirmed: {
+      daily: [
+        {
+          periodStart: '2026-11-17',
+          label: '17 Nov',
+          total: 3,
+          newPatients: 2,
+          followUps: 1,
+        },
+      ],
+      weekly: [],
+      monthly: [],
+    },
+    visited: {
+      daily: [
+        {
+          periodStart: '2026-11-17',
+          label: '17 Nov',
+          total: 1,
+          newPatients: 1,
+          followUps: 0,
+        },
+      ],
+      weekly: [],
+      monthly: [],
+    },
   },
-  topConditions: [{ condition: 'Back Pain', count: 7 }],
+  topConditions: [{ condition: 'Routine Review', count: 7 }],
   ageGroups: [{ label: '31–45', count: 6 }],
   monthlySummary: [
     {
       periodStart: '2026-11-01',
       label: 'Nov 2026',
-      total: 12,
-      newPatients: 7,
+      total: 9,
+      newPatients: 4,
       followUps: 5,
-      averagePerDay: 2,
+      averagePerDay: 3,
     },
   ],
 };
@@ -63,28 +78,43 @@ const expectedContract: DoctorAnalyticsItem = {
     average_confirmed_per_day: 3,
   },
   trends: {
-    daily: [
-      {
-        period_start: '2026-11-17',
-        label: '17 Nov',
-        total: 3,
-        new_patients: 2,
-        follow_ups: 1,
-      },
-    ],
-    weekly: [],
-    monthly: [],
+    confirmed: {
+      daily: [
+        {
+          period_start: '2026-11-17',
+          label: '17 Nov',
+          total: 3,
+          new_patients: 2,
+          follow_ups: 1,
+        },
+      ],
+      weekly: [],
+      monthly: [],
+    },
+    visited: {
+      daily: [
+        {
+          period_start: '2026-11-17',
+          label: '17 Nov',
+          total: 1,
+          new_patients: 1,
+          follow_ups: 0,
+        },
+      ],
+      weekly: [],
+      monthly: [],
+    },
   },
-  top_conditions: [{ condition: 'Back Pain', count: 7 }],
+  top_conditions: [{ condition: 'Routine Review', count: 7 }],
   age_groups: [{ label: '31–45', count: 6 }],
   monthly_summary: [
     {
       period_start: '2026-11-01',
       label: 'Nov 2026',
-      total: 12,
-      new_patients: 7,
+      total: 9,
+      new_patients: 4,
       follow_ups: 5,
-      average_per_day: 2,
+      average_per_day: 3,
     },
   ],
 };

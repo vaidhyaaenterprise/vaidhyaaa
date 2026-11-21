@@ -67,6 +67,8 @@ describe('@vaidya/db integration', () => {
     expect(applied).toContain('001_initial_schema_production.sql');
     expect(applied).toContain('002_c04_schema_alignment.sql');
     expect(applied).toContain('024_doctor_analytics_indexes.sql');
+    expect(applied).toContain('025_doctor_activity_logs.sql');
+    expect(applied).toContain('026_portal_activity_logs.sql');
 
     const status = await getAppliedMigrations(TEST_DATABASE_URL);
     expect(status.some((row) => row.name === '001_initial_schema_production.sql')).toBe(true);
@@ -378,7 +380,7 @@ describe('@vaidya/db integration', () => {
             start + interval '1 day 9 hours 30 minutes', 'confirmed', false FROM month
           UNION ALL
           SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
-            'Confirmed follow-up', start + interval '2 days 9 hours',
+            ' confirmed   NEW ', start + interval '2 days 9 hours',
             start + interval '2 days 9 hours 30 minutes', 'confirmed', true FROM month
           UNION ALL
           SELECT ${clinicId}, ${patientTwoId}, 'Patient Two', ${doctorId}, ${serviceId},
@@ -433,19 +435,42 @@ describe('@vaidya/db integration', () => {
           confirmedThisMonth: 2,
           newConfirmedThisMonth: 1,
           followUpConfirmedThisMonth: 1,
+          averageConfirmedPerDay: 1,
         });
         expect(analytics.monthlySummary).toHaveLength(6);
-        expect(analytics.monthlySummary[0]?.total).toBe(1);
+        expect(analytics.monthlySummary[0]?.total).toBe(0);
         expect(analytics.monthlySummary.at(-1)).toMatchObject({
-          total: 3,
-          newPatients: 2,
+          total: 2,
+          newPatients: 1,
+          followUps: 1,
+          averagePerDay: 1,
+        });
+        expect(analytics.trends.confirmed.monthly.at(-1)).toMatchObject({
+          total: 2,
+          newPatients: 1,
           followUps: 1,
         });
-        expect(analytics.topConditions).toHaveLength(5);
-        expect(analytics.topConditions[0]).toMatchObject({ count: 3 });
-        expect(analytics.topConditions[0]?.condition.toLowerCase()).toBe('old condition');
-        expect(analytics.topConditions[1]).toMatchObject({ count: 2 });
-        expect(analytics.topConditions[1]?.condition.toLowerCase()).toBe('back pain');
+        expect(analytics.trends.visited.monthly.at(-1)).toMatchObject({
+          total: 1,
+          newPatients: 1,
+          followUps: 0,
+        });
+        expect(analytics.monthlySummary.at(-1)?.total).toBe(analytics.stats.confirmedThisMonth);
+        expect(analytics.monthlySummary.at(-1)?.newPatients).toBe(
+          analytics.stats.newConfirmedThisMonth,
+        );
+        expect(analytics.monthlySummary.at(-1)?.followUps).toBe(
+          analytics.stats.followUpConfirmedThisMonth,
+        );
+        expect(analytics.topConditions).toHaveLength(3);
+        expect(analytics.topConditions[0]).toMatchObject({ count: 2 });
+        expect(analytics.topConditions[0]?.condition.toLowerCase()).toBe('confirmed new');
+        expect(analytics.topConditions.map((item) => item.condition.toLowerCase())).not.toContain(
+          'completed visit',
+        );
+        expect(analytics.topConditions.map((item) => item.condition.toLowerCase())).not.toContain(
+          'cancelled',
+        );
         expect(analytics.ageGroups.find((group) => group.label === '31–45')?.count).toBe(1);
         expect(analytics.ageGroups.find((group) => group.label === '61–75')?.count).toBe(1);
 

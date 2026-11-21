@@ -7,6 +7,7 @@ import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical';
+import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 
 import type { Call, CallFilters, CallOutcome } from './types';
 import { CallDetailsPanel } from './CallDetailsPanel';
@@ -47,7 +48,7 @@ function outcomesMatch(left: readonly CallOutcome[], right: readonly CallOutcome
 }
 
 export function CallInboxPageContent() {
-  const { effectiveRole } = useAuth();
+  const { effectiveRole, clinicRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
 
@@ -87,6 +88,7 @@ export function CallInboxPageContent() {
           outcome,
           source: 'voice_bot',
         };
+        if (row.call_id) call.canonicalCallId = row.call_id;
         if (row.source_status) {
           call.sourceStatus = row.source_status;
         }
@@ -429,7 +431,9 @@ export function CallInboxPageContent() {
         <p className="mb-4 text-sm text-slate-500">Calls from the last 30 days.</p>
 
         {filteredCalls.length === 0 ? (
-          <p className="text-sm text-slate-500">No calls in the last 30 days match the current filters.</p>
+          <p className="text-sm text-slate-500">
+            No calls in the last 30 days match the current filters.
+          </p>
         ) : (
           <div className="space-y-2">
             {filteredCalls.map((call) => (
@@ -442,6 +446,14 @@ export function CallInboxPageContent() {
                   selectedCallTriggerRef.current = event.currentTarget;
                   setOutcomeMenuOpen(false);
                   setSelectedCall(call);
+                  if (clinicId && clinicRole?.active && clinicRole.role === 'clinic_admin') {
+                    void recordAdminPortalEvent(
+                      clinicId,
+                      call.canonicalCallId
+                        ? { event: 'call_viewed', target_id: call.canonicalCallId }
+                        : { event: 'inbox_item_viewed' },
+                    ).catch(() => {});
+                  }
                 }}
                 className={`block w-full rounded-xl border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-teal-600 focus:ring-offset-2 ${
                   selectedCall?.id === call.id

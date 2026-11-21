@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EDITABLE_APPOINTMENT_STATUSES } from '@vaidya/shared';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -11,14 +12,20 @@ import {
   searchPatientHistory,
 } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
+import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
+import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 import { updateAppointmentStatus, type EditableAppointmentStatus } from '@/lib/api/appointments';
 
-const STATUS_OPTIONS: Array<{ value: EditableAppointmentStatus; label: string }> = [
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'no_show', label: 'No show' },
-  { value: 'visited', label: 'Visited' },
-];
+const STATUS_LABELS: Record<EditableAppointmentStatus, string> = {
+  confirmed: 'Confirmed',
+  cancelled: 'Cancelled',
+  no_show: 'No show',
+  visited: 'Visited',
+};
+const STATUS_OPTIONS = EDITABLE_APPOINTMENT_STATUSES.map((value) => ({
+  value,
+  label: STATUS_LABELS[value],
+}));
 
 function appointmentIdForHistory(row: PatientHistoryItemApiRow): string | null {
   return row.kind === 'appointment' ? row.id : (row.appointment_request_id ?? null);
@@ -71,8 +78,12 @@ function latestVisitedAt(history: PatientHistoryItemApiRow[]): string | null {
 }
 
 export function DoctorPatientHistory() {
-  const { effectiveRole } = useAuth();
+  const { effectiveRole, clinicRole } = useAuth();
   const clinicId = useActiveClinicId();
+  const currentDoctorId =
+    effectiveRole === 'doctor' && clinicRole?.role === 'doctor' && clinicRole.active
+      ? clinicRole.doctor_id
+      : null;
   const [filter, setFilter] = useState<HistoryFilter>({ phone: '', name: '', age: '', date: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,13 +124,17 @@ export function DoctorPatientHistory() {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (editingRowKey) {
+          resetStatusEditor();
+          return;
+        }
         closeDetails();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedPatient, closeDetails]);
+  }, [selectedPatient, editingRowKey, closeDetails, resetStatusEditor]);
 
   useEffect(() => {
     activeSearchControllerRef.current?.abort();
@@ -141,7 +156,15 @@ export function DoctorPatientHistory() {
 
   useEffect(() => {
     resetStatusEditor();
-  }, [effectiveRole, resetStatusEditor]);
+  }, [currentDoctorId, effectiveRole, resetStatusEditor]);
+
+  function canEditStatus(row: PatientHistoryItemApiRow): boolean {
+    if (!appointmentIdForHistory(row)) return false;
+    if (effectiveRole === 'admin') return true;
+    return (
+      effectiveRole === 'doctor' && Boolean(currentDoctorId && row.doctor_id === currentDoctorId)
+    );
+  }
 
   async function onSearch(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -203,12 +226,7 @@ export function DoctorPatientHistory() {
   }
 
   function startStatusEdit(row: PatientHistoryItemApiRow) {
-    if (
-      effectiveRole !== 'admin' ||
-      statusSaveRef.current !== null ||
-      !appointmentIdForHistory(row)
-    )
-      return;
+    if (!canEditStatus(row) || statusSaveRef.current !== null) return;
     resetStatusEditor();
     setEditingRowKey(`${row.kind}-${row.id}`);
     setDraftStatus(
@@ -218,7 +236,7 @@ export function DoctorPatientHistory() {
 
   async function saveStatus(row: PatientHistoryItemApiRow) {
     const appointmentId = appointmentIdForHistory(row);
-    if (effectiveRole !== 'admin' || !clinicId || !appointmentId || statusSaveRef.current !== null)
+    if (!canEditStatus(row) || !clinicId || !appointmentId || statusSaveRef.current !== null)
       return;
     const sequence = statusEditSequenceRef.current;
     statusSaveRef.current = sequence;
@@ -369,6 +387,17 @@ export function DoctorPatientHistory() {
                 onClick={() => {
                   resetStatusEditor();
                   setSelectedPatient(patient);
+                  if (clinicId && currentDoctorId) {
+                    void recordDoctorPortalEvent(clinicId, {
+                      event: 'patient_history_viewed',
+                      target_id: patient.id,
+                    }).catch(() => {});
+                  } else if (clinicId && clinicRole?.active && clinicRole.role === 'clinic_admin') {
+                    void recordAdminPortalEvent(clinicId, {
+                      event: 'patient_history_viewed',
+                      target_id: patient.id,
+                    }).catch(() => {});
+                  }
                 }}
                 className="w-full rounded-[18px] border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-teal-200 hover:bg-teal-50/40"
               >
@@ -403,7 +432,7 @@ export function DoctorPatientHistory() {
 
       {selectedPatient ? (
         <div
-          className="fixed inset-0 z-20 grid place-items-center bg-slate-900/55 p-5"
+          className="fixed inset-0 z-20 grid place-items-center bg-slate-900/55 p-3 sm:p-5"
           role="dialog"
           aria-modal="true"
           onClick={(event) => {
@@ -457,7 +486,7 @@ export function DoctorPatientHistory() {
                 <p className="text-sm text-slate-500">No appointments or visits recorded yet.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse">
+                  <table className="min-w-[1040px] w-full border-collapse">
                     <thead>
                       <tr>
                         <th className="border-b border-slate-100 px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
@@ -481,14 +510,14 @@ export function DoctorPatientHistory() {
                         <th className="border-b border-slate-100 px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
                           Examination
                         </th>
-                        <th className="border-b border-slate-100 px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                        <th className="sticky right-0 z-10 border-b border-slate-100 bg-white px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400 shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.35)]">
                           Status
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {selectedPatient.history.map((row) => (
-                        <tr key={`${row.kind}-${row.id}`} className="even:bg-slate-50">
+                        <tr key={`${row.kind}-${row.id}`} className="group even:bg-slate-50">
                           <td className="px-2 py-2 text-sm text-slate-700">
                             {formatDateTime(row.at)}
                           </td>
@@ -529,11 +558,11 @@ export function DoctorPatientHistory() {
                               </span>
                             )}
                           </td>
-                          <td className="px-2 py-2 text-sm text-slate-700">
-                            {effectiveRole === 'admin' &&
-                            editingRowKey === `${row.kind}-${row.id}` ? (
+                          <td className="sticky right-0 bg-white px-2 py-2 text-sm text-slate-700 shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.35)] group-even:bg-slate-50">
+                            {canEditStatus(row) && editingRowKey === `${row.kind}-${row.id}` ? (
                               <div className="min-w-[160px] space-y-2">
                                 <select
+                                  autoFocus
                                   aria-label={`Appointment status for ${formatDateTime(row.at)}`}
                                   value={draftStatus}
                                   disabled={savingStatus}
@@ -552,7 +581,7 @@ export function DoctorPatientHistory() {
                                   <button
                                     type="button"
                                     aria-label="Save appointment status"
-                                    disabled={savingStatus}
+                                    disabled={savingStatus || draftStatus === row.status}
                                     onClick={() => void saveStatus(row)}
                                     className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
                                   >
@@ -572,7 +601,7 @@ export function DoctorPatientHistory() {
                             ) : (
                               <div className="flex min-w-[120px] items-center justify-between gap-3">
                                 <span>{statusLabel(row.status ?? 'visited')}</span>
-                                {effectiveRole === 'admin' && appointmentIdForHistory(row) ? (
+                                {canEditStatus(row) ? (
                                   <button
                                     type="button"
                                     aria-label={`Edit appointment status for ${formatDateTime(row.at)}`}

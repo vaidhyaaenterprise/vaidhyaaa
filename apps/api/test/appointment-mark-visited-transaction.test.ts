@@ -16,6 +16,7 @@ function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
     patientPhone: '+91 98765 43210',
     doctorId: 'doctor-1',
     clinicServiceId: 'service-1',
+    appointmentStart: '2026-11-21 09:30:00',
     status,
   };
   const patient = { id: 'patient-1' };
@@ -33,12 +34,13 @@ function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
   const slots = {
     updateAppointmentStatus: vi.fn().mockResolvedValue([updatedAppointment]),
   };
+  const doctorActivity = { insert: vi.fn().mockResolvedValue([{ id: 'activity-1' }]) };
   const withTransaction = vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) =>
     callback(tx),
   );
   const service = Object.create(AppointmentAdminService.prototype) as AppointmentAdminService;
 
-  installPrivateDependency(service, 'repos', { appointmentLifecycle, patients, slots });
+  installPrivateDependency(service, 'repos', { appointmentLifecycle, patients, slots, doctorActivity });
   installPrivateDependency(service, 'dbService', { withTransaction });
 
   return {
@@ -51,11 +53,45 @@ function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
     appointmentLifecycle,
     patients,
     slots,
+    doctorActivity,
     withTransaction,
   };
 }
 
 describe('AppointmentAdminService.markVisited', () => {
+  it('includes the doctor activity in the visit transaction without duplicating clinical notes', async () => {
+    const h = createHarness();
+    await h.service.markVisited({
+      clinicId: 'clinic-1', appointmentId: 'appointment-1', visitReason: 'Private reason',
+      diagnosis: 'Private diagnosis', actorUserId: 'doctor-user-1', actorClinicRole: 'doctor', actorDoctorId: 'doctor-1',
+    });
+    expect(h.doctorActivity.insert).toHaveBeenCalledWith({
+      clinicId: 'clinic-1', doctorId: 'doctor-1', actorUserId: 'doctor-user-1',
+      action: 'appointment_visited', source: 'automatic', targetType: 'appointment', targetId: 'appointment-1',
+      summary: 'Marked an appointment as visited for Patient One (2026-11-21, 09:30).',
+    }, h.tx);
+    expect(JSON.stringify(h.doctorActivity.insert.mock.calls)).not.toContain('Private');
+  });
+
+  it('rejects the visit transaction if recording the doctor activity fails', async () => {
+    const h = createHarness();
+    h.doctorActivity.insert.mockRejectedValueOnce(new Error('Activity write failed'));
+    await expect(h.service.markVisited({
+      clinicId: 'clinic-1', appointmentId: 'appointment-1', visitReason: 'Consultation',
+      actorUserId: 'doctor-user-1', actorClinicRole: 'doctor', actorDoctorId: 'doctor-1',
+    })).rejects.toThrow('Activity write failed');
+    expect(h.withTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks doctor ownership under the appointment lock before recording a visit or activity', async () => {
+    const h = createHarness();
+    await expect(h.service.markVisited({
+      clinicId: 'clinic-1', appointmentId: 'appointment-1', visitReason: 'Consultation',
+      actorUserId: 'doctor-user-2', actorClinicRole: 'doctor', actorDoctorId: 'doctor-2',
+    })).rejects.toMatchObject({ code: 'DOCTOR_NOT_OWNER' });
+    expect(h.slots.updateAppointmentStatus).not.toHaveBeenCalled();
+    expect(h.doctorActivity.insert).not.toHaveBeenCalled();
+  });
   it('locks the appointment and writes the patient, visit, status, and event in one transaction', async () => {
     const harness = createHarness();
 

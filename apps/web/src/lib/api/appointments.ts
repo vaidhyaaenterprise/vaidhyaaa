@@ -1,4 +1,8 @@
+import type { EditableAppointmentStatus } from '@vaidya/shared';
+
 import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
+
+export type { EditableAppointmentStatus } from '@vaidya/shared';
 
 export type AppointmentApiRow = {
   id: string;
@@ -145,8 +149,6 @@ export async function updateAppointmentPatientName(
     { patient_name: patientName },
   );
 }
-
-export type EditableAppointmentStatus = 'confirmed' | 'cancelled' | 'no_show' | 'visited';
 
 export async function updateAppointmentStatus(
   clinicId: string,

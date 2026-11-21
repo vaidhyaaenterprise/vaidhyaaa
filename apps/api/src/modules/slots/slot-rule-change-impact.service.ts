@@ -20,6 +20,7 @@ import { DATABASE_CONNECTION } from '../database/database.module';
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { SlotReconciliationService } from './slot-reconciliation.service';
+import { recordDoctorRuleActivity, type DoctorActivityActor } from '../audit/doctor-activity-capture';
 
 export type RuleChangeConflict = {
   slot_id: string;
@@ -118,7 +119,7 @@ export class SlotRuleChangeImpactService {
   }
 
   /** One configuration transaction and one outbox job, including combined changes. */
-  async applyRuleUpdate(clinicId: string, ruleId: string, input: UpdateBookingRuleInput) {
+  async applyRuleUpdate(clinicId: string, ruleId: string, input: UpdateBookingRuleInput, activityActor?: DoctorActivityActor) {
     const parsed = updateBookingRuleSchema.safeParse(input);
     if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
     const patch = parsed.data;
@@ -246,6 +247,7 @@ export class SlotRuleChangeImpactService {
             : {}),
         });
         if (!updated) throw new AppError('NOT_FOUND', 'Booking rule not found.');
+        await recordDoctorRuleActivity(repos, clinicId, updated, activityActor);
         return updated;
       },
     );

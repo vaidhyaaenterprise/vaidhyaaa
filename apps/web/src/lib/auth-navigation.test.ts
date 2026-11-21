@@ -6,6 +6,7 @@ import { doctorSectionFromPathname, doctorSectionHref } from './doctor-navigatio
 describe('doctor route destinations', () => {
   it.each([
     ['/doctor', 'today'],
+    ['/doctor/activity-log', 'activity'],
     ['/doctor/analytics', 'analytics'],
     ['/doctor/patient-history', 'history'],
     ['/doctor/settings', 'settings'],
@@ -47,6 +48,9 @@ describe('doctor route destinations', () => {
   });
 
   it('encodes the intended page for a fresh sign-in', () => {
+    expect(getPostLoginPath('/activity-log', 'admin')).toBe('/activity-log');
+    expect(getPostLoginPath('/activity-log', 'doctor')).toBe('/doctor');
+    expect(getSignInPath('/activity-log')).toBe('/login?next=%2Factivity-log');
     expect(getSignInPath('/doctor/settings')).toBe('/login?next=%2Fdoctor%2Fsettings');
     expect(getSignInPath('/doctor/patient-history')).toBe(
       '/login?next=%2Fdoctor%2Fpatient-history',

@@ -90,13 +90,18 @@ export type DoctorAnalyticsItem = {
     average_confirmed_per_day: number;
   };
   trends: {
-    daily: DoctorAnalyticsTrendItem[];
-    weekly: DoctorAnalyticsTrendItem[];
-    monthly: DoctorAnalyticsTrendItem[];
+    confirmed: DoctorAnalyticsTrendSet;
+    visited: DoctorAnalyticsTrendSet;
   };
   top_conditions: Array<{ condition: string; count: number }>;
   age_groups: Array<{ label: string; count: number }>;
   monthly_summary: Array<DoctorAnalyticsTrendItem & { average_per_day: number }>;
+};
+
+export type DoctorAnalyticsTrendSet = {
+  daily: DoctorAnalyticsTrendItem[];
+  weekly: DoctorAnalyticsTrendItem[];
+  monthly: DoctorAnalyticsTrendItem[];
 };
 
 export type DoctorAnalyticsTrendItem = {
@@ -237,7 +242,7 @@ export class AppointmentsService {
       input.clinicId,
       input.doctorId,
     );
-    const mapPoint = (point: (typeof analytics.trends.daily)[number]) => ({
+    const mapPoint = (point: (typeof analytics.trends.confirmed.daily)[number]) => ({
       period_start: point.periodStart,
       label: point.label,
       total: point.total,
@@ -253,9 +258,16 @@ export class AppointmentsService {
         average_confirmed_per_day: analytics.stats.averageConfirmedPerDay,
       },
       trends: {
-        daily: analytics.trends.daily.map(mapPoint),
-        weekly: analytics.trends.weekly.map(mapPoint),
-        monthly: analytics.trends.monthly.map(mapPoint),
+        confirmed: {
+          daily: analytics.trends.confirmed.daily.map(mapPoint),
+          weekly: analytics.trends.confirmed.weekly.map(mapPoint),
+          monthly: analytics.trends.confirmed.monthly.map(mapPoint),
+        },
+        visited: {
+          daily: analytics.trends.visited.daily.map(mapPoint),
+          weekly: analytics.trends.visited.weekly.map(mapPoint),
+          monthly: analytics.trends.visited.monthly.map(mapPoint),
+        },
       },
       top_conditions: analytics.topConditions,
       age_groups: analytics.ageGroups,

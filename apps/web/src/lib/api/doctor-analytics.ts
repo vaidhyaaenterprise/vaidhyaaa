@@ -12,6 +12,12 @@ export type DoctorAnalyticsMonthlyPoint = DoctorAnalyticsPoint & {
   average_per_day: number;
 };
 
+export type DoctorAnalyticsTrendGroups = {
+  daily: DoctorAnalyticsPoint[];
+  weekly: DoctorAnalyticsPoint[];
+  monthly: DoctorAnalyticsPoint[];
+};
+
 export type DoctorAnalyticsData = {
   stats: {
     confirmed_this_month: number;
@@ -20,9 +26,8 @@ export type DoctorAnalyticsData = {
     average_confirmed_per_day: number;
   };
   trends: {
-    daily: DoctorAnalyticsPoint[];
-    weekly: DoctorAnalyticsPoint[];
-    monthly: DoctorAnalyticsPoint[];
+    confirmed: DoctorAnalyticsTrendGroups;
+    visited: DoctorAnalyticsTrendGroups;
   };
   top_conditions: Array<{ condition: string; count: number }>;
   age_groups: Array<{ label: string; count: number }>;

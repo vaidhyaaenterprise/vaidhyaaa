@@ -244,7 +244,8 @@ export class AppointmentsController {
   }
 
   @Patch(':appointmentId/status')
-  @Roles('clinic_admin')
+  @Roles('clinic_admin', 'doctor')
+  @UseGuards(DoctorOwnershipGuard)
   async updateAppointmentStatus(
     @Param('clinicId') clinicId: string,
     @Param('appointmentId') appointmentId: string,
@@ -264,6 +265,10 @@ export class AppointmentsController {
       appointmentId,
       status: parsed.data.status,
       actorUserId: auth.userId,
+      ...(auth.clinicRole === 'clinic_admin' || auth.clinicRole === 'doctor'
+        ? { actorClinicRole: auth.clinicRole }
+        : {}),
+      ...(auth.clinicRole === 'doctor' && auth.doctorId ? { actorDoctorId: auth.doctorId } : {}),
     });
   }
 
@@ -316,6 +321,7 @@ export class AppointmentsController {
       ...(auth.clinicRole === 'clinic_admin' || auth.clinicRole === 'doctor'
         ? { actorClinicRole: auth.clinicRole }
         : {}),
+      ...(auth.clinicRole === 'doctor' && auth.doctorId ? { actorDoctorId: auth.doctorId } : {}),
     });
   }
 }

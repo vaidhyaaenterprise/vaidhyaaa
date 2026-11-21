@@ -79,17 +79,32 @@ async function mockDoctorPortalApi(page: Page) {
             average_confirmed_per_day: 2,
           },
           trends: {
-            daily: [
-              {
-                period_start: '2026-11-17',
-                label: '17 Nov',
-                total: 5,
-                new_patients: 2,
-                follow_ups: 3,
-              },
-            ],
-            weekly: [],
-            monthly: [],
+            confirmed: {
+              daily: [
+                {
+                  period_start: '2026-11-17',
+                  label: '17 Nov',
+                  total: 5,
+                  new_patients: 2,
+                  follow_ups: 3,
+                },
+              ],
+              weekly: [],
+              monthly: [],
+            },
+            visited: {
+              daily: [
+                {
+                  period_start: '2026-11-17',
+                  label: '17 Nov',
+                  total: 2,
+                  new_patients: 1,
+                  follow_ups: 1,
+                },
+              ],
+              weekly: [],
+              monthly: [],
+            },
           },
           top_conditions: [
             { condition: 'Back pain', count: 8 },
@@ -99,16 +114,29 @@ async function mockDoctorPortalApi(page: Page) {
             { label: '19–30', count: 6 },
             { label: '31–45', count: 12 },
           ],
-          monthly_summary: ['Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov'].map((label, index) => ({
-            period_start: `2026-${String(index + 6).padStart(2, '0')}-01`,
-            label: `${label} 2026`,
-            total: index + 3,
-            new_patients: index + 1,
-            follow_ups: 2,
-            average_per_day: 1,
-          })),
+          monthly_summary: ['Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov'].map((label, index) =>
+            index === 5
+              ? {
+                  period_start: '2026-11-01',
+                  label: 'Nov 2026',
+                  total: 34,
+                  new_patients: 14,
+                  follow_ups: 20,
+                  average_per_day: 2,
+                }
+              : {
+                  period_start: `2026-${String(index + 6).padStart(2, '0')}-01`,
+                  label: `${label} 2026`,
+                  total: index + 3,
+                  new_patients: index + 1,
+                  follow_ups: 2,
+                  average_per_day: 1,
+                },
+          ),
         },
       };
+    } else if (apiPath.endsWith('/doctor-activity/events')) {
+      data = {};
     } else if (apiPath.endsWith('/doctors')) {
       data = {
         doctors: [
@@ -155,11 +183,37 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
 
   const breakdown = page.getByTestId('doctor-analytics-breakdown');
   await expect(breakdown).toBeVisible();
-  const totalCard = page.getByText('Total This Month', { exact: true }).locator('..');
+  const totalCard = page.getByText('Confirmed This Month', { exact: true }).locator('..');
   await expect(totalCard).toContainText('34');
+  await expect(page.getByRole('heading', { name: 'Confirmed Appointment Trend' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Visited Appointment Trend' })).toBeVisible();
   await expect(page.getByText('Back pain', { exact: true })).toBeVisible();
   await expect(page.getByText('Visit Type', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(7);
+
+  const trendChart = page.getByTestId('confirmed-trend-chart');
+  await expect(trendChart.locator('[data-axis-value]')).toHaveText(['0', '1', '2', '3', '4', '5']);
+  await trendChart.getByTestId('confirmed-trend-chart-period-2026-11-17').hover();
+  const trendTooltip = page.getByRole('tooltip');
+  await expect(trendTooltip).toContainText('17 Nov');
+  await expect(trendTooltip).toContainText('Total5');
+  await expect(trendTooltip).toContainText('New2');
+  await expect(trendTooltip).toContainText('Follow-up3');
+
+  const visitedChart = page.getByTestId('visited-trend-chart');
+  await visitedChart.getByTestId('visited-trend-chart-period-2026-11-17').hover();
+  await expect(page.getByRole('tooltip')).toContainText('Total2');
+
+  const novemberRow = page.getByRole('row').filter({ hasText: 'Nov 2026' });
+  await expect(novemberRow).toContainText('34');
+  await expect(novemberRow).toContainText('14');
+  await expect(novemberRow).toContainText('20');
+
+  const ageChart = page.getByTestId('age-distribution-chart');
+  await expect(ageChart.getByText('6', { exact: true })).toBeVisible();
+  await expect(ageChart.getByText('12', { exact: true })).toBeVisible();
+  await ageChart.getByRole('button', { name: 'Age 31–45: 12 patients' }).hover();
+  await expect(page.getByRole('tooltip')).toContainText('31–45: 12 patients');
 
   for (const width of [1024, 1280, 1440, 1536, 1920]) {
     await page.setViewportSize({ width, height: 900 });
@@ -171,6 +225,9 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
         '[data-testid="doctor-analytics-breakdown"]',
       );
       const cards = grid ? Array.from(grid.children) : [];
+      const trendCards = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-testid$="-trend-card"]'),
+      );
 
       return {
         viewportWidth: window.innerWidth,
@@ -178,6 +235,10 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
         mainClientWidth: main?.clientWidth ?? 0,
         mainScrollWidth: main?.scrollWidth ?? 0,
         cardOverflow: cards.map((card) => ({
+          clientWidth: card.clientWidth,
+          scrollWidth: card.scrollWidth,
+        })),
+        trendOverflow: trendCards.map((card) => ({
           clientWidth: card.clientWidth,
           scrollWidth: card.scrollWidth,
         })),
@@ -190,5 +251,44 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
     for (const card of measurements.cardOverflow) {
       expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
     }
+    expect(measurements.trendOverflow).toHaveLength(2);
+    for (const card of measurements.trendOverflow) {
+      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+    }
   }
+});
+
+test('analytics count labels and tooltips remain usable on a mobile viewport', async ({ page }) => {
+  await mockDoctorPortalApi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/doctor/analytics');
+
+  const trendChart = page.getByTestId('confirmed-trend-chart');
+  await expect(trendChart).toBeVisible();
+  await expect(trendChart.locator('[data-axis-value]').first()).toBeVisible();
+  await trendChart.getByTestId('confirmed-trend-chart-period-2026-11-17').hover();
+  await expect(page.getByRole('tooltip')).toContainText('Total5');
+
+  const visitedChart = page.getByTestId('visited-trend-chart');
+  await visitedChart.getByTestId('visited-trend-chart-period-2026-11-17').hover();
+  await expect(page.getByRole('tooltip')).toContainText('Total2');
+
+  const ageChart = page.getByTestId('age-distribution-chart');
+  await page.mouse.move(0, 0);
+  await ageChart.getByRole('button', { name: 'Age 19–30: 6 patients' }).focus();
+  await expect(page.getByRole('tooltip')).toContainText('19–30: 6 patients');
+
+  const layout = await page.evaluate(() => ({
+    viewportWidth: window.innerWidth,
+    documentWidth: document.documentElement.scrollWidth,
+    trendBounds: document
+      .querySelector<HTMLElement>('[data-testid="confirmed-trend-chart"]')
+      ?.getBoundingClientRect()
+      .toJSON(),
+  }));
+  expect(layout.documentWidth).toBeLessThanOrEqual(layout.viewportWidth + 1);
+  expect(layout.trendBounds?.left ?? -1).toBeGreaterThanOrEqual(0);
+  expect(layout.trendBounds?.right ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
+    layout.viewportWidth + 1,
+  );
 });

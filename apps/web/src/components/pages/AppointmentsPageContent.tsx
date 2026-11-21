@@ -872,6 +872,7 @@ export function AppointmentsPageContent() {
         isOpen={isManualModalOpen}
         onClose={() => setIsManualModalOpen(false)}
         bookingRules={bookingRules}
+        clinicTimezone={clinicProfile?.timezone ?? null}
         doctors={doctors}
         services={services}
         doctorServiceMappings={doctorServiceMappings}

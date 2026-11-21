@@ -74,11 +74,21 @@ function setupService() {
     listHolidayDoctors: vi.fn().mockResolvedValue([{ doctorId }]),
     insertHoliday: vi.fn().mockResolvedValue([holiday]),
     patchHoliday: vi.fn().mockResolvedValue([holiday]),
+    patchBookingRule: vi.fn().mockResolvedValue([rule]),
     replaceHolidayDoctors: vi.fn().mockResolvedValue([]),
     listDoctorServiceMappings: vi.fn().mockResolvedValue([]),
     replaceDoctorSchedules: vi.fn().mockResolvedValue([]),
   };
-  const repos = { clinicalSetup, slots: { findBookingRule: vi.fn().mockResolvedValue([rule]) } };
+  const transaction = { active: false, committed: false };
+  const doctorActivity = { insert: vi.fn(async () => {
+    if (!transaction.active) throw new Error('Activity escaped the settings transaction');
+    return [{ id: 'activity-1' }];
+  }) };
+  const portalActivity = { insertAdmin: vi.fn(async () => {
+    if (!transaction.active) throw new Error('Activity escaped the settings transaction');
+    return [{ id: 'admin-activity-1' }];
+  }) };
+  const repos = { clinicalSetup, doctorActivity, portalActivity, slots: { findBookingRule: vi.fn().mockResolvedValue([rule]) } };
   const impact = {
     previewHolidayDate: vi.fn().mockResolvedValue({ blocked: false, conflicts: [] }),
     previewBookingRuleChange: vi.fn().mockResolvedValue({ blocked: false, conflicts: [] }),
@@ -86,8 +96,16 @@ function setupService() {
     previewDoctorSchedulesReplace: vi.fn().mockResolvedValue({ blocked: false, conflicts: [] }),
   };
   const save = vi.fn(
-    async (_clinic: string, _scope: unknown, mutate: (tx: typeof repos) => unknown) =>
-      mutate(repos),
+    async (_clinic: string, _scope: unknown, mutate: (tx: typeof repos) => unknown) => {
+      transaction.active = true;
+      try {
+        const result = await mutate(repos);
+        transaction.committed = true;
+        return result;
+      } finally {
+        transaction.active = false;
+      }
+    },
   );
   dependency(service, 'repos', repos);
   dependency(service, 'scheduleChangeImpact', impact);
@@ -104,10 +122,55 @@ function setupService() {
       })),
     }),
   );
-  return { service, clinicalSetup, repos, impact, save };
+  return { service, clinicalSetup, repos, doctorActivity, portalActivity, transaction, impact, save };
 }
 
 describe('doctor settings ownership and shared persistence', () => {
+  it.each(['createHoliday', 'patchHoliday', 'replaceDoctorSchedules', 'patchBookingRule'] as const)(
+    'records administrator %s atomically as administrator activity', async (action) => {
+      async function act(h: ReturnType<typeof setupService>) {
+        const actor = { userId: actorId, role: 'clinic_admin' as const };
+        if (action === 'createHoliday') return h.service.createHoliday(clinicId, { holiday_date: '2026-11-23', doctor_ids: [doctorId], active: true, is_full_day: true }, actorId, undefined, actor);
+        if (action === 'patchHoliday') return h.service.patchHoliday(clinicId, holiday.id, { active: false }, undefined, actor);
+        if (action === 'replaceDoctorSchedules') return h.service.replaceDoctorSchedules(clinicId, doctorId, { windows: [] }, actor);
+        return h.service.patchBookingRule(clinicId, rule.id, { active: true }, undefined, actor);
+      }
+      const saved = setupService();
+      await act(saved);
+      expect(saved.portalActivity.insertAdmin).toHaveBeenCalledWith(expect.objectContaining({ clinicId, actorUserId: actorId, source: 'automatic' }));
+      expect(saved.doctorActivity.insert).not.toHaveBeenCalled();
+      expect(saved.transaction.committed).toBe(true);
+
+      const failed = setupService();
+      failed.portalActivity.insertAdmin.mockRejectedValueOnce(new Error('Activity write failed'));
+      await expect(act(failed)).rejects.toThrow('Activity write failed');
+      expect(failed.transaction.committed).toBe(false);
+    },
+  );
+
+  it.each(['createHoliday', 'patchHoliday', 'replaceDoctorSchedules', 'patchBookingRule'] as const)(
+    'records %s inside its configuration transaction and prevents a commit when activity persistence fails', async (action) => {
+      async function act(h: ReturnType<typeof setupService>) {
+        const actor = { userId: actorId, doctorId };
+        if (action === 'createHoliday') return h.service.createHoliday(clinicId, { holiday_date: '2026-11-23', doctor_ids: [doctorId], active: true, is_full_day: true }, actorId, doctorId, actor);
+        if (action === 'patchHoliday') return h.service.patchHoliday(clinicId, holiday.id, { active: false }, doctorId, actor);
+        if (action === 'replaceDoctorSchedules') return h.service.replaceDoctorSchedules(clinicId, doctorId, { windows: [] }, actor);
+        return h.service.patchBookingRule(clinicId, rule.id, { active: true }, doctorId, actor);
+      }
+      const saved = setupService();
+      await act(saved);
+      expect(saved.doctorActivity.insert).toHaveBeenCalledWith(expect.objectContaining({
+        clinicId, doctorId, actorUserId: actorId, source: 'automatic',
+      }));
+      expect(saved.transaction.committed).toBe(true);
+
+      const failed = setupService();
+      failed.doctorActivity.insert.mockRejectedValueOnce(new Error('Activity write failed'));
+      await expect(act(failed)).rejects.toThrow('Activity write failed');
+      expect(failed.transaction.committed).toBe(false);
+    },
+  );
+
   it('returns only the signed-in doctor booking rules while admins retain all rules', async () => {
     const { service } = setupService();
     expect(

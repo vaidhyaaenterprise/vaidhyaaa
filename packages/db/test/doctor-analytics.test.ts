@@ -9,14 +9,17 @@ const doctorId = '00000000-0000-4000-8000-000000000401';
 
 describe('doctor analytics aggregation query', () => {
   it('uses clinic-local, doctor-scoped aggregate queries and returns only bounded series', async () => {
-    const monthlyRows = Array.from({ length: 6 }, (_, index) => ({
-      period_start: `2026-${String(index + 6).padStart(2, '0')}-01`,
-      label: `Month ${index + 1}`,
-      total: String(index + 10),
-      new_patients: String(index + 4),
-      follow_ups: '6',
-      average_per_day: '2',
-    }));
+    const monthlyRows = Array.from({ length: 6 }, (_, index) =>
+      (['confirmed', 'visited'] as const).map((status) => ({
+        status,
+        period_start: `2026-${String(index + 6).padStart(2, '0')}-01`,
+        label: `Month ${index + 1}`,
+        total: status === 'confirmed' ? String(index === 5 ? 9 : index + 10) : String(index + 2),
+        new_patients: status === 'confirmed' ? String(index === 5 ? 4 : index + 4) : '1',
+        follow_ups: status === 'confirmed' ? String(index === 5 ? 5 : 6) : String(index + 1),
+        average_per_day: status === 'confirmed' ? String(index === 5 ? 3 : 2) : '1',
+      })),
+    ).flat();
     const execute = vi
       .fn()
       .mockResolvedValueOnce([
@@ -29,20 +32,38 @@ describe('doctor analytics aggregation query', () => {
       ])
       .mockResolvedValueOnce([
         {
+          status: 'confirmed',
           period_start: '2026-11-17',
           label: '17 Nov',
           total: '3',
           new_patients: '2',
           follow_ups: '1',
         },
+        {
+          status: 'visited',
+          period_start: '2026-11-17',
+          label: '17 Nov',
+          total: '1',
+          new_patients: '1',
+          follow_ups: '0',
+        },
       ])
       .mockResolvedValueOnce([
         {
+          status: 'confirmed',
           period_start: '2026-11-16',
           label: '16 Nov',
           total: '8',
           new_patients: '5',
           follow_ups: '3',
+        },
+        {
+          status: 'visited',
+          period_start: '2026-11-16',
+          label: '16 Nov',
+          total: '2',
+          new_patients: '1',
+          follow_ups: '1',
         },
       ])
       .mockResolvedValueOnce(monthlyRows)
@@ -69,7 +90,7 @@ describe('doctor analytics aggregation query', () => {
       followUpConfirmedThisMonth: 5,
       averageConfirmedPerDay: 3,
     });
-    expect(result.trends.daily).toEqual([
+    expect(result.trends.confirmed.daily).toEqual([
       {
         periodStart: '2026-11-17',
         label: '17 Nov',
@@ -78,9 +99,25 @@ describe('doctor analytics aggregation query', () => {
         followUps: 1,
       },
     ]);
-    expect(result.trends.monthly).toHaveLength(6);
+    expect(result.trends.visited.daily).toEqual([
+      {
+        periodStart: '2026-11-17',
+        label: '17 Nov',
+        total: 1,
+        newPatients: 1,
+        followUps: 0,
+      },
+    ]);
+    expect(result.trends.confirmed.monthly).toHaveLength(6);
+    expect(result.trends.visited.monthly).toHaveLength(6);
     expect(result.monthlySummary).toHaveLength(6);
     expect(result.monthlySummary[0]).toMatchObject({ averagePerDay: 2, total: 10 });
+    expect(result.monthlySummary.at(-1)).toMatchObject({
+      total: result.stats.confirmedThisMonth,
+      newPatients: result.stats.newConfirmedThisMonth,
+      followUps: result.stats.followUpConfirmedThisMonth,
+      averagePerDay: result.stats.averageConfirmedPerDay,
+    });
     expect(result.topConditions).toHaveLength(5);
     expect(result.topConditions).not.toContainEqual(
       expect.objectContaining({ condition: 'Must Be Capped' }),
@@ -103,6 +140,8 @@ describe('doctor analytics aggregation query', () => {
 
     for (const query of queries.slice(1, 4)) {
       expect(query.sql).toContain("a.status IN ('confirmed', 'visited')");
+      expect(query.sql).toContain("VALUES ('confirmed'), ('visited')");
+      expect(query.sql).toContain('CROSS JOIN statuses AS s');
       expect(query.sql).toContain('a.clinic_id =');
       expect(query.sql).toContain('a.doctor_id =');
     }
@@ -111,9 +150,12 @@ describe('doctor analytics aggregation query', () => {
     expect(queries[3]!.sql).toContain("interval '5 months'");
     expect(queries[3]!.sql).toContain("interval '1 month'");
 
-    expect(queries[4]!.sql).toContain('FROM patient_visits AS v');
-    expect(queries[4]!.sql).toContain("regexp_replace(btrim(v.diagnosis), '\\s+', ' ', 'g')");
-    expect(queries[4]!.sql).not.toContain('v.visited_at');
+    expect(queries[4]!.sql).toContain('FROM appointment_requests AS a');
+    expect(queries[4]!.sql).toContain(
+      "regexp_replace(btrim(a.reason_for_visit), '\\s+', ' ', 'g')",
+    );
+    expect(queries[4]!.sql).toContain("a.status = 'confirmed'");
+    expect(queries[4]!.sql).not.toContain('diagnosis');
     expect(queries[4]!.sql).toContain('LIMIT 5');
     expect(queries[4]!.sql).toContain('ORDER BY count DESC, normalized_condition ASC');
 

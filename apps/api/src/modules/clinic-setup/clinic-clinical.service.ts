@@ -21,6 +21,7 @@ import {
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { ScheduleChangeImpactService } from '../slots/schedule-change-impact.service';
 import { SlotReconciliationService } from '../slots/slot-reconciliation.service';
+import { recordDoctorRuleActivity, recordPortalMutationActivity, type DoctorActivityActor } from '../audit/doctor-activity-capture';
 
 function formatTime(value: string): string {
   return value.slice(0, 5);
@@ -715,6 +716,7 @@ export class ClinicClinicalService {
     ruleId: string,
     input: UpdateBookingRuleInput,
     doctorId?: string,
+    activityActor?: DoctorActivityActor,
   ) {
     const parsed = updateBookingRuleSchema.safeParse(input);
     if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
@@ -750,6 +752,7 @@ export class ClinicClinicalService {
         clinicId,
         ruleId,
         bookingRuleInput,
+        ...(activityActor ? [activityActor] : []),
       );
       return {
         id: row.id,
@@ -770,8 +773,8 @@ export class ClinicClinicalService {
     const [row] = await this.slotReconciliation.save(
       clinicId,
       { doctorId: existingRule.doctorId, clinicServiceId: existingRule.clinicServiceId },
-      (repos) =>
-        repos.clinicalSetup.patchBookingRule(clinicId, ruleId, {
+      async (repos) => {
+        const rows = await repos.clinicalSetup.patchBookingRule(clinicId, ruleId, {
           ...(bookingRuleInput.slot_duration_minutes !== undefined
             ? { slotDurationMinutes: bookingRuleInput.slot_duration_minutes }
             : {}),
@@ -792,7 +795,12 @@ export class ClinicClinicalService {
             ? { effectiveTo: bookingRuleInput.effective_to }
             : {}),
           ...(bookingRuleInput.active !== undefined ? { active: bookingRuleInput.active } : {}),
-        }),
+        });
+        const updated = rows[0];
+        if (!updated) throw new AppError('NOT_FOUND', 'Booking rule not found.');
+        await recordDoctorRuleActivity(repos, clinicId, updated, activityActor);
+        return rows;
+      },
     );
     if (!row) {
       throw new AppError('NOT_FOUND', 'Booking rule not found.');
@@ -876,7 +884,11 @@ export class ClinicClinicalService {
     input: CreateClinicHolidayInput,
     actorUserId: string,
     scopedDoctorId?: string,
+    activityActor?: DoctorActivityActor,
   ) {
+    if (activityActor && activityActor.role !== 'clinic_admin' && activityActor.doctorId !== scopedDoctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only change their own holidays.');
+    }
     const doctorIds = this.holidayDoctorScope(input.doctor_ids, scopedDoctorId);
     await this.assertHolidayDoctorsBelongToClinic(clinicId, doctorIds);
 
@@ -930,6 +942,12 @@ export class ClinicClinicalService {
         }
 
         await repos.clinicalSetup.replaceHolidayDoctors(clinicId, row.id, doctorIds);
+        if (activityActor) {
+          await recordPortalMutationActivity(repos, clinicId, activityActor, {
+            action: 'holiday_created', targetType: 'holiday', targetId: row.id,
+            summary: `Added a holiday on ${row.holidayDate}${row.isFullDay ? ' (all day)' : ` (${row.startTime?.slice(0, 5)}–${row.endTime?.slice(0, 5)})`}${row.active ? '' : '; inactive'}.`,
+          });
+        }
         return mapHolidayRow(row, doctorIds);
       },
     );
@@ -940,7 +958,11 @@ export class ClinicClinicalService {
     holidayId: string,
     input: PatchClinicHolidayInput,
     scopedDoctorId?: string,
+    activityActor?: DoctorActivityActor,
   ) {
+    if (activityActor && activityActor.role !== 'clinic_admin' && activityActor.doctorId !== scopedDoctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only change their own holidays.');
+    }
     const [existing] = await this.repos.clinicalSetup.findHoliday(clinicId, holidayId);
     if (!existing) {
       throw new AppError('NOT_FOUND', 'Holiday not found.');
@@ -1026,6 +1048,13 @@ export class ClinicClinicalService {
           await repos.clinicalSetup.replaceHolidayDoctors(clinicId, holidayId, nextDoctorIds);
         }
 
+        if (activityActor) {
+          await recordPortalMutationActivity(repos, clinicId, activityActor, {
+            action: row.active ? 'holiday_updated' : 'holiday_removed', targetType: 'holiday', targetId: row.id,
+            summary: `${row.active ? 'Updated' : 'Removed'} a holiday on ${row.holidayDate}${row.active ? row.isFullDay ? ' (all day)' : ` (${row.startTime?.slice(0, 5)}–${row.endTime?.slice(0, 5)})` : ''}.`,
+          });
+        }
+
         return mapHolidayRow(row, nextDoctorIds);
       },
     );
@@ -1040,7 +1069,11 @@ export class ClinicClinicalService {
     clinicId: string,
     doctorId: string,
     input: ReplaceDoctorSchedulesInput,
+    activityActor?: DoctorActivityActor,
   ) {
+    if (activityActor && activityActor.role !== 'clinic_admin' && activityActor.doctorId !== doctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only change their own schedule.');
+    }
     const parsed = replaceDoctorSchedulesSchema.safeParse(input);
     if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
     const mappingIds = input.windows.flatMap((window) =>
@@ -1083,7 +1116,7 @@ export class ClinicClinicalService {
           'Doctor working hours conflict with current clinic hours or appointments.',
           { conflicts: current.conflicts },
         );
-      return repos.clinicalSetup.replaceDoctorSchedules(
+      const updated = await repos.clinicalSetup.replaceDoctorSchedules(
         clinicId,
         doctorId,
         input.windows.map((window) => ({
@@ -1096,6 +1129,17 @@ export class ClinicClinicalService {
           active: window.active ?? true,
         })),
       );
+      if (activityActor) {
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const windows = updated.filter((row) => row.active).map((row) =>
+          `${days[row.dayOfWeek]} ${row.startTime.slice(0, 5)}–${row.endTime.slice(0, 5)}${row.effectiveFrom ? ` from ${row.effectiveFrom}` : ''}${row.effectiveTo ? ` until ${row.effectiveTo}` : ''}`,
+        );
+        await recordPortalMutationActivity(repos, clinicId, activityActor, {
+          action: 'doctor_schedule_updated', targetType: 'doctor_schedule', targetId: doctorId,
+          summary: `Updated working hours${windows.length ? `: ${windows.join(', ')}` : '; no active time windows'}.`.slice(0, 1000),
+        });
+      }
+      return updated;
     });
     return rows.map(mapScheduleRow);
   }

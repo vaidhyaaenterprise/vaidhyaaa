@@ -37,6 +37,8 @@ import { PatientsRepository } from './patients.repository';
 import { ClinicalSetupRepository } from './clinical-setup.repository';
 import { SlotsRepository } from './slots.repository';
 import { CallInboxRepository } from './call-inbox.repository';
+import { DoctorActivityRepository } from './doctor-activity.repository';
+import { PortalActivityRepository } from './portal-activity.repository';
 
 const clinicProfileSelection = {
   name: clinics.name,
@@ -105,6 +107,14 @@ export {
 } from './reviewed-examples.repository';
 export { VoiceRepository, type CallRow } from './voice.repository';
 export { CallInboxRepository } from './call-inbox.repository';
+export {
+  DoctorActivityRepository,
+  type DoctorActivityScope,
+  type DoctorActivityRow,
+  type DoctorActivityInsert,
+  type DoctorActivityListOptions,
+} from './doctor-activity.repository';
+export { PortalActivityRepository, type PortalActivityInsert, type PortalActivityListOptions } from './portal-activity.repository';
 export class ClinicsRepository {
   constructor(private readonly db: Database) {}
 
@@ -524,6 +534,8 @@ export function createRepositories(db: Database) {
     reviewedExamples: new ReviewedExamplesRepository(db),
     voice: new VoiceRepository(db),
     callInbox: new CallInboxRepository(db),
+    doctorActivity: new DoctorActivityRepository(db),
+    portalActivity: new PortalActivityRepository(db),
   };
 }
 

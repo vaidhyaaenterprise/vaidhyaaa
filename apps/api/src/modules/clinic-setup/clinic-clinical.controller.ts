@@ -33,6 +33,7 @@ import { AUTH_CONTEXT_KEY, getAuthContext } from '../../common/guards/auth.guard
 
 import { ClinicClinicalService } from './clinic-clinical.service';
 import { DoctorHistoryService } from './doctor-history.service';
+import type { DoctorActivityActor } from '../audit/doctor-activity-capture';
 
 const createClinicServiceSchema = z.object({
   service_name: z.string().min(1),
@@ -62,6 +63,18 @@ function doctorSettingsWriteScope(request: ClinicalRequest, clinicId: string): s
     throw new AppError('FORBIDDEN', 'Clinic administrator or doctor access is required.');
   }
   return doctorScope(request, clinicId);
+}
+
+function doctorActivityArgs(request: ClinicalRequest, clinicId: string): [] | [DoctorActivityActor] {
+  const auth = getAuthContext(request);
+  if (auth.clinicRole === 'clinic_admin' && auth.clinicId === clinicId) {
+    if (!auth.userId) throw new AppError('FORBIDDEN', 'A clinic administrator profile is required.');
+    return [{ userId: auth.userId, role: 'clinic_admin' }];
+  }
+  if (auth.clinicRole !== 'doctor') return [];
+  const doctorId = doctorScope(request, clinicId);
+  if (!doctorId || !auth.userId) throw new AppError('FORBIDDEN', 'A doctor profile for this clinic is required.');
+  return [{ userId: auth.userId, doctorId }];
 }
 
 @Controller('clinics/:clinicId')
@@ -200,6 +213,7 @@ export class ClinicClinicalController {
       ruleId,
       parsed.data,
       doctorSettingsWriteScope(request, clinicId),
+      ...doctorActivityArgs(request, clinicId),
     );
     return { booking_rule };
   }
@@ -288,6 +302,7 @@ export class ClinicClinicalController {
       parsed.data,
       auth.userId,
       doctorSettingsWriteScope(request, clinicId),
+      ...doctorActivityArgs(request, clinicId),
     );
     return { holiday };
   }
@@ -329,6 +344,7 @@ export class ClinicClinicalController {
       holidayId,
       parsed.data,
       doctorSettingsWriteScope(request, clinicId),
+      ...doctorActivityArgs(request, clinicId),
     );
     return { holiday };
   }
@@ -412,6 +428,7 @@ export class ClinicClinicalController {
       clinicId,
       doctorId,
       parsed.data,
+      ...doctorActivityArgs(request, clinicId),
     );
     return { schedules };
   }

@@ -3,11 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CallInboxPageContent } from '@/components/pages/call-inbox/CallInboxPageContent';
 import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical';
+import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
+const { auth } = vi.hoisted(() => ({
+  auth: {
+    effectiveRole: 'admin',
+    clinicRole: {
+      clinic_id: '00000000-0000-0000-0000-000000000001',
+      role: 'clinic_admin',
+      active: true,
+    },
+  },
+}));
 
 vi.mock('@/components/auth/AuthProvider', () => ({
-  useAuth: () => ({ effectiveRole: 'admin' }),
+  useAuth: () => auth,
 }));
 
 vi.mock('@/hooks/useActiveClinicId', () => ({
@@ -17,6 +28,7 @@ vi.mock('@/hooks/useActiveClinicId', () => ({
 vi.mock('@/lib/api/clinic-clinical', () => ({
   fetchCallInbox: vi.fn(),
 }));
+vi.mock('@/lib/api/clinic-activity', () => ({ recordAdminPortalEvent: vi.fn() }));
 
 const mockedFetchCallInbox = vi.mocked(fetchCallInbox);
 
@@ -63,6 +75,9 @@ const ROWS: CallInboxApiRow[] = [
 ];
 
 beforeEach(() => {
+  auth.effectiveRole = 'admin';
+  auth.clinicRole = { clinic_id: CLINIC_ID, role: 'clinic_admin', active: true };
+  vi.mocked(recordAdminPortalEvent).mockReset().mockResolvedValue(undefined);
   mockedFetchCallInbox
     .mockReset()
     .mockImplementation(async (_clinicId, outcomes = []) =>
@@ -75,6 +90,60 @@ afterEach(() => {
 });
 
 describe('CallInboxPageContent', () => {
+  it('records the canonical call ID rather than a different feed or source ID', async () => {
+    const canonicalCallId = '00000000-0000-4000-8000-000000000912';
+    const feedRow = {
+      ...ROWS[0]!,
+      call_id: canonicalCallId,
+      source_type: 'appointment_request' as const,
+      source_id: '00000000-0000-4000-8000-000000000913',
+    };
+    mockedFetchCallInbox.mockResolvedValueOnce([feedRow]);
+    render(<CallInboxPageContent />);
+    const open = await screen.findByRole('button', { name: /View call details for Patient 1,/ });
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    expect(recordAdminPortalEvent).toHaveBeenCalledWith(CLINIC_ID, {
+      event: 'call_viewed',
+      target_id: canonicalCallId,
+    });
+    expect(recordAdminPortalEvent).toHaveBeenCalledOnce();
+    expect(screen.getByRole('dialog', { name: 'Call details' })).toBeInTheDocument();
+  });
+
+  it('records a generic inbox view without inventing a call ID for a feed-only item', async () => {
+    mockedFetchCallInbox.mockResolvedValueOnce([
+      { ...ROWS[0]!, call_id: null, source_type: 'conversation_message' },
+    ]);
+    render(<CallInboxPageContent />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: /View call details for Patient 1,/ }),
+    );
+    expect(recordAdminPortalEvent).toHaveBeenCalledWith(CLINIC_ID, { event: 'inbox_item_viewed' });
+    expect(recordAdminPortalEvent).toHaveBeenCalledOnce();
+    expect(screen.getByRole('dialog', { name: 'Call details' })).toBeInTheDocument();
+  });
+
+  it('still opens call details if recording the view fails', async () => {
+    vi.mocked(recordAdminPortalEvent).mockRejectedValueOnce(new Error('logging unavailable'));
+    render(<CallInboxPageContent />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: /View call details for Patient 1,/ }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Call details' });
+    expect(within(dialog).getByText('Booked summary')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not impersonate an active clinic admin when the membership is inactive', async () => {
+    auth.clinicRole.active = false;
+    render(<CallInboxPageContent />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: /View call details for Patient 1,/ }),
+    );
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
+  });
+
   it('loads one normalized clinic-scoped inbox and shows all six outcomes', async () => {
     render(<CallInboxPageContent />);
 

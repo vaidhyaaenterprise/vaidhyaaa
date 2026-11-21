@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Reflector } from '@nestjs/core';
 import type { ExecutionContext } from '@nestjs/common';
 import type { AuthContext } from '@vaidya/shared';
+import { DoctorOwnershipGuard } from '../src/common/guards/doctor-ownership.guard';
 import { RbacGuard } from '../src/common/guards/rbac.guard';
 import { AUTH_CONTEXT_KEY } from '../src/common/guards/auth.guard';
 import { AppointmentsController } from '../src/modules/appointment/appointments.controller';
@@ -25,7 +26,10 @@ function context(auth: AuthContext): ExecutionContext {
     getHandler: () => AppointmentsController.prototype.updateAppointmentStatus,
     getClass: () => AppointmentsController,
     switchToHttp: () => ({
-      getRequest: () => ({ [AUTH_CONTEXT_KEY]: auth, params: { clinicId: 'clinic-1' } }),
+      getRequest: () => ({
+        [AUTH_CONTEXT_KEY]: auth,
+        params: { clinicId: 'clinic-1', appointmentId: 'appointment-1' },
+      }),
     }),
   } as unknown as ExecutionContext;
 }
@@ -44,6 +48,7 @@ describe('appointment status endpoint', () => {
         appointmentId: 'appointment-1',
         status,
         actorUserId: 'admin-1',
+        actorClinicRole: 'clinic_admin',
       });
     },
   );
@@ -66,12 +71,62 @@ describe('appointment status endpoint', () => {
   it('enforces real route role metadata and clinic membership', () => {
     const guard = new RbacGuard(new Reflector());
     expect(guard.canActivate(context(auth))).toBe(true);
-    expect(() =>
+    expect(
       guard.canActivate(context({ ...auth, clinicRole: 'doctor', doctorId: 'doctor-1' })),
-    ).toThrow('permission');
+    ).toBe(true);
     expect(() => guard.canActivate(context({ ...auth, clinicId: 'other-clinic' }))).toThrow(
       'Clinic access denied',
     );
+  });
+
+  it('passes the authenticated doctor identity to the status service', async () => {
+    const { controller, correctStatus } = endpoint();
+    const doctorAuth: AuthContext = {
+      userId: 'doctor-user-1',
+      clinicId: 'clinic-1',
+      clinicRole: 'doctor',
+      doctorId: 'doctor-1',
+    };
+    await controller.updateAppointmentStatus('clinic-1', 'appointment-1', { status: 'no_show' }, {
+      [AUTH_CONTEXT_KEY]: doctorAuth,
+    } as never);
+    expect(correctStatus).toHaveBeenCalledWith({
+      clinicId: 'clinic-1',
+      appointmentId: 'appointment-1',
+      status: 'no_show',
+      actorUserId: 'doctor-user-1',
+      actorClinicRole: 'doctor',
+      actorDoctorId: 'doctor-1',
+    });
+  });
+
+  it('applies ownership checks to doctors while clinic admins bypass them', async () => {
+    const getAppointment = vi
+      .fn()
+      .mockResolvedValueOnce({ doctorId: 'doctor-1' })
+      .mockResolvedValueOnce({ doctorId: 'doctor-2' });
+    const guard = new DoctorOwnershipGuard({ getAppointment } as unknown as AppointmentsService);
+    const doctorAuth: AuthContext = {
+      userId: 'doctor-user-1',
+      clinicId: 'clinic-1',
+      clinicRole: 'doctor',
+      doctorId: 'doctor-1',
+    };
+    const unlinkedDoctorAuth: AuthContext = {
+      userId: 'doctor-user-1',
+      clinicId: 'clinic-1',
+      clinicRole: 'doctor',
+    };
+
+    await expect(guard.canActivate(context(doctorAuth))).resolves.toBe(true);
+    await expect(guard.canActivate(context(doctorAuth))).rejects.toMatchObject({
+      code: 'DOCTOR_NOT_OWNER',
+    });
+    await expect(guard.canActivate(context(unlinkedDoctorAuth))).rejects.toMatchObject({
+      code: 'DOCTOR_NOT_OWNER',
+    });
+    await expect(guard.canActivate(context(auth))).resolves.toBe(true);
+    expect(getAppointment).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -112,14 +167,27 @@ function correctionHarness() {
     isDoctorHolidayForWindow: vi.fn().mockResolvedValue([]),
     countSlotLoad: vi.fn().mockResolvedValue({ activeAppointments: 0, activeHolds: 0 }),
   };
+  const doctorActivity = { insert: vi.fn().mockResolvedValue([{ id: 'activity-1' }]) };
   const withTransaction = vi.fn((fn: (db: object) => Promise<unknown>) => fn(tx));
   const withSlotForUpdate = vi.fn(
     (_c: string, _s: string, fn: (s: typeof slot, db: object) => Promise<unknown>) => fn(slot, tx),
   );
   const service = Object.create(AppointmentAdminService.prototype) as AppointmentAdminService;
-  Object.defineProperty(service, 'repos', { value: { appointmentLifecycle: lifecycle, slots } });
+  Object.defineProperty(service, 'repos', {
+    value: { appointmentLifecycle: lifecycle, slots, doctorActivity },
+  });
   Object.defineProperty(service, 'dbService', { value: { withTransaction, withSlotForUpdate } });
-  return { service, appointment, slot, lifecycle, slots, tx, withTransaction, withSlotForUpdate };
+  return {
+    service,
+    appointment,
+    slot,
+    lifecycle,
+    slots,
+    doctorActivity,
+    tx,
+    withTransaction,
+    withSlotForUpdate,
+  };
 }
 const correctionInput = {
   clinicId: 'clinic-1',
@@ -146,6 +214,7 @@ describe('status correction transaction', () => {
       expect(h.lifecycle.insertAppointmentEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           actorUserId: 'admin-1',
+          actorType: 'clinic_admin',
           eventType: 'appointment.status_corrected',
           oldValuesJson: { status: h.appointment.status },
           newValuesJson: { status, appointment_start: h.appointment.appointmentStart },
@@ -206,5 +275,78 @@ describe('status correction transaction', () => {
     await h.service.correctStatus({ ...correctionInput, status: 'cancelled' });
     expect(h.lifecycle.setCorrectedStatus).not.toHaveBeenCalled();
     expect(h.lifecycle.insertAppointmentEvent).not.toHaveBeenCalled();
+  });
+
+  it('records doctor-authored corrections with the doctor actor type', async () => {
+    const h = correctionHarness();
+    h.appointment.appointmentStart = '2000-01-01 09:00:00';
+    h.appointment.appointmentEnd = '2000-01-01 09:30:00';
+    await h.service.correctStatus({
+      ...correctionInput,
+      status: 'visited',
+      actorUserId: 'doctor-user-1',
+      actorClinicRole: 'doctor',
+      actorDoctorId: 'doctor-1',
+    });
+    expect(h.lifecycle.insertAppointmentEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ actorType: 'doctor', actorUserId: 'doctor-user-1' }),
+      h.tx,
+    );
+    expect(h.doctorActivity.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clinicId: 'clinic-1',
+        doctorId: 'doctor-1',
+        actorUserId: 'doctor-user-1',
+        action: 'appointment_status_updated',
+        source: 'automatic',
+        targetId: 'appointment-1',
+      }),
+      h.tx,
+    );
+  });
+
+  it('rejects the status transaction if recording the doctor activity fails', async () => {
+    const h = correctionHarness();
+    h.doctorActivity.insert.mockRejectedValueOnce(new Error('Activity write failed'));
+    await expect(
+      h.service.correctStatus({
+        ...correctionInput,
+        status: 'visited',
+        actorUserId: 'doctor-user-1',
+        actorClinicRole: 'doctor',
+        actorDoctorId: 'doctor-1',
+      }),
+    ).rejects.toThrow('Activity write failed');
+    expect(h.withTransaction).toHaveBeenCalledOnce();
+    expect(h.doctorActivity.insert).toHaveBeenCalledWith(expect.any(Object), h.tx);
+  });
+
+  it('rejects a doctor mismatch before and after the appointment lock without writing', async () => {
+    const first = correctionHarness();
+    await expect(
+      first.service.correctStatus({
+        ...correctionInput,
+        status: 'visited',
+        actorClinicRole: 'doctor',
+        actorDoctorId: 'doctor-2',
+      }),
+    ).rejects.toMatchObject({ code: 'DOCTOR_NOT_OWNER' });
+    expect(first.lifecycle.findAppointmentByIdForUpdate).not.toHaveBeenCalled();
+    expect(first.lifecycle.setCorrectedStatus).not.toHaveBeenCalled();
+
+    const reassigned = correctionHarness();
+    reassigned.lifecycle.findAppointmentByIdForUpdate.mockResolvedValue([
+      { ...reassigned.appointment, doctorId: 'doctor-2' },
+    ]);
+    await expect(
+      reassigned.service.correctStatus({
+        ...correctionInput,
+        status: 'visited',
+        actorClinicRole: 'doctor',
+        actorDoctorId: 'doctor-1',
+      }),
+    ).rejects.toMatchObject({ code: 'DOCTOR_NOT_OWNER' });
+    expect(reassigned.lifecycle.setCorrectedStatus).not.toHaveBeenCalled();
+    expect(reassigned.lifecycle.insertAppointmentEvent).not.toHaveBeenCalled();
   });
 });

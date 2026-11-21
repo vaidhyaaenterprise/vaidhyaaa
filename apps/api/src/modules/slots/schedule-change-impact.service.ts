@@ -14,6 +14,7 @@ import { DATABASE_CONNECTION } from '../database/database.module';
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { SlotRuleChangeImpactService } from './slot-rule-change-impact.service';
+import type { DoctorActivityActor } from '../audit/doctor-activity-capture';
 
 function normalizeClinicLocalTimestamp(value: string): string {
   const trimmed = value.trim();
@@ -274,8 +275,8 @@ export class ScheduleChangeImpactService {
     });
   }
 
-  applyBookingRuleUpdate(clinicId: string, ruleId: string, input: UpdateBookingRuleInput) {
-    return this.ruleImpactService.applyRuleUpdate(clinicId, ruleId, input);
+  applyBookingRuleUpdate(clinicId: string, ruleId: string, input: UpdateBookingRuleInput, activityActor?: DoctorActivityActor) {
+    return this.ruleImpactService.applyRuleUpdate(clinicId, ruleId, input, ...(activityActor ? [activityActor] : []));
   }
 
   async applyBookingRuleChange(

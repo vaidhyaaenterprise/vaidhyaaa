@@ -48,19 +48,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function openModal() {
+function renderModal(clinicTimezone: string | null = 'Asia/Kolkata') {
   const onCreate = vi.fn().mockResolvedValue(undefined);
   render(
     <ManualAppointmentModal
       isOpen
       onClose={vi.fn()}
       bookingRules={DEFAULT_BOOKING_RULES}
+      clinicTimezone={clinicTimezone}
       doctors={[{ id: 'doctor-1', name: 'Doctor' }]}
       services={[{ id: 'service-1', name: 'Consultation' }]}
       doctorServiceMappings={[{ doctorId: 'doctor-1', serviceId: 'service-1' }]}
       onCreateAppointment={onCreate}
     />,
   );
+  return onCreate;
+}
+
+function openModal() {
+  const onCreate = renderModal();
   fireEvent.click(screen.getByRole('button', { name: /Select date/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Today' }));
   return onCreate;
@@ -185,5 +191,86 @@ describe('Manual appointment override time', () => {
     expect(alert).toHaveBeenCalledWith('Please select date and time.');
     expect(onCreate).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Time *')).toHaveValue('slot-2');
+  });
+});
+
+describe('Manual appointment date picker', () => {
+  it('disables past dates and prevents navigation before the clinic current month', async () => {
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: /Select date/ }));
+
+    const yesterday = screen.getByRole('button', { name: 'Unavailable 2026-10-23' });
+    expect(yesterday).toBeDisabled();
+    fireEvent.click(yesterday);
+    expect(screen.getByRole('button', { name: /Select date/ })).toBeInTheDocument();
+    expect(fetchAvailableAppointmentSlots).not.toHaveBeenCalled();
+
+    const previousMonth = screen.getByRole('button', { name: 'Previous month' });
+    expect(previousMonth).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    expect(previousMonth).toBeEnabled();
+    fireEvent.click(previousMonth);
+    expect(previousMonth).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select 2026-10-24' }));
+    await waitFor(() =>
+      expect(fetchAvailableAppointmentSlots).toHaveBeenCalledWith(
+        'clinic-1',
+        expect.objectContaining({ date: '2026-10-24' }),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it('keeps future dates selectable and requests slots for the exact selected date', async () => {
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: /Select date/ }));
+    const futureDate = screen.getByRole('button', { name: 'Select 2026-10-25' });
+    expect(futureDate).toBeEnabled();
+    fireEvent.click(futureDate);
+
+    await waitFor(() =>
+      expect(fetchAvailableAppointmentSlots).toHaveBeenCalledWith(
+        'clinic-1',
+        expect.objectContaining({ date: '2026-10-25' }),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it('uses the clinic timezone rather than UTC or the browser date', async () => {
+    vi.setSystemTime(new Date('2026-10-23T20:00:00Z'));
+    renderModal('Asia/Kolkata');
+    fireEvent.click(screen.getByRole('button', { name: /Select date/ }));
+
+    expect(screen.getByRole('button', { name: 'Unavailable 2026-10-23' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    await waitFor(() =>
+      expect(fetchAvailableAppointmentSlots).toHaveBeenCalledWith(
+        'clinic-1',
+        expect.objectContaining({ date: '2026-10-24' }),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it('rejects a selected date that becomes past before submission', async () => {
+    const onCreate = openModal();
+    await selectSecondSlot();
+    fillPatient();
+
+    vi.setSystemTime(new Date('2026-10-24T20:00:00Z'));
+    submit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Appointment date cannot be in the past',
+    );
+    expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the clinic timezone is unavailable', () => {
+    renderModal(null);
+    expect(screen.getByRole('button', { name: /Clinic date unavailable/ })).toBeDisabled();
+    expect(fetchAvailableAppointmentSlots).not.toHaveBeenCalled();
   });
 });
