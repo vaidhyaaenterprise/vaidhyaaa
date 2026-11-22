@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiRequest } from '@/lib/api/client';
+import { apiGet, apiRequest } from '@/lib/api/client';
 
 export type DoctorActivityEntry = {
   id: string;
@@ -39,25 +39,7 @@ export function fetchDoctorActivity(
   );
 }
 
-export function addDoctorActivity(clinicId: string, summary: string) {
-  return apiPost<DoctorActivityEntry>(`/v1/clinics/${clinicId}/doctor-activity`, { summary });
-}
-
-export type DoctorPortalEvent =
-  | {
-      event:
-        | 'consultation_started'
-        | 'consultation_skipped'
-        | 'consultation_draft_saved'
-        | 'appointment_viewed'
-        | 'patient_history_viewed';
-      target_id: string;
-    }
-  | {
-      event: 'portal_page_viewed';
-      page: 'today' | 'activity' | 'analytics' | 'history' | 'settings';
-    }
-  | { event: 'portal_signed_out' };
+export type DoctorPortalEvent = { event: 'portal_signed_out' };
 
 export async function recordDoctorPortalEvent(
   clinicId: string,

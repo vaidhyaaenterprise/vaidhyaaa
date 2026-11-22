@@ -63,97 +63,28 @@ describe('AppShell', () => {
     expect(main.firstElementChild).toContainElement(screen.getByRole('heading', { name: 'Home' }));
   });
 
-  it('records each admin page visit once while ignoring ordinary rerenders', () => {
+  it('does not record navigation, rerenders or account refreshes as activity', () => {
     const view = render(
       <AppShell>
         <h1>Home</h1>
       </AppShell>,
     );
-    expect(recordAdminPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'portal_page_viewed',
-      page: 'home',
-    });
-    view.rerender(
-      <AppShell>
-        <h1>Updated Home</h1>
-      </AppShell>,
-    );
-    expect(recordAdminPortalEvent).toHaveBeenCalledTimes(1);
-    navigation.pathname = '/appointments';
-    view.rerender(
-      <AppShell>
-        <h1>Appointments</h1>
-      </AppShell>,
-    );
-    expect(recordAdminPortalEvent).toHaveBeenLastCalledWith('clinic-1', {
-      event: 'portal_page_viewed',
-      page: 'appointments',
-    });
-    view.rerender(
-      <AppShell>
-        <h1>Appointments rerender</h1>
-      </AppShell>,
-    );
-    expect(recordAdminPortalEvent).toHaveBeenCalledTimes(2);
-    navigation.pathname = '/activity-log';
-    view.rerender(
-      <AppShell>
-        <h1>Activity Log</h1>
-      </AppShell>,
-    );
-    expect(recordAdminPortalEvent).toHaveBeenLastCalledWith('clinic-1', {
-      event: 'portal_page_viewed',
-      page: 'activity-log',
-    });
-    navigation.pathname = '/appointments';
-    view.rerender(
-      <AppShell>
-        <h1>Appointments again</h1>
-      </AppShell>,
-    );
-    expect(recordAdminPortalEvent).toHaveBeenCalledTimes(4);
-  });
-
-  it('keeps page events scoped to the current admin account and clinic', () => {
-    const view = render(<AppShell>Home</AppShell>);
+    for (const pathname of ['/appointments', '/activity-log', '/settings', '/']) {
+      navigation.pathname = pathname;
+      view.rerender(
+        <AppShell>
+          <h1>Workspace</h1>
+        </AppShell>,
+      );
+    }
     auth.clinicRole = { ...auth.clinicRole, clinic_id: 'clinic-2' };
-    view.rerender(<AppShell>Another clinic</AppShell>);
-    expect(recordAdminPortalEvent).toHaveBeenLastCalledWith('clinic-2', {
-      event: 'portal_page_viewed',
-      page: 'home',
-    });
     auth.me = { user: { id: 'admin-2', name: 'Another admin' } };
-    view.rerender(<AppShell>Another account</AppShell>);
-    expect(recordAdminPortalEvent).toHaveBeenCalledTimes(3);
-  });
-
-  it.each(['doctor', 'inactive admin', 'unknown route'])(
-    'does not record an admin event for %s',
-    (scenario) => {
-      if (scenario === 'doctor') auth.clinicRole.role = 'doctor';
-      if (scenario === 'inactive admin') auth.clinicRole.active = false;
-      if (scenario === 'unknown route') navigation.pathname = '/internal/platform/jobs';
-      render(<AppShell>Workspace</AppShell>);
-      expect(recordAdminPortalEvent).not.toHaveBeenCalled();
-    },
-  );
-
-  it('keeps the workspace usable when recording a page visit fails', async () => {
-    vi.mocked(recordAdminPortalEvent).mockRejectedValueOnce(new Error('logging unavailable'));
-    const view = render(
-      <AppShell>
-        <h1>Workspace remains available</h1>
-      </AppShell>,
-    );
-    await Promise.resolve();
     view.rerender(
       <AppShell>
-        <h1>Workspace remains available</h1>
+        <h1>Updated account</h1>
       </AppShell>,
     );
-    expect(
-      screen.getByRole('heading', { name: 'Workspace remains available' }),
-    ).toBeInTheDocument();
-    expect(recordAdminPortalEvent).toHaveBeenCalledTimes(1);
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Updated account' })).toBeInTheDocument();
   });
 });

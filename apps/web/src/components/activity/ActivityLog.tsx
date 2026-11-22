@@ -1,17 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
-import { ApiRequestError } from '@/lib/api/client';
+import { fetchDoctorActivity, type DoctorActivityPage } from '@/lib/api/doctor-activity';
 import {
-  addDoctorActivity,
-  fetchDoctorActivity,
-  type DoctorActivityPage,
-} from '@/lib/api/doctor-activity';
-import {
-  addClinicActivity,
   fetchClinicActivity,
   type ClinicActivityEntry,
   type ClinicActivityQuery,
@@ -75,38 +69,24 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
   const identity = JSON.stringify([mode, me?.user.id, clinicId, doctorId]);
   const currentIdentity = useRef(identity);
   currentIdentity.current = identity;
-  const [draftFilters, setDraftFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [filterError, setFilterError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>({ status: 'loading' });
+  const [refreshing, setRefreshing] = useState(false);
   const [moreState, setMoreState] = useState<'idle' | 'loading' | 'error'>('idle');
-  const [adding, setAdding] = useState(false);
-  const [summary, setSummary] = useState('');
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [saveError, setSaveError] = useState('');
   const generation = useRef(0);
   const moreController = useRef<AbortController | null>(null);
-  const saving = useRef(false);
-  const mounted = useRef(true);
 
   useEffect(() => {
-    mounted.current = true;
     return () => {
-      mounted.current = false;
       moreController.current?.abort();
     };
   }, []);
 
   useEffect(() => {
-    setDraftFilters(DEFAULT_FILTERS);
     setFilters(DEFAULT_FILTERS);
     setFilterError('');
-    setAdding(false);
-    setSummary('');
-    setSaveState('idle');
-    setSaveError('');
-    saving.current = false;
   }, [identity]);
 
   useEffect(() => {
@@ -115,21 +95,29 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
     moreController.current?.abort();
     setMoreState('idle');
     if (!clinicId || !authorized) {
+      setRefreshing(false);
       setLoadState({ status: 'error' });
       return;
     }
     const controller = new AbortController();
-    setLoadState({ status: 'loading' });
+    setLoadState((previous) =>
+      previous.status === 'ready' && previous.identity === identity
+        ? previous
+        : { status: 'loading' },
+    );
+    setRefreshing(true);
     const fetchActivity = adminMode ? fetchClinicActivity : fetchDoctorActivity;
     void fetchActivity(clinicId, queryFor(filters, adminMode), controller.signal)
       .then((page) => {
         if (!controller.signal.aborted && generation.current === requestGeneration) {
           setLoadState({ status: 'ready', identity, page });
+          setRefreshing(false);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted && generation.current === requestGeneration) {
           setLoadState({ status: 'error' });
+          setRefreshing(false);
         }
       });
     return () => controller.abort();
@@ -140,24 +128,30 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
   const hasDateFilter = Boolean(filters.from || filters.to);
   const hasFilters = hasDateFilter || (adminMode && filters.actor !== 'all');
 
-  function applyFilters(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function applyFilters(nextFilters: Filters) {
     if (!page) return;
     if (
-      (draftFilters.from && draftFilters.from < page.earliestDate) ||
-      (draftFilters.to && draftFilters.to < page.earliestDate) ||
-      draftFilters.from > page.todayDate ||
-      draftFilters.to > page.todayDate
+      (nextFilters.from && nextFilters.from < page.earliestDate) ||
+      (nextFilters.to && nextFilters.to < page.earliestDate) ||
+      nextFilters.from > page.todayDate ||
+      nextFilters.to > page.todayDate
     ) {
       setFilterError('Choose dates within the last three months, up to today.');
       return;
     }
-    if (draftFilters.from && draftFilters.to && draftFilters.from > draftFilters.to) {
+    if (nextFilters.from && nextFilters.to && nextFilters.from > nextFilters.to) {
       setFilterError('From date must be on or before To date.');
       return;
     }
     setFilterError('');
-    setFilters({ ...draftFilters });
+    setFilters((current) =>
+      current.from === nextFilters.from &&
+      current.to === nextFilters.to &&
+      current.order === nextFilters.order &&
+      current.actor === nextFilters.actor
+        ? current
+        : nextFilters,
+    );
   }
 
   async function loadMore() {
@@ -205,37 +199,6 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
     }
   }
 
-  async function saveActivity(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!clinicId || saving.current || !summary.trim()) return;
-    saving.current = true;
-    setSaveState('saving');
-    setSaveError('');
-    try {
-      const addActivity = adminMode ? addClinicActivity : addDoctorActivity;
-      await addActivity(clinicId, summary.trim());
-      if (!mounted.current || currentIdentity.current !== identity) return;
-      setSummary('');
-      setAdding(false);
-      setSaveState('saved');
-      // A manual activity is recorded now, so show the latest entries after adding it.
-      setDraftFilters(DEFAULT_FILTERS);
-      setFilters(DEFAULT_FILTERS);
-      setFilterError('');
-      setReloadKey((value) => value + 1);
-    } catch (error) {
-      if (!mounted.current || currentIdentity.current !== identity) return;
-      setSaveState('idle');
-      setSaveError(
-        error instanceof ApiRequestError
-          ? error.message
-          : 'Could not add the activity. Please try again.',
-      );
-    } finally {
-      if (mounted.current && currentIdentity.current === identity) saving.current = false;
-    }
-  }
-
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -243,86 +206,12 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
           <h1 className="text-[26px] font-black tracking-tight text-slate-900">Activity Log</h1>
           <p className="mt-1 text-sm text-slate-500">
             {adminMode
-              ? 'Clinic admin and doctor activity from the last three months.'
-              : 'Your portal activity from the last three months.'}{' '}
+              ? 'Clinic admin and doctor sign-ins, sign-outs, and saved changes from the last three months.'
+              : 'Your sign-ins, sign-outs, and saved changes from the last three months.'}{' '}
             Recorded entries are read-only.
           </p>
         </div>
-        {authorized ? (
-          <button
-            type="button"
-            className={PRIMARY_BUTTON}
-            aria-expanded={adding}
-            aria-controls="add-doctor-activity"
-            disabled={saveState === 'saving'}
-            onClick={() => {
-              setAdding((value) => !value);
-              setSaveState('idle');
-              setSaveError('');
-            }}
-          >
-            + Add activity
-          </button>
-        ) : null}
       </div>
-
-      {saveState === 'saved' ? (
-        <p
-          role="status"
-          className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-800"
-        >
-          Activity added.
-        </p>
-      ) : null}
-
-      {adding && authorized ? (
-        <form
-          id="add-doctor-activity"
-          onSubmit={saveActivity}
-          className="space-y-3 rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm"
-        >
-          <label className="block text-sm font-bold text-slate-700">
-            Activity details
-            <textarea
-              autoFocus
-              value={summary}
-              onChange={(event) => setSummary(event.target.value)}
-              maxLength={1000}
-              required
-              disabled={saveState === 'saving'}
-              rows={3}
-              className={INPUT_CLASS}
-              placeholder="Describe the activity you want to record"
-              aria-describedby="activity-entry-help"
-            />
-          </label>
-          <p id="activity-entry-help" className="text-xs text-slate-500">
-            This adds a manual entry with the current date and time. Saved entries cannot be edited.
-          </p>
-          {saveError ? (
-            <p role="alert" className="text-sm text-red-700">
-              {saveError}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="submit"
-              disabled={saveState === 'saving' || !summary.trim()}
-              className={PRIMARY_BUTTON}
-            >
-              {saveState === 'saving' ? 'Adding…' : 'Save activity'}
-            </button>
-            <button
-              type="button"
-              disabled={saveState === 'saving'}
-              className={SECONDARY_BUTTON}
-              onClick={() => setAdding(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      ) : null}
 
       {!authorized ? (
         <ErrorState
@@ -335,22 +224,17 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
         />
       ) : (
         <>
-          <form
-            onSubmit={applyFilters}
-            className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm"
-          >
+          <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
             <div
-              className={`grid min-w-0 gap-4 sm:grid-cols-2 ${adminMode ? 'xl:grid-cols-4' : 'xl:grid-cols-[1fr_1fr_1fr_auto]'} xl:items-end`}
+              className={`grid min-w-0 gap-4 sm:grid-cols-2 ${adminMode ? 'xl:grid-cols-[minmax(12rem,1.2fr)_1fr_1fr_1fr_auto]' : 'xl:grid-cols-[1fr_1fr_1fr_auto]'} xl:items-end`}
             >
               {adminMode ? (
                 <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                   Activity by
                   <select
-                    value={draftFilters.actor}
+                    value={filters.actor}
                     disabled={!page}
-                    onChange={(event) =>
-                      setDraftFilters((value) => ({ ...value, actor: event.target.value }))
-                    }
+                    onChange={(event) => applyFilters({ ...filters, actor: event.target.value })}
                     className={INPUT_CLASS}
                   >
                     <option value="all">All activity</option>
@@ -367,13 +251,11 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 From
                 <input
                   type="date"
-                  value={draftFilters.from}
+                  value={filters.from}
                   min={page?.earliestDate}
-                  max={draftFilters.to || page?.todayDate}
+                  max={filters.to || page?.todayDate}
                   disabled={!page}
-                  onChange={(event) =>
-                    setDraftFilters((value) => ({ ...value, from: event.target.value }))
-                  }
+                  onChange={(event) => applyFilters({ ...filters, from: event.target.value })}
                   className={INPUT_CLASS}
                 />
               </label>
@@ -381,26 +263,24 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 To
                 <input
                   type="date"
-                  value={draftFilters.to}
-                  min={draftFilters.from || page?.earliestDate}
+                  value={filters.to}
+                  min={filters.from || page?.earliestDate}
                   max={page?.todayDate}
                   disabled={!page}
-                  onChange={(event) =>
-                    setDraftFilters((value) => ({ ...value, to: event.target.value }))
-                  }
+                  onChange={(event) => applyFilters({ ...filters, to: event.target.value })}
                   className={INPUT_CLASS}
                 />
               </label>
               <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Sort by
                 <select
-                  value={draftFilters.order}
+                  value={filters.order}
                   disabled={!page}
                   onChange={(event) =>
-                    setDraftFilters((value) => ({
-                      ...value,
+                    applyFilters({
+                      ...filters,
                       order: event.target.value as Filters['order'],
-                    }))
+                    })
                   }
                   className={INPUT_CLASS}
                 >
@@ -409,14 +289,10 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 </select>
               </label>
               <div className="flex flex-wrap gap-2">
-                <button type="submit" disabled={!page} className={PRIMARY_BUTTON}>
-                  Apply filters
-                </button>
                 <button
                   type="button"
                   className={SECONDARY_BUTTON}
                   onClick={() => {
-                    setDraftFilters(DEFAULT_FILTERS);
                     setFilters(DEFAULT_FILTERS);
                     setFilterError('');
                     if (loadState.status === 'error') setReloadKey((value) => value + 1);
@@ -432,10 +308,16 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
               </p>
             ) : null}
             <p className="mt-3 text-xs text-slate-500">
-              Select the same From and To date to see one day. Logs older than three months are
-              automatically deleted.{page ? ` Dates and times use ${page.timezone}.` : ''}
+              Filters update the activity list automatically. Select the same From and To date to
+              see one day. Logs older than three months are automatically deleted.
+              {page ? ` Dates and times use ${page.timezone}.` : ''}
             </p>
-          </form>
+            {page && refreshing ? (
+              <p role="status" className="mt-2 text-xs font-semibold text-teal-700">
+                Updating activity…
+              </p>
+            ) : null}
+          </div>
 
           {!page ? (
             loadState.status === 'error' ? (
@@ -485,8 +367,8 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                     hasFilters
                       ? 'Choose another date range or activity filter within the last three months.'
                       : adminMode
-                        ? 'Actions by clinic admins and doctors in this clinic will appear here.'
-                        : 'Your actions in the doctor portal will appear here.'
+                        ? 'Sign-ins, sign-outs, and saved changes by clinic admins and doctors will appear here.'
+                        : 'Your sign-ins, sign-outs, and saved changes will appear here.'
                   }
                 />
               ) : (

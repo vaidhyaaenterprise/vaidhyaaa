@@ -51,6 +51,7 @@ describe('AuthService password login', () => {
       {} as EmailService,
     );
     (service as unknown as { repos: Repositories }).repos = {
+      portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) },
       auth: {
         findUserByUsernameOrEmail,
         touchUserLastLogin,
@@ -164,7 +165,7 @@ describe('role-specific password sessions', () => {
       { JWT_SECRET: 'test-secret' } as ApiEnv,
       {} as EmailService,
     );
-    (service as unknown as { repos: Repositories }).repos = { auth } as unknown as Repositories;
+    (service as unknown as { repos: Repositories }).repos = { auth, portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) } } as unknown as Repositories;
     return { service, auth };
   }
 

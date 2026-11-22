@@ -160,32 +160,21 @@ async function settledQueue() {
 }
 
 describe('database-backed doctor dashboard', () => {
-  it('tracks appointment views and local consultation actions without sending clinical text into the activity log', async () => {
+  it('does not log appointment views, local consultation actions or unsaved clinical drafts', async () => {
     vi.mocked(fetchAppointments).mockResolvedValue([appointment()]);
     render(<TodayQueue />);
     await settledQueue();
     fireEvent.click(screen.getByText('Arun Kumar'));
-    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'appointment_viewed',
-      target_id: 'appointment-1',
-    });
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
-    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'consultation_skipped',
-      target_id: 'appointment-1',
-    });
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Start Consultation/ }));
     fireEvent.change(screen.getByLabelText('Findings / Notes'), {
       target: { value: 'Private examination text' },
     });
-    vi.mocked(recordDoctorPortalEvent).mockRejectedValueOnce(new Error('Logging unavailable'));
     fireEvent.click(screen.getByRole('button', { name: /Save Draft/ }));
     expect(screen.getByText('Draft saved.')).toBeInTheDocument();
-    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'consultation_draft_saved',
-      target_id: 'appointment-1',
-    });
-    expect(JSON.stringify(vi.mocked(recordDoctorPortalEvent).mock.calls)).not.toContain('Private');
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
     expect(markAppointmentVisited).not.toHaveBeenCalled();
   });
 
@@ -227,10 +216,7 @@ describe('database-backed doctor dashboard', () => {
     expect(screen.getByText('Confirmed', { exact: true }).parentElement).toHaveTextContent('1');
     expect(screen.getByText('Total', { exact: true }).parentElement).toHaveTextContent('2');
     fireEvent.click(screen.getByRole('button', { name: /Start Consultation/ }));
-    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'consultation_started',
-      target_id: 'appointment-1',
-    });
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
     expect(screen.getByText('Confirmed', { exact: true }).parentElement).toHaveTextContent('1');
     expect(screen.getByText('Total', { exact: true }).parentElement).toHaveTextContent('2');
   });

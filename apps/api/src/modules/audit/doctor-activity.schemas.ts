@@ -14,10 +14,7 @@ export const doctorActivityQuerySchema = z.object({
 }).strict();
 export type DoctorActivityQuery = z.infer<typeof doctorActivityQuerySchema>;
 
-export const doctorManualActivitySchema = z.object({
-  summary: z.string().trim().min(1, 'Enter an activity.').max(1000, 'Use 1,000 characters or fewer.'),
-}).strict();
-
+// Recognize old client payloads so they can be ignored without recording them.
 export const doctorActivityEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('consultation_started'), target_id: z.string().uuid() }).strict(),
   z.object({ event: z.literal('consultation_skipped'), target_id: z.string().uuid() }).strict(),

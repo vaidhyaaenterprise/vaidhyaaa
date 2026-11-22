@@ -1,12 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  addClinicActivity,
-  fetchClinicActivity,
-  type ClinicActivityPage,
-} from '@/lib/api/clinic-activity';
-import { addDoctorActivity, fetchDoctorActivity } from '@/lib/api/doctor-activity';
+import { fetchClinicActivity, type ClinicActivityPage } from '@/lib/api/clinic-activity';
+import { fetchDoctorActivity } from '@/lib/api/doctor-activity';
 import { ActivityLogPageContent } from './ActivityLogPageContent';
 
 const { auth } = vi.hoisted(() => ({
@@ -24,11 +20,9 @@ const { auth } = vi.hoisted(() => ({
 vi.mock('@/components/auth/AuthProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/api/clinic-activity', () => ({
   fetchClinicActivity: vi.fn(),
-  addClinicActivity: vi.fn(),
 }));
 vi.mock('@/lib/api/doctor-activity', () => ({
   fetchDoctorActivity: vi.fn(),
-  addDoctorActivity: vi.fn(),
 }));
 
 function page(overrides: Partial<ClinicActivityPage> = {}): ClinicActivityPage {
@@ -72,16 +66,6 @@ beforeEach(() => {
   auth.clinicRole = { clinic_id: 'clinic-1', doctor_id: null, role: 'clinic_admin', active: true };
   auth.me = { user: { id: 'admin-1' } };
   vi.mocked(fetchClinicActivity).mockResolvedValue(page());
-  vi.mocked(addClinicActivity).mockResolvedValue({
-    id: 'manual',
-    action: 'manual',
-    summary: 'Recorded follow-up.',
-    source: 'manual',
-    occurredAt: '2026-11-22T10:00:00Z',
-    actorRole: 'clinic_admin',
-    actorName: 'Clinic Manager',
-    doctorId: null,
-  });
 });
 
 afterEach(cleanup);
@@ -101,54 +85,75 @@ describe('clinic admin Activity Log', () => {
       expect.any(AbortSignal),
     );
     expect(fetchDoctorActivity).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: /edit|delete|remove/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /edit|delete|remove|add activity|save activity/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Activity details')).not.toBeInTheDocument();
   });
 
-  it('combines a doctor filter with same-day dates and swaps cleanly to clinic-admin-only activity', async () => {
+  it('immediately applies actor, date and sort filters and renders only the matching activity', async () => {
+    const allActivity = page();
+    const adminEntry = allActivity.entries[0]!;
+    const doctorEntry = allActivity.entries[1]!;
+    vi.mocked(fetchClinicActivity).mockImplementation(async (_clinicId, query) => {
+      const activeQuery = query ?? {};
+      if (activeQuery.actor_role === 'clinic_admin') return page({ entries: [adminEntry] });
+      if (activeQuery.doctor_id) return page({ entries: [doctorEntry] });
+      return allActivity;
+    });
     render(<ActivityLogPageContent />);
     await screen.findByText('Updated clinic information.');
     fireEvent.change(screen.getByLabelText('Activity by'), {
       target: { value: 'doctor-inactive' },
     });
+    await waitFor(() =>
+      expect(fetchClinicActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        { doctor_id: 'doctor-inactive', order: 'desc' },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByText('Updated Wednesday working hours.')).toBeInTheDocument();
+    expect(screen.queryByText('Updated clinic information.')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-21' } });
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-21' } });
     fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'asc' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await screen.findByText('Updated clinic information.');
-    expect(fetchClinicActivity).toHaveBeenLastCalledWith(
-      'clinic-1',
-      { doctor_id: 'doctor-inactive', from: '2026-11-21', to: '2026-11-21', order: 'asc' },
-      expect.any(AbortSignal),
+    await waitFor(() =>
+      expect(fetchClinicActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        {
+          doctor_id: 'doctor-inactive',
+          from: '2026-11-21',
+          to: '2026-11-21',
+          order: 'asc',
+        },
+        expect.any(AbortSignal),
+      ),
     );
     fireEvent.change(screen.getByLabelText('Activity by'), { target: { value: 'clinic_admin' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await screen.findByText('Updated clinic information.');
-    expect(fetchClinicActivity).toHaveBeenLastCalledWith(
-      'clinic-1',
-      { actor_role: 'clinic_admin', from: '2026-11-21', to: '2026-11-21', order: 'asc' },
-      expect.any(AbortSignal),
+    expect(await screen.findByText('Updated clinic information.')).toBeInTheDocument();
+    expect(screen.queryByText('Updated Wednesday working hours.')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchClinicActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        {
+          actor_role: 'clinic_admin',
+          from: '2026-11-21',
+          to: '2026-11-21',
+          order: 'asc',
+        },
+        expect.any(AbortSignal),
+      ),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    await screen.findByText('Updated clinic information.');
-    expect(fetchClinicActivity).toHaveBeenLastCalledWith(
-      'clinic-1',
-      { order: 'desc' },
-      expect.any(AbortSignal),
+    expect(await screen.findByText('Updated Wednesday working hours.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchClinicActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        { order: 'desc' },
+        expect.any(AbortSignal),
+      ),
     );
-  });
-
-  it('adds manual activity through the clinic admin endpoint without choosing an actor', async () => {
-    render(<ActivityLogPageContent />);
-    await screen.findByText('Updated clinic information.');
-    fireEvent.click(screen.getByRole('button', { name: '+ Add activity' }));
-    fireEvent.change(screen.getByLabelText('Activity details'), {
-      target: { value: '  Recorded follow-up.  ' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Save activity' }));
-    expect(await screen.findByText('Activity added.')).toBeInTheDocument();
-    expect(addClinicActivity).toHaveBeenCalledWith('clinic-1', 'Recorded follow-up.');
-    expect(addDoctorActivity).not.toHaveBeenCalled();
-    await waitFor(() => expect(fetchClinicActivity).toHaveBeenCalledTimes(2));
   });
 
   it('blocks doctor credentials from reading the combined clinic log', () => {
@@ -157,6 +162,28 @@ describe('clinic admin Activity Log', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Clinic admin access required');
     expect(fetchClinicActivity).not.toHaveBeenCalled();
     expect(fetchDoctorActivity).not.toHaveBeenCalled();
+  });
+
+  it('keeps historical manual entries visible without allowing new entries', async () => {
+    vi.mocked(fetchClinicActivity).mockResolvedValueOnce(
+      page({
+        entries: [
+          {
+            ...page().entries[0]!,
+            source: 'manual',
+            action: 'manual',
+            summary: 'Previously recorded activity.',
+          },
+        ],
+      }),
+    );
+    render(<ActivityLogPageContent />);
+    expect(await screen.findByText('Previously recorded activity.')).toBeInTheDocument();
+    expect(screen.getByText('Manual activity')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /add activity|save activity/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Activity details')).not.toBeInTheDocument();
   });
 
   it('ignores a previous clinic response after the active admin membership changes', async () => {

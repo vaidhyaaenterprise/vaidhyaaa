@@ -66,8 +66,8 @@ describe('Doctor Activity HTTP routes and feature-module wiring', () => {
       expect(list.statusCode).toBe(200);
       expect(list.json()).toMatchObject({ entries: [{ id: entry.id, occurredAt: '2026-11-21T10:00:00.000Z' }], timezone: 'Asia/Kolkata' });
       const manual = await app.inject({ method: 'POST', url, headers, payload: { summary: 'Called a patient.' } });
-      expect(manual.statusCode).toBe(201);
-      expect(repository.insert).toHaveBeenLastCalledWith(expect.objectContaining({ clinicId, doctorId, actorUserId: userId, source: 'manual' }));
+      expect(manual.statusCode).toBe(404);
+      expect(repository.insert).not.toHaveBeenCalled();
       for (const [index, request] of [
         { method: 'GET' as const, url, headers: {} },
         { method: 'GET' as const, url, headers: { 'x-test-role': 'clinic_admin' } },
@@ -76,16 +76,21 @@ describe('Doctor Activity HTTP routes and feature-module wiring', () => {
         { method: 'GET' as const, url: url.replace(clinicId, otherId), headers },
       ].entries()) expect((await app.inject(request)).statusCode).toBe(index === 0 ? 401 : 403);
       expect((await app.inject({ method: 'GET', url: `${url}?from=2026-11-22`, headers })).statusCode).toBe(400);
-      expect((await app.inject({ method: 'POST', url, headers, payload: { summary: 'Changed', doctorId: otherId } })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url, headers, payload: { summary: 'Changed', doctorId: otherId } })).statusCode).toBe(404);
       for (const method of ['PATCH', 'PUT', 'DELETE'] as const) expect((await app.inject({ method, url: `${url}/${entry.id}`, headers, payload: { summary: 'Rewrite' } })).statusCode).toBe(404);
-      expect(repository.insert).toHaveBeenCalledTimes(1);
+      expect(repository.insert).not.toHaveBeenCalled();
       vi.stubEnv('CRON_SECRET', 'activity-retention-test-secret');
       for (const authorization of ['', 'Bearer wrong-secret']) {
         expect((await app.inject({ method: 'GET', url: '/internal/jobs/doctor-activity-retention', headers: { authorization } })).statusCode).toBe(401);
       }
       const history = await app.inject({ method: 'GET', url: `/v1/clinics/${clinicId}/patients/history?name=Private`, headers });
       expect(history.statusCode).toBe(200);
-      expect(repository.insert).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'patient_history_searched', source: 'automatic', summary: 'Searched patient history by patient name; 0 patients found.' }));
+      expect(repository.insert).not.toHaveBeenCalled();
+      const ignored = await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_page_viewed', page: 'settings' } });
+      expect(ignored.json()).toEqual({ ignored: true });
+      expect(repository.insert).not.toHaveBeenCalled();
+      expect((await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_signed_out' } })).statusCode).toBe(201);
+      expect(repository.insert).toHaveBeenLastCalledWith(expect.objectContaining({ clinicId, doctorId, actorUserId: userId, action: 'portal_signed_out', source: 'automatic' }));
       expect(JSON.stringify(repository.insert.mock.calls)).not.toContain('Private');
     } finally { await app.close(); }
   });

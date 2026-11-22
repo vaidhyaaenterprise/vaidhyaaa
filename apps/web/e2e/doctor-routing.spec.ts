@@ -191,7 +191,7 @@ test('doctor navigation uses distinct URLs that survive refresh and browser Back
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await mockApi(context);
+  const api = await mockApi(context);
   await page.goto('/login');
   await signIn(page, 'doctor');
   const nav = page.getByRole('navigation', { name: 'Doctor navigation', exact: true });
@@ -216,6 +216,7 @@ test('doctor navigation uses distinct URLs that survive refresh and browser Back
   await expectSection(page, '/doctor/patient-history', 'Patient History');
   await nav.getByRole('link', { name: /^Today/ }).click();
   await expectSection(page, '/doctor', "Today's Queue");
+  expect(api.protectedRequests.filter(({ path }) => path.endsWith('/events'))).toEqual([]);
 });
 
 test('mobile doctor navigation changes URL and keeps the selected section on reload', async ({
@@ -223,7 +224,7 @@ test('mobile doctor navigation changes URL and keeps the selected section on rel
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await mockApi(context);
+  const api = await mockApi(context);
   await page.goto('/login');
   await signIn(page, 'doctor');
   const settings = page
@@ -234,6 +235,7 @@ test('mobile doctor navigation changes URL and keeps the selected section on rel
   await expect(settings).toHaveAttribute('aria-current', 'page');
   await page.reload();
   await expectSection(page, '/doctor/settings', 'Settings');
+  expect(api.protectedRequests.filter(({ path }) => path.endsWith('/events'))).toEqual([]);
 });
 
 test('signing in from a protected doctor deep link returns to that exact section', async ({

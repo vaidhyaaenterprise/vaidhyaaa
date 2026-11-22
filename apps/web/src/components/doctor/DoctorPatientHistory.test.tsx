@@ -213,7 +213,7 @@ function historyRow(dialog: HTMLElement, text: string) {
 }
 
 describe('Patient history activity tracking', () => {
-  it('records the actual patient only when a clinic admin opens history details', async () => {
+  it('does not log clinic-admin searches or opening patient history details', async () => {
     clinicRole = { clinic_id: 'clinic-1', role: 'clinic_admin', doctor_id: null, active: true };
     mockedSearchPatientHistory.mockResolvedValue([patient]);
     render(<DoctorPatientHistory />);
@@ -224,18 +224,14 @@ describe('Patient history activity tracking', () => {
     expect(recordAdminPortalEvent).not.toHaveBeenCalled();
     fireEvent.click(open);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(recordAdminPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'patient_history_viewed',
-      target_id: patient.id,
-    });
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
     expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
-    expect(recordAdminPortalEvent).toHaveBeenCalledOnce();
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
   });
 
-  it('keeps history details available if admin activity tracking fails', async () => {
+  it('opens history details without issuing an activity request', async () => {
     clinicRole = { clinic_id: 'clinic-1', role: 'clinic_admin', doctor_id: null, active: true };
-    vi.mocked(recordAdminPortalEvent).mockRejectedValueOnce(new Error('logging unavailable'));
     const dialog = await searchAndOpen();
     expect(within(dialog).getByText('First reason')).toBeInTheDocument();
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
@@ -397,10 +393,7 @@ describe('Patient history appointment status editing', () => {
         reason_for_visit: 'Other doctor reason',
       },
     ]);
-    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'patient_history_viewed',
-      target_id: patient.id,
-    });
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
     expect(recordAdminPortalEvent).not.toHaveBeenCalled();
     const ownRows = [historyRow(dialog, 'First reason'), historyRow(dialog, 'Second reason')];
     for (const row of ownRows) {

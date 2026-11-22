@@ -68,8 +68,8 @@ describe('Administrator activity HTTP scope and real API envelopes', () => {
       const list = await app.inject({ method: 'GET', url, headers });
       expect(list.statusCode).toBe(200);
       expect(list.json()).toMatchObject({ data: { entries: [{ id: entry.id, actorRole: 'clinic_admin', actorName: 'Manager' }], doctors: [{ id: doctorId }], timezone: 'Asia/Kolkata' } });
-      expect((await app.inject({ method: 'POST', url, headers, payload: { summary: 'Called a patient.' } })).statusCode).toBe(201);
-      expect(administratorRepository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ clinicId, actorUserId: userId, source: 'manual' }));
+      expect((await app.inject({ method: 'POST', url, headers, payload: { summary: 'Called a patient.' } })).statusCode).toBe(404);
+      expect(administratorRepository.insertAdmin).not.toHaveBeenCalled();
       expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
       for (const request of [
         { method: 'GET' as const, url, headers: { 'x-test-role': 'doctor' } },
@@ -80,17 +80,22 @@ describe('Administrator activity HTTP scope and real API envelopes', () => {
       expect((await app.inject({ method: 'GET', url: `${url}?doctor_id=${otherId}`, headers })).statusCode).toBe(404);
       expect((await app.inject({ method: 'GET', url: `${url}?from=2026-08-20`, headers })).statusCode).toBe(400);
       expect((await app.inject({ method: 'GET', url: `${url}?doctor_id=${doctorId}&actor_role=clinic_admin`, headers })).statusCode).toBe(400);
-      expect((await app.inject({ method: 'POST', url, headers, payload: { summary: 'Forged', actorRole: 'doctor' } })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url, headers, payload: { summary: 'Forged', actorRole: 'doctor' } })).statusCode).toBe(404);
       for (const method of ['PATCH', 'PUT', 'DELETE'] as const) expect((await app.inject({ method, url: `${url}/${entry.id}`, headers, payload: { summary: 'Rewrite' } })).statusCode).toBe(404);
-      expect(administratorRepository.insertAdmin).toHaveBeenCalledTimes(1);
+      expect(administratorRepository.insertAdmin).not.toHaveBeenCalled();
       const historyUrl = `/v1/clinics/${clinicId}/patients/history?name=Private`;
       const history = await app.inject({ method: 'GET', url: historyUrl, headers });
       expect(history.json()).toMatchObject({ data: { patients: [{ id: 'patient-1' }, { id: 'patient-2' }] } });
-      expect(administratorRepository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'patient_history_searched', source: 'automatic', summary: 'Searched patient history by patient name; 2 patients found.' }));
+      expect(administratorRepository.insertAdmin).not.toHaveBeenCalled();
       expect(doctorRepository.insert).not.toHaveBeenCalled();
       expect((await app.inject({ method: 'GET', url: historyUrl, headers: { 'x-test-role': 'doctor' } })).statusCode).toBe(200);
-      expect(doctorRepository.insert).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'patient_history_searched', summary: 'Searched patient history by patient name; 2 patients found.' }));
-      expect(administratorRepository.insertAdmin).toHaveBeenCalledTimes(2);
+      expect(doctorRepository.insert).not.toHaveBeenCalled();
+      expect(administratorRepository.insertAdmin).not.toHaveBeenCalled();
+      const ignored = await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'inbox_item_viewed' } });
+      expect(ignored.json()).toMatchObject({ data: { ignored: true } });
+      expect(administratorRepository.insertAdmin).not.toHaveBeenCalled();
+      expect((await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_signed_out' } })).statusCode).toBe(201);
+      expect(administratorRepository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ clinicId, actorUserId: userId, action: 'portal_signed_out', source: 'automatic' }));
       expect(JSON.stringify(administratorRepository.insertAdmin.mock.calls)).not.toContain('Private');
     } finally { await app.close(); }
   });

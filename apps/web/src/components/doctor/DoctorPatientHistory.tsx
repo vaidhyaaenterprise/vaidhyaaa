@@ -12,8 +12,6 @@ import {
   searchPatientHistory,
 } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
-import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
-import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 import { updateAppointmentStatus, type EditableAppointmentStatus } from '@/lib/api/appointments';
 
 const STATUS_LABELS: Record<EditableAppointmentStatus, string> = {
@@ -387,17 +385,6 @@ export function DoctorPatientHistory() {
                 onClick={() => {
                   resetStatusEditor();
                   setSelectedPatient(patient);
-                  if (clinicId && currentDoctorId) {
-                    void recordDoctorPortalEvent(clinicId, {
-                      event: 'patient_history_viewed',
-                      target_id: patient.id,
-                    }).catch(() => {});
-                  } else if (clinicId && clinicRole?.active && clinicRole.role === 'clinic_admin') {
-                    void recordAdminPortalEvent(clinicId, {
-                      event: 'patient_history_viewed',
-                      target_id: patient.id,
-                    }).catch(() => {});
-                  }
                 }}
                 className="w-full rounded-[18px] border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-teal-200 hover:bg-teal-50/40"
               >

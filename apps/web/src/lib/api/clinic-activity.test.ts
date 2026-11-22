@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiGet, apiPost, apiRequest } from './client';
-import { addClinicActivity, fetchClinicActivity, recordAdminPortalEvent } from './clinic-activity';
+import { apiGet, apiRequest } from './client';
+import { fetchClinicActivity, recordAdminPortalEvent } from './clinic-activity';
 
-vi.mock('./client', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiRequest: vi.fn() }));
+vi.mock('./client', () => ({ apiGet: vi.fn(), apiRequest: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 
 describe('clinic activity API client', () => {
@@ -27,27 +27,20 @@ describe('clinic activity API client', () => {
       signal,
     );
   });
-  it('sends clinic-admin filters independently from doctor selection and only text for a manual entry', async () => {
+  it('sends clinic-admin filters independently without creating activity', async () => {
     await fetchClinicActivity('clinic-1', { actor_role: 'clinic_admin' });
     expect(apiGet).toHaveBeenCalledWith(
       '/v1/clinics/clinic-1/activity-log?actor_role=clinic_admin',
       undefined,
     );
-    await addClinicActivity('clinic-1', 'Recorded a follow-up call.');
-    expect(apiPost).toHaveBeenCalledWith('/v1/clinics/clinic-1/activity-log', {
-      summary: 'Recorded a follow-up call.',
-    });
+    expect(apiRequest).not.toHaveBeenCalled();
   });
-  it('records restricted admin portal events without adding actor identities', async () => {
+  it('records only an explicit admin sign-out event without actor identities or view data', async () => {
     const signal = new AbortController().signal;
-    await recordAdminPortalEvent(
-      'clinic-1',
-      { event: 'portal_page_viewed', page: 'activity-log' },
-      signal,
-    );
+    await recordAdminPortalEvent('clinic-1', { event: 'portal_signed_out' }, signal);
     expect(apiRequest).toHaveBeenCalledWith('/v1/clinics/clinic-1/activity-log/events', {
       method: 'POST',
-      body: JSON.stringify({ event: 'portal_page_viewed', page: 'activity-log' }),
+      body: JSON.stringify({ event: 'portal_signed_out' }),
       signal,
     });
   });

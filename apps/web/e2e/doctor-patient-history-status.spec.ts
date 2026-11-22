@@ -15,6 +15,11 @@ function success(data: unknown) {
 
 async function mockDoctorHistoryApi(page: Page) {
   let firstStatus = 'confirmed';
+  const activityRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/\/(?:doctor-activity|activity-log)\/events(?:\?|$)/.test(request.url()))
+      activityRequests.push(request.url());
+  });
   const statusWrites: Array<{ path: string; body: Record<string, unknown> }> = [];
 
   await page.addInitScript(
@@ -91,8 +96,6 @@ async function mockDoctorHistoryApi(page: Page) {
       data = {
         services: [{ id: SERVICE_ID, service_name: 'General Consultation', active: true }],
       };
-    } else if (apiPath.endsWith('/doctor-activity/events') && method === 'POST') {
-      data = {};
     } else if (apiPath.endsWith('/patients/history') && method === 'GET') {
       data = {
         patients: [
@@ -153,7 +156,7 @@ async function mockDoctorHistoryApi(page: Page) {
     await route.fulfill({ status: 200, json: success(data) });
   });
 
-  return statusWrites;
+  return { statusWrites, activityRequests };
 }
 
 async function searchAndOpenHistory(page: Page) {
@@ -166,10 +169,11 @@ async function searchAndOpenHistory(page: Page) {
 test('doctor edits an owned patient-history status and sees the persisted result after reload', async ({
   page,
 }) => {
-  const writes = await mockDoctorHistoryApi(page);
+  const { statusWrites: writes, activityRequests } = await mockDoctorHistoryApi(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/doctor/patient-history');
   const dialog = await searchAndOpenHistory(page);
+  expect(activityRequests).toEqual([]);
   const firstRow = dialog.getByRole('row').filter({ hasText: 'First reason' });
   const secondRow = dialog.getByRole('row').filter({ hasText: 'Second reason' });
   const otherRow = dialog.getByRole('row').filter({ hasText: 'Other doctor reason' });
@@ -200,6 +204,7 @@ test('doctor edits an owned patient-history status and sees the persisted result
 
   await page.reload();
   const reloadedDialog = await searchAndOpenHistory(page);
+  expect(activityRequests).toEqual([]);
   await expect(
     reloadedDialog
       .getByRole('row')
@@ -211,10 +216,11 @@ test('doctor edits an owned patient-history status and sees the persisted result
 test('doctor status pencil remains reachable in the patient-history dialog on mobile', async ({
   page,
 }) => {
-  await mockDoctorHistoryApi(page);
+  const { activityRequests } = await mockDoctorHistoryApi(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/doctor/patient-history');
   const dialog = await searchAndOpenHistory(page);
+  expect(activityRequests).toEqual([]);
   const firstRow = dialog.getByRole('row').filter({ hasText: 'First reason' });
   const pencil = firstRow.getByRole('button', { name: /Edit appointment status/ });
   await expect(pencil).toBeVisible();
@@ -231,4 +237,5 @@ test('doctor status pencil remains reachable in the patient-history dialog on mo
   await firstRow.getByRole('combobox').selectOption('cancelled');
   await firstRow.getByRole('button', { name: 'Save appointment status' }).click();
   await expect(firstRow.getByText('Cancelled', { exact: true })).toBeVisible();
+  expect(activityRequests).toEqual([]);
 });

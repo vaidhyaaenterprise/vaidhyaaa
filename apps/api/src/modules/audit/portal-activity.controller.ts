@@ -19,11 +19,6 @@ export class PortalActivityController {
     return this.activity.list(getAuthContext(request), clinicId, query);
   }
 
-  @Post()
-  add(@Param('clinicId') clinicId: string, @Body() body: unknown, @Req() request: PortalRequest) {
-    return this.activity.addManual(getAuthContext(request), clinicId, body);
-  }
-
   @Post('events')
   event(@Param('clinicId') clinicId: string, @Body() body: unknown, @Req() request: PortalRequest) {
     return this.activity.recordClientEvent(getAuthContext(request), clinicId, body);

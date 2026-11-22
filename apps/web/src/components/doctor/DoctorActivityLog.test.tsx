@@ -1,11 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  addDoctorActivity,
-  fetchDoctorActivity,
-  type DoctorActivityPage,
-} from '@/lib/api/doctor-activity';
+import { fetchDoctorActivity, type DoctorActivityPage } from '@/lib/api/doctor-activity';
 import { DoctorActivityLog } from './DoctorActivityLog';
 
 const { auth } = vi.hoisted(() => ({
@@ -23,7 +19,6 @@ const { auth } = vi.hoisted(() => ({
 vi.mock('@/components/auth/AuthProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/api/doctor-activity', () => ({
   fetchDoctorActivity: vi.fn(),
-  addDoctorActivity: vi.fn(),
 }));
 
 function page(overrides: Partial<DoctorActivityPage> = {}): DoctorActivityPage {
@@ -50,13 +45,6 @@ beforeEach(() => {
   auth.clinicRole = { clinic_id: 'clinic-1', doctor_id: 'doctor-1', role: 'doctor', active: true };
   auth.me = { user: { id: 'user-1' } };
   vi.mocked(fetchDoctorActivity).mockResolvedValue(page());
-  vi.mocked(addDoctorActivity).mockResolvedValue({
-    id: 'manual-1',
-    action: 'manual',
-    source: 'manual',
-    summary: 'Discussed follow-up arrangements.',
-    occurredAt: '2026-11-22T08:00:00.000Z',
-  });
 });
 
 afterEach(cleanup);
@@ -75,16 +63,53 @@ describe('DoctorActivityLog', () => {
     expect(screen.getByText('22 Nov 2026, 12:05 am')).toBeInTheDocument();
     expect(screen.getByLabelText('From')).toHaveAttribute('min', '2026-08-21');
     expect(screen.getByLabelText('To')).toHaveAttribute('max', '2026-11-22');
-    expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /edit|add activity|save activity/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Activity details')).not.toBeInTheDocument();
   });
 
-  it('sends inclusive same-day filters and selected sort, then resets to the latest page', async () => {
+  it('immediately applies each date and sort filter, updates the rows, then resets', async () => {
+    vi.mocked(fetchDoctorActivity).mockImplementation(async (_clinicId, query) => {
+      const activeQuery = query ?? {};
+      const summary =
+        activeQuery.order === 'asc'
+          ? 'Oldest matching activity.'
+          : activeQuery.from && activeQuery.to
+            ? 'Activity on the selected day.'
+            : activeQuery.from
+              ? 'Activity since the selected date.'
+              : 'Marked an appointment as visited.';
+      return page({
+        entries: [
+          {
+            id: `log-${activeQuery.from ?? 'latest'}-${activeQuery.to ?? 'open'}-${activeQuery.order ?? 'desc'}`,
+            action: 'appointment.visited',
+            summary,
+            source: 'automatic',
+            occurredAt: '2026-11-21T18:35:00.000Z',
+          },
+        ],
+      });
+    });
     render(<DoctorActivityLog />);
     await screen.findByText('Marked an appointment as visited.');
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-20' } });
+    expect(await screen.findByText('Activity since the selected date.')).toBeInTheDocument();
+    expect(screen.queryByText('Marked an appointment as visited.')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchDoctorActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        { from: '2026-11-20', order: 'desc' },
+        expect.any(AbortSignal),
+      ),
+    );
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-20' } });
+    expect(await screen.findByText('Activity on the selected day.')).toBeInTheDocument();
+    expect(screen.queryByText('Activity since the selected date.')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'asc' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+    expect(await screen.findByText('Oldest matching activity.')).toBeInTheDocument();
+    expect(screen.queryByText('Activity on the selected day.')).not.toBeInTheDocument();
     await waitFor(() =>
       expect(fetchDoctorActivity).toHaveBeenLastCalledWith(
         'clinic-1',
@@ -92,8 +117,9 @@ describe('DoctorActivityLog', () => {
         expect.any(AbortSignal),
       ),
     );
-    expect(await screen.findByRole('heading', { name: 'Filtered activity' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Filtered activity' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(await screen.findByText('Marked an appointment as visited.')).toBeInTheDocument();
     await waitFor(() =>
       expect(fetchDoctorActivity).toHaveBeenLastCalledWith(
         'clinic-1',
@@ -108,16 +134,65 @@ describe('DoctorActivityLog', () => {
   it('rejects expired dates and a reversed range before requesting more data', async () => {
     render(<DoctorActivityLog />);
     await screen.findByText('Marked an appointment as visited.');
-    const form = screen.getByRole('button', { name: 'Apply filters' }).closest('form')!;
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-08-20' } });
-    fireEvent.submit(form);
     expect(screen.getByRole('alert')).toHaveTextContent('within the last three months');
     expect(fetchDoctorActivity).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-21' } });
+    await waitFor(() => expect(fetchDoctorActivity).toHaveBeenCalledTimes(2));
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-20' } });
-    fireEvent.submit(form);
     expect(screen.getByRole('alert')).toHaveTextContent('From date must be on or before To date.');
-    expect(fetchDoctorActivity).toHaveBeenCalledTimes(1);
+    expect(fetchDoctorActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts a stale filter request and keeps the newest selection visible', async () => {
+    let resolveStale!: (value: DoctorActivityPage) => void;
+    vi.mocked(fetchDoctorActivity)
+      .mockResolvedValueOnce(page())
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(
+        page({
+          entries: [
+            {
+              id: 'newest-filter-result',
+              action: 'schedule.updated',
+              summary: 'Newest filter result.',
+              source: 'automatic',
+              occurredAt: '2026-11-21T08:00:00.000Z',
+            },
+          ],
+        }),
+      );
+    render(<DoctorActivityLog />);
+    await screen.findByText('Marked an appointment as visited.');
+
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-20' } });
+    await waitFor(() => expect(fetchDoctorActivity).toHaveBeenCalledTimes(2));
+    const staleSignal = vi.mocked(fetchDoctorActivity).mock.calls[1]![2]!;
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'asc' } });
+
+    expect(await screen.findByText('Newest filter result.')).toBeInTheDocument();
+    expect(staleSignal.aborted).toBe(true);
+    await act(async () =>
+      resolveStale(
+        page({
+          entries: [
+            {
+              id: 'stale-filter-result',
+              action: 'schedule.updated',
+              summary: 'Stale filter result.',
+              source: 'automatic',
+              occurredAt: '2026-11-20T08:00:00.000Z',
+            },
+          ],
+        }),
+      ),
+    );
+    expect(screen.queryByText('Stale filter result.')).not.toBeInTheDocument();
+    expect(screen.getByText('Newest filter result.')).toBeInTheDocument();
   });
 
   it('loads another page without losing entries, and preserves them when loading more fails', async () => {
@@ -144,59 +219,16 @@ describe('DoctorActivityLog', () => {
     expect(screen.getByText('Marked an appointment as visited.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry loading more' }));
     expect(await screen.findByText('Recorded follow-up activity.')).toBeInTheDocument();
+    expect(screen.getByText('Manual activity')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /add activity|save activity/i }),
+    ).not.toBeInTheDocument();
     expect(fetchDoctorActivity).toHaveBeenLastCalledWith(
       'clinic-1',
       { order: 'desc', cursor: 'next-1' },
       expect.any(AbortSignal),
     );
     expect(screen.getByText('2 entries shown · 30 per page')).toBeInTheDocument();
-  });
-
-  it('adds a trimmed manual entry once and refreshes the latest activity', async () => {
-    let completeSave!: Awaited<ReturnType<typeof addDoctorActivity>>;
-    let resolveSave!: (entry: typeof completeSave) => void;
-    vi.mocked(addDoctorActivity).mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveSave = resolve;
-      }),
-    );
-    render(<DoctorActivityLog />);
-    await screen.findByText('Marked an appointment as visited.');
-    fireEvent.click(screen.getByRole('button', { name: /Add activity/ }));
-    const details = screen.getByLabelText('Activity details');
-    expect(details).toHaveAttribute('maxlength', '1000');
-    fireEvent.change(details, { target: { value: '  Discussed follow-up arrangements.  ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save activity' }));
-    expect(addDoctorActivity).toHaveBeenCalledWith('clinic-1', 'Discussed follow-up arrangements.');
-    expect(screen.getByRole('button', { name: 'Adding…' })).toBeDisabled();
-    fireEvent.submit(details.closest('form')!);
-    expect(addDoctorActivity).toHaveBeenCalledTimes(1);
-    await act(async () =>
-      resolveSave({
-        id: 'manual-1',
-        action: 'manual',
-        source: 'manual',
-        summary: 'Discussed follow-up arrangements.',
-        occurredAt: '2026-11-22T08:00:00.000Z',
-      }),
-    );
-    expect(await screen.findByText('Activity added.')).toBeInTheDocument();
-    await waitFor(() => expect(fetchDoctorActivity).toHaveBeenCalledTimes(2));
-    expect(screen.queryByLabelText('Activity details')).not.toBeInTheDocument();
-  });
-
-  it('keeps manual text after a failed save so the doctor can retry', async () => {
-    vi.mocked(addDoctorActivity).mockRejectedValueOnce(new Error('unavailable'));
-    render(<DoctorActivityLog />);
-    await screen.findByText('Marked an appointment as visited.');
-    fireEvent.click(screen.getByRole('button', { name: /Add activity/ }));
-    fireEvent.change(screen.getByLabelText('Activity details'), {
-      target: { value: 'My activity' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Save activity' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not add the activity.');
-    expect(screen.getByLabelText('Activity details')).toHaveValue('My activity');
-    expect(fetchDoctorActivity).toHaveBeenCalledTimes(1);
   });
 
   it('shows a load failure separately from an empty log and retries', async () => {
@@ -218,7 +250,6 @@ describe('DoctorActivityLog', () => {
     render(<DoctorActivityLog />);
     await screen.findByText('Marked an appointment as visited.');
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-08-21' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load activity');
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     expect(await screen.findByText('Marked an appointment as visited.')).toBeInTheDocument();

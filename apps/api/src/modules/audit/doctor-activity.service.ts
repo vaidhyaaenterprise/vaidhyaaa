@@ -4,7 +4,7 @@ import { AppError, type AuthContext } from '@vaidya/shared';
 import { z } from 'zod';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import {
-  doctorActivityEventSchema, doctorActivityQuerySchema, doctorManualActivitySchema,
+  doctorActivityEventSchema, doctorActivityQuerySchema,
   parseDoctorActivityInput, type DoctorActivityQuery,
 } from './doctor-activity.schemas';
 import {
@@ -78,16 +78,6 @@ export class DoctorActivityService {
     return { entries: page.map(present), nextCursor, timezone, earliestDate, todayDate };
   }
 
-  async addManual(auth: AuthContext, clinicId: string, input: unknown) {
-    const scope = requireDoctorActivityScope(auth, clinicId);
-    const { summary } = parseDoctorActivityInput(doctorManualActivitySchema, input);
-    const [row] = await this.repos.doctorActivity.insert({
-      ...scope, source: 'manual', action: 'manual_activity_added', summary,
-    });
-    if (!row) throw new AppError('INTERNAL_ERROR', 'The activity could not be saved.');
-    return present(row);
-  }
-
   async recordAutomatic(auth: AuthContext, entry: {
     action: string; summary: string; targetType?: string; targetId?: string;
   }): Promise<void> {
@@ -98,39 +88,12 @@ export class DoctorActivityService {
   async recordClientEvent(auth: AuthContext, clinicId: string, input: unknown) {
     const scope = requireDoctorActivityScope(auth, clinicId);
     const event = parseDoctorActivityInput(doctorActivityEventSchema, input);
-    let summary: string;
-    let targetType: string | undefined;
-    let targetId: string | undefined;
-    if (event.event === 'portal_page_viewed') {
-      const pages = { today: 'Today', activity: 'Activity Log', analytics: 'Analytics', history: 'Patient History', settings: 'Settings' };
-      summary = `Opened ${pages[event.page]}.`;
-    } else if (event.event === 'portal_signed_out') {
-      summary = 'Signed out of the doctor portal.';
-    } else if (event.event === 'patient_history_viewed') {
-      const [patient] = await this.repos.patients.findById(scope.clinicId, event.target_id);
-      if (!patient) throw new AppError('NOT_FOUND', 'Patient not found.');
-      summary = `Viewed patient history for ${patient.name.replace(/\s+/g, ' ').slice(0, 120)}.`;
-      targetType = 'patient'; targetId = patient.id;
-    } else {
-      const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(scope.clinicId, event.target_id);
-      if (!appointment || appointment.doctorId !== scope.doctorId) {
-        throw new AppError('NOT_FOUND', 'Appointment not found.');
-      }
-      const summaries = {
-        appointment_viewed: 'Viewed appointment details.',
-        consultation_started: 'Started a consultation.',
-        consultation_skipped: 'Skipped a consultation in the queue.',
-        consultation_draft_saved: 'Kept consultation notes as a draft in this tab.',
-      };
-      const patientName = appointment.patientName.replace(/\s+/g, ' ').slice(0, 120);
-      const localStart = appointment.appointmentStart.replace('T', ' ');
-      const context = `${patientName} (${localStart.slice(0, 10)} at ${localStart.slice(11, 16)})`;
-      summary = `${summaries[event.event]} Patient: ${context}.`;
-      targetType = 'appointment'; targetId = appointment.id;
-    }
+    // Older deployed clients may still report reads and tab-local UI actions.
+    // Ignore them before any target lookup or activity insert.
+    if (event.event !== 'portal_signed_out') return { ignored: true };
     const [row] = await this.repos.doctorActivity.insert({
-      ...scope, source: 'automatic', action: event.event, summary,
-      ...(targetType ? { targetType } : {}), ...(targetId ? { targetId } : {}),
+      ...scope, source: 'automatic', action: 'portal_signed_out',
+      summary: 'Signed out of the doctor portal.',
     });
     if (!row) throw new AppError('INTERNAL_ERROR', 'The activity could not be recorded.');
     return present(row);

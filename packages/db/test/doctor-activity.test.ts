@@ -1,3 +1,4 @@
+import { IGNORED_PORTAL_ACTIVITY_ACTIONS } from '../src/repositories/portal-activity-policy';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { closeDatabaseConnection, createDatabaseConnection, type Database } from '../src/client';
@@ -21,7 +22,7 @@ describe('Doctor activity persistence', () => {
   it('scopes every list to the authenticated clinic, doctor and acting user, retaining only recent entries', () => {
     const query = repository.list(scope, { cutoff }).toSQL();
     expect(query.params).toEqual([
-      scope.clinicId, scope.doctorId, scope.actorUserId, 'doctor', cutoff.toISOString(), 30,
+      scope.clinicId, scope.doctorId, scope.actorUserId, 'doctor', cutoff.toISOString(), 'automatic', ...IGNORED_PORTAL_ACTIVITY_ACTIONS, 30,
     ]);
     expect(query.sql).toContain('"clinic_id" =');
     expect(query.sql).toContain('"doctor_id" =');
@@ -36,7 +37,7 @@ describe('Doctor activity persistence', () => {
     const query = repository.list(scope, { cutoff, from, toExclusive }).toSQL();
     expect(query.params).toEqual([
       scope.clinicId, scope.doctorId, scope.actorUserId, 'doctor', cutoff.toISOString(),
-      from.toISOString(), toExclusive.toISOString(), 30,
+      from.toISOString(), toExclusive.toISOString(), 'automatic', ...IGNORED_PORTAL_ACTIVITY_ACTIONS, 30,
     ]);
     expect(query.sql.match(/"created_at" >=/g)).toHaveLength(2);
     expect(query.sql).toContain('"created_at" <');
@@ -61,13 +62,13 @@ describe('Doctor activity persistence', () => {
 
   it('does not accept an inserted timestamp, ID or other undeclared columns', () => {
     const query = repository.insert({
-      ...scope, action: 'activity.added', source: 'manual', summary: 'Reviewed the follow-up queue.',
+      ...scope, action: 'appointment_visited', source: 'automatic', summary: 'Reviewed the follow-up queue.',
       createdAt: new Date('2099-01-01T00:00:00Z'),
       id: '00000000-0000-0000-0000-000000000999',
       updatedAt: new Date(),
     } as DoctorActivityInsert).toSQL();
     expect(query.params).toEqual([
-      scope.clinicId, scope.doctorId, scope.actorUserId, 'doctor', 'activity.added', 'manual',
+      scope.clinicId, scope.doctorId, scope.actorUserId, 'doctor', 'appointment_visited', 'automatic',
       'Reviewed the follow-up queue.', null, null,
     ]);
     expect(query.sql).toContain('default');

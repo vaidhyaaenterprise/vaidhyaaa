@@ -23,11 +23,9 @@ function setup() {
 }
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-describe('Doctor activity scope and immutable entries', () => {
-  it('derives the doctor, clinic and actor from authentication for every write', async () => {
+describe('Doctor activity scope and saved-change policy', () => {
+  it('derives the doctor, clinic and actor from authentication for server-owned saved changes', async () => {
     const { service, repository } = setup();
-    await expect(service.addManual(auth, clinicId, { summary: '  Called the patient back.  ' })).resolves.toMatchObject({ occurredAt: '2026-11-21T04:30:00.000Z' });
-    expect(repository.insert).toHaveBeenCalledWith({ clinicId, doctorId, actorUserId: userId, action: 'manual_activity_added', source: 'manual', summary: 'Called the patient back.' });
     await service.recordAutomatic(auth, { action: 'appointment_status_changed', summary: 'Marked an appointment as visited.', targetType: 'appointment', targetId });
     expect(repository.insert).toHaveBeenLastCalledWith({ clinicId, doctorId, actorUserId: userId, action: 'appointment_status_changed', summary: 'Marked an appointment as visited.', source: 'automatic', targetType: 'appointment', targetId });
   });
@@ -36,41 +34,38 @@ describe('Doctor activity scope and immutable entries', () => {
     const { service, repository, clinics } = setup();
     for (const actor of [ { userId, clinicId, clinicRole: 'clinic_admin' as const }, { userId, clinicId, platformRole: 'support' as const }, { userId, clinicId, clinicRole: 'doctor' as const }, { ...auth, clinicId: targetId } ]) {
       await expect(service.list(actor, clinicId, {})).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      await expect(service.addManual(actor, clinicId, { summary: 'entry' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
       await expect(service.recordClientEvent(actor, clinicId, { event: 'portal_signed_out' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     }
     expect(repository.list).not.toHaveBeenCalled(); expect(repository.insert).not.toHaveBeenCalled(); expect(clinics.findClinicById).not.toHaveBeenCalled();
   });
 
-  it('rejects blank/oversized manual entries and attempts to supply immutable identity or timestamp fields', async () => {
-    const { service, repository } = setup();
-    for (const body of [{ summary: '  ' }, { summary: 'a'.repeat(1001) }, { summary: 'x', createdAt: '2020-01-01' }, { summary: 'x', doctorId: targetId }, { summary: 'x', source: 'automatic' }]) {
-      await expect(service.addManual(auth, clinicId, body)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-    }
+  it.each([
+    { event: 'portal_page_viewed', page: 'settings' },
+    { event: 'patient_history_viewed', target_id: targetId },
+    { event: 'appointment_viewed', target_id: targetId },
+    { event: 'consultation_started', target_id: targetId },
+    { event: 'consultation_skipped', target_id: targetId },
+    { event: 'consultation_draft_saved', target_id: targetId },
+  ])('ignores legacy $event before any target lookup or insert', async (body) => {
+    const { service, repository, patients, appointments } = setup();
+    await expect(service.recordClientEvent(auth, clinicId, body)).resolves.toEqual({ ignored: true });
     expect(repository.insert).not.toHaveBeenCalled();
+    expect(patients.findById).not.toHaveBeenCalled();
+    expect(appointments.findAppointmentById).not.toHaveBeenCalled();
   });
 
-  it('limits client events to real portal actions and checks appointment ownership', async () => {
-    const { service, repository, appointments } = setup();
-    await service.recordClientEvent(auth, clinicId, { event: 'consultation_draft_saved', target_id: targetId });
-    expect(repository.insert).toHaveBeenCalledWith(expect.objectContaining({ summary: 'Kept consultation notes as a draft in this tab. Patient: Asha (2026-11-21 at 10:00).', targetType: 'appointment', targetId }));
-    appointments.findAppointmentById.mockResolvedValueOnce([{ id: targetId, doctorId: targetId }]);
-    await expect(service.recordClientEvent(auth, clinicId, { event: 'appointment_viewed', target_id: targetId })).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    for (const body of [{ event: 'booking_created' }, { event: 'appointment_viewed' }, { event: 'portal_signed_out', summary: 'arbitrary' }]) {
+  it('records explicit sign-out using an authenticated actor and a server-owned summary', async () => {
+    const { service, repository } = setup();
+    await service.recordClientEvent(auth, clinicId, { event: 'portal_signed_out' });
+    expect(repository.insert).toHaveBeenCalledWith({ clinicId, doctorId, actorUserId: userId, source: 'automatic', action: 'portal_signed_out', summary: 'Signed out of the doctor portal.' });
+  });
+
+  it('rejects client-forged logins, saved changes and supplied log facts', async () => {
+    const { service, repository } = setup();
+    for (const body of [{ event: 'portal_signed_in' }, { event: 'booking_created' }, { event: 'portal_signed_out', summary: 'arbitrary' }, { summary: 'Manual entry' }]) {
       await expect(service.recordClientEvent(auth, clinicId, body)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     }
-    expect(repository.insert).toHaveBeenCalledTimes(1);
-  });
-
-  it('checks patient clinic membership and gives client events server-owned summaries', async () => {
-    const { service, repository, patients } = setup();
-    await service.recordClientEvent(auth, clinicId, { event: 'patient_history_viewed', target_id: targetId });
-    expect(patients.findById).toHaveBeenCalledWith(clinicId, targetId);
-    expect(repository.insert).toHaveBeenCalledWith(expect.objectContaining({ action: 'patient_history_viewed', summary: 'Viewed patient history for Asha.', targetType: 'patient', targetId }));
-    patients.findById.mockResolvedValueOnce([]);
-    await expect(service.recordClientEvent(auth, clinicId, { event: 'patient_history_viewed', target_id: targetId })).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    await service.recordClientEvent(auth, clinicId, { event: 'portal_page_viewed', page: 'settings' });
-    expect(repository.insert).toHaveBeenLastCalledWith(expect.objectContaining({ summary: 'Opened Settings.' }));
+    expect(repository.insert).not.toHaveBeenCalled();
   });
 });
 

@@ -1,6 +1,6 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
 
 import { type ApiEnv } from '@vaidya/config';
@@ -64,6 +64,7 @@ type AccessTokenPayload = {
 export class AuthService {
   private readonly repos: Repositories;
   private readonly passwordResetCooldowns = new Map<string, number>();
+  private readonly activityLogger = new Logger('AuthActivity');
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
@@ -262,6 +263,7 @@ export class AuthService {
 
   async verifyOtp(
     input: VerifyOtpInput,
+    activityRequestId?: string,
   ): Promise<{ access_token: string; user: MeResponse['user']; clinics: MeResponse['clinics'] }> {
     const [challenge] = await this.repos.auth.findActiveOtpChallenge(input.challenge_id);
 
@@ -282,14 +284,18 @@ export class AuthService {
     });
 
     const me = await this.getMe(auth);
+    const accessToken = this.createAccessToken(user.id);
+    await this.recordSuccessfulSignIn(auth, activityRequestId);
     return {
-      access_token: this.createAccessToken(user.id),
+      access_token: accessToken,
       user: me.user,
       clinics: me.clinics,
     };
   }
 
-  async loginWithUsernamePassword(username: string, password: string, requestedRole?: ClinicRole) {
+  async loginWithUsernamePassword(
+    username: string, password: string, requestedRole?: ClinicRole, activityRequestId?: string,
+  ) {
     const normalized = username.trim().toLowerCase();
     const invalidCredentialsMessage = requestedRole
       ? 'Invalid username or password for the selected role.'
@@ -310,6 +316,7 @@ export class AuthService {
     const platformRole = user.platformRole as PlatformRole | null;
     let clinics: MeResponse['clinics'] = [];
     let loginScope: LoginScope | undefined;
+    let activityAuth: AuthContext | undefined;
 
     if (requestedRole && (platformRole === 'platform_admin' || platformRole === 'support')) {
       throw new AppError('FORBIDDEN', 'This account cannot sign in with the selected clinic role.');
@@ -337,6 +344,9 @@ export class AuthService {
       }
 
       loginScope = { clinicId: membership.clinicId, clinicRole };
+      activityAuth = { userId: user.id, ...loginScope,
+        ...(clinicRole === 'doctor' && membership.doctorId ? { doctorId: membership.doctorId } : {}),
+      };
 
       clinics = memberships.map((row) => ({
         clinic_id: row.clinicId,
@@ -347,9 +357,11 @@ export class AuthService {
     }
 
     await this.repos.auth.touchUserLastLogin(user.id);
+    const accessToken = this.createAccessToken(user.id, loginScope);
+    if (activityAuth) await this.recordSuccessfulSignIn(activityAuth, activityRequestId);
 
     return {
-      access_token: this.createAccessToken(user.id, loginScope),
+      access_token: accessToken,
       user: {
         id: user.id,
         name: user.name,
@@ -539,6 +551,22 @@ export class AuthService {
       await this.repos.otp.markVerified(token.id);
     } else {
       await this.repos.otp.markVerifiedOnly(token.id);
+    }
+  }
+
+  /** Called only after a new password/OTP sign-in succeeds, never for token restoration. */
+  private async recordSuccessfulSignIn(auth: AuthContext, requestId?: string): Promise<void> {
+    if (!auth.clinicId) return;
+    const attribution = { clinicId: auth.clinicId, actorUserId: auth.userId, requestId: requestId || randomUUID() };
+    try {
+      if (auth.clinicRole === 'doctor' && auth.doctorId) {
+        await this.repos.portalActivity.insertAuthEvent({ ...attribution, actorRole: 'doctor', doctorId: auth.doctorId });
+      } else if (auth.clinicRole === 'clinic_admin') {
+        await this.repos.portalActivity.insertAuthEvent({ ...attribution, actorRole: 'clinic_admin' });
+      }
+    } catch {
+      // A telemetry outage must not change valid credential verification or leak credentials.
+      this.activityLogger.warn('A successful portal sign-in could not be recorded.');
     }
   }
 

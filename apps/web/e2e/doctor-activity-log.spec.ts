@@ -14,7 +14,6 @@ type Entry = {
 
 async function mockActivityApi(page: Page) {
   const listRequests: URL[] = [];
-  const manualRequests: unknown[] = [];
   const unexpected: string[] = [];
   const entries: Entry[] = Array.from({ length: 35 }, (_, index) => ({
     id: `activity-${index}`,
@@ -91,8 +90,6 @@ async function mockActivityApi(page: Page) {
           timezone: 'Asia/Kolkata',
         },
       };
-    } else if (path.endsWith('/doctor-activity/events') && method === 'POST') {
-      data = { ...filteredEntry, id: 'page-view', summary: 'Opened Activity Log.' };
     } else if (path.endsWith('/doctor-activity') && method === 'GET') {
       listRequests.push(url);
       const filtered = Boolean(url.searchParams.get('from') || url.searchParams.get('to'));
@@ -104,18 +101,6 @@ async function mockActivityApi(page: Page) {
         earliestDate: '2026-08-22',
         todayDate: '2026-11-22',
       };
-    } else if (path.endsWith('/doctor-activity') && method === 'POST') {
-      const body = request.postDataJSON() as { summary: string };
-      manualRequests.push(body);
-      const entry: Entry = {
-        id: 'manual-entry',
-        action: 'manual',
-        source: 'manual',
-        summary: body.summary,
-        occurredAt: '2026-11-22T11:00:00.000Z',
-      };
-      entries.unshift(entry);
-      data = entry;
     } else if (path.endsWith('/doctors')) {
       data = {
         doctors: [
@@ -139,10 +124,10 @@ async function mockActivityApi(page: Page) {
       json: { data, meta: { request_id: 'doctor-activity-e2e', debug: null } },
     });
   });
-  return { listRequests, manualRequests, unexpected };
+  return { listRequests, unexpected };
 }
 
-test('doctor activity navigation, latest 30, pagination, date filters and immutable manual entries', async ({
+test('doctor activity navigation, latest 30, pagination and immediate date filters stay read-only', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -169,30 +154,30 @@ test('doctor activity navigation, latest 30, pagination, date filters and immuta
   expect(api.listRequests.at(-1)?.searchParams.get('cursor')).toBe('activity-next-page');
 
   await page.getByLabel('From', { exact: true }).fill('2026-11-21');
+  await expect(
+    page.getByText('Updated my Wednesday working hours.', { exact: true }),
+  ).toBeVisible();
   await page.getByLabel('To', { exact: true }).fill('2026-11-21');
   await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('asc');
-  await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(
     page.getByText('Updated my Wednesday working hours.', { exact: true }),
   ).toBeVisible();
   await expect(log.getByRole('article')).toHaveCount(1);
-  const filteredRequest = api.listRequests.at(-1)!;
-  expect(Object.fromEntries(filteredRequest.searchParams)).toEqual({
-    from: '2026-11-21',
-    to: '2026-11-21',
-    order: 'asc',
-  });
+  await expect
+    .poll(() => Object.fromEntries(api.listRequests.at(-1)!.searchParams))
+    .toEqual({
+      from: '2026-11-21',
+      to: '2026-11-21',
+      order: 'asc',
+    });
 
-  await page.getByRole('button', { name: '+ Add activity', exact: true }).click();
-  await page.getByLabel('Activity details').fill('  Discussed follow-up arrangements.  ');
-  await page.getByRole('button', { name: 'Save activity' }).click();
-  await expect(page.getByText('Activity added.', { exact: true })).toBeVisible();
-  await expect(log.getByText('Discussed follow-up arrangements.', { exact: true })).toBeVisible();
-  await expect(log.getByText('Manual activity', { exact: true })).toBeVisible();
-  await expect(log.getByRole('article')).toHaveCount(30);
-  expect(api.manualRequests).toEqual([{ summary: 'Discussed follow-up arrangements.' }]);
-  expect(Object.fromEntries(api.listRequests.at(-1)!.searchParams)).toEqual({ order: 'desc' });
+  await expect(page.getByRole('button', { name: /add activity|save activity/i })).toHaveCount(0);
   await expect(page.getByLabel('Activity details')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(log.getByRole('article')).toHaveCount(30);
+  await expect
+    .poll(() => Object.fromEntries(api.listRequests.at(-1)!.searchParams))
+    .toEqual({ order: 'desc' });
   await page.screenshot({
     path: test.info().outputPath('doctor-activity-desktop.png'),
     fullPage: false,
@@ -200,7 +185,9 @@ test('doctor activity navigation, latest 30, pagination, date filters and immuta
   expect(api.unexpected).toEqual([]);
 });
 
-test('doctor activity filters and manual form fit a narrow mobile viewport', async ({ page }) => {
+test('doctor activity filters and read-only entries fit a narrow mobile viewport', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const api = await mockActivityApi(page);
   await page.goto('/doctor/activity-log');
@@ -210,12 +197,11 @@ test('doctor activity filters and manual form fit a narrow mobile viewport', asy
     'aria-current',
     'page',
   );
-  await page.getByRole('button', { name: '+ Add activity', exact: true }).click();
-  await expect(page.getByLabel('Activity details')).toBeFocused();
-  await page
-    .getByLabel('Activity details')
-    .fill('A manual activity with details that should wrap naturally on a small screen.');
-  await expect(page.getByRole('button', { name: 'Save activity' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /add activity|save activity/i })).toHaveCount(0);
+  await expect(page.getByLabel('Activity details')).toHaveCount(0);
+  await expect(page.getByLabel('From', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('To', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Sort by', exact: true })).toBeVisible();
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>

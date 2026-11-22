@@ -1,3 +1,4 @@
+import { IGNORED_PORTAL_ACTIVITY_ACTIONS } from '../src/repositories/portal-activity-policy';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { getTableName, type SQL } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
@@ -32,7 +33,7 @@ describe('clinic administrator activity persistence', () => {
 
   it('lists combined administrator and doctor activity only inside the selected clinic with scoped doctor labels', () => {
     const query = repository.listClinic({ clinicId }, { cutoff }).toSQL();
-    expect(query.params).toEqual([clinicId, cutoff.toISOString(), 30]);
+    expect(query.params).toEqual([clinicId, cutoff.toISOString(), 'automatic', ...IGNORED_PORTAL_ACTIVITY_ACTIONS, 30]);
     expect(query.sql).toContain('"portal_activity_logs"."clinic_id" =');
     expect(query.sql).toContain('"doctors"."clinic_id" = "portal_activity_logs"."clinic_id"');
     expect(query.sql).toContain('left join "users"');
@@ -42,18 +43,18 @@ describe('clinic administrator activity persistence', () => {
 
   it('can filter a doctor or administrator-only activity without widening the clinic or retention boundary', () => {
     const doctor = repository.listClinic({ clinicId }, { cutoff, doctorId }).toSQL();
-    expect(doctor.params).toEqual([clinicId, cutoff.toISOString(), doctorId, 'doctor', 30]);
+    expect(doctor.params).toEqual([clinicId, cutoff.toISOString(), doctorId, 'doctor', 'automatic', ...IGNORED_PORTAL_ACTIVITY_ACTIONS, 30]);
     const admin = repository.listClinic({ clinicId }, { cutoff, adminOnly: true }).toSQL();
-    expect(admin.params).toEqual([clinicId, cutoff.toISOString(), 'clinic_admin', 30]);
+    expect(admin.params).toEqual([clinicId, cutoff.toISOString(), 'clinic_admin', 'automatic', ...IGNORED_PORTAL_ACTIVITY_ACTIONS, 30]);
     expect(admin.sql).toContain('"portal_activity_logs"."actor_role" =');
   });
 
   it('forces administrator role, current timestamp and no doctor assignment for inserted administrator entries', () => {
     const query = repository.insertAdmin({
-      clinicId, actorUserId, action: 'manual_activity_added', source: 'manual', summary: 'Reviewed bookings.',
+      clinicId, actorUserId, action: 'admin_update_doctor', source: 'automatic', summary: 'Reviewed bookings.',
       ...({ doctorId, actorRole: 'doctor', createdAt: new Date('2099-01-01') } as object),
     }).toSQL();
-    expect(query.params).toEqual([clinicId, null, actorUserId, 'clinic_admin', 'manual_activity_added', 'manual', 'Reviewed bookings.', null, null]);
+    expect(query.params).toEqual([clinicId, null, actorUserId, 'clinic_admin', 'admin_update_doctor', 'automatic', 'Reviewed bookings.', null, null]);
     expect(query.params.some((value) => value instanceof Date)).toBe(false);
   });
 
@@ -64,7 +65,7 @@ describe('clinic administrator activity persistence', () => {
     const query = repository.listClinic({ clinicId }, { cutoff, from, toExclusive, cursor, order: 'asc', doctorId, limit: 31 }).toSQL();
     expect(query.params).toEqual([
       clinicId, cutoff.toISOString(), doctorId, 'doctor', from.toISOString(), toExclusive.toISOString(),
-      cursor.createdAt, cursor.createdAt, cursor.id, 31,
+      cursor.createdAt, cursor.createdAt, cursor.id, 'automatic', ...IGNORED_PORTAL_ACTIVITY_ACTIONS, 31,
     ]);
     expect(query.sql).toContain('"portal_activity_logs"."created_at" asc, "portal_activity_logs"."id" asc');
     expect(query.params.some((value) => value instanceof Date)).toBe(false);

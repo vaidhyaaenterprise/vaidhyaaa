@@ -52,6 +52,7 @@ export {
   PortalActivityRepository,
   type PortalActivityInsert,
   type PortalActivityListOptions,
+  type PortalAuthActivityInsert,
   type DoctorActivityScope,
   type DoctorActivityRow,
   type DoctorActivityInsert,

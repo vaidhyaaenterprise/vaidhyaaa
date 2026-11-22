@@ -1,37 +1,18 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
-import { usePathname } from 'next/navigation';
+import type { ReactNode } from 'react';
 
 import { DevAuthSwitcher } from '@/components/auth/DevAuthSwitcher';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ClinicSwitcher } from '@/components/layout/ClinicSwitcher';
 import { SidebarNav } from '@/components/layout/SidebarNav';
-import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
-import { PORTAL_NAV_ITEMS } from '@/lib/navigation';
 
 type AppShellProps = {
   children: ReactNode;
 };
 
 export function AppShell({ children }: AppShellProps) {
-  const { me, clinicRole } = useAuth();
-  const pathname = usePathname() ?? '/';
-  const clinicId =
-    clinicRole?.active && clinicRole.role === 'clinic_admin' ? clinicRole.clinic_id : null;
-  const lastLoggedPage = useRef<string | null>(null);
-  useEffect(() => {
-    if (!clinicId) {
-      lastLoggedPage.current = null;
-      return;
-    }
-    const page = PORTAL_NAV_ITEMS.find((item) => item.href === pathname)?.id;
-    if (!page) return;
-    const key = `${me?.user.id ?? ''}:${clinicId}:${page}`;
-    if (lastLoggedPage.current === key) return;
-    lastLoggedPage.current = key;
-    void recordAdminPortalEvent(clinicId, { event: 'portal_page_viewed', page }).catch(() => {});
-  }, [clinicId, me?.user.id, pathname]);
+  const { me } = useAuth();
   const signedInName = me?.user.name ?? 'Signed-in user';
 
   return (

@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gt, gte, inArray, lt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lt, not, or } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import { portalActivityLogs as doctorActivityLogs } from '../schema/tables/doctor-activity';
+import { assertPortalActivityCanBeRecorded, IGNORED_PORTAL_ACTIVITY_ACTIONS } from './portal-activity-policy';
 
 export type DoctorActivityScope = {
   clinicId: string;
@@ -31,6 +32,7 @@ export class DoctorActivityRepository {
   constructor(private readonly db: Database) {}
 
   insert(values: DoctorActivityInsert, transaction: Database = this.db) {
+    assertPortalActivityCanBeRecorded(values.action, values.source);
     // Copy the allowed columns explicitly: client timestamps/IDs cannot rewrite
     // chronology or extend the retention of a manually added activity.
     return transaction.insert(doctorActivityLogs).values({
@@ -66,6 +68,7 @@ export class DoctorActivityRepository {
         and(eq(doctorActivityLogs.createdAt, cursorTime), compare(doctorActivityLogs.id, options.cursor.id)),
       )!);
     }
+    filters.push(not(and(eq(doctorActivityLogs.source, 'automatic'), inArray(doctorActivityLogs.action, [...IGNORED_PORTAL_ACTIVITY_ACTIONS]))!));
     return this.db.select().from(doctorActivityLogs).where(and(...filters))
       .orderBy(sort(doctorActivityLogs.createdAt), sort(doctorActivityLogs.id))
       .limit(Math.max(1, Math.min(options.limit ?? 30, 101)));

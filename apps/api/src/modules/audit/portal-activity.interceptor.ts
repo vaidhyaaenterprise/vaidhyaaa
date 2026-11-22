@@ -10,7 +10,6 @@ import { concatMap, type Observable } from 'rxjs';
 import type { AuthContext } from '@vaidya/shared';
 import { AUTH_CONTEXT_KEY } from '../../common/guards/auth.guard';
 import { AppLogger } from '../../common/logger/logger.service';
-import { describeDoctorActivity } from './doctor-activity.interceptor';
 import { PortalActivityService } from './portal-activity.service';
 
 type Entry = Parameters<PortalActivityService['recordAutomatic']>[1];
@@ -82,7 +81,7 @@ export function describeAdminActivity(
   controller: string,
   handler: string,
   params: Record<string, unknown>,
-  query: Record<string, unknown>,
+  _query: Record<string, unknown>,
   value: unknown,
 ): Entry | null {
   const envelope = record(value);
@@ -91,9 +90,6 @@ export function describeAdminActivity(
     envelope.data && (envelope.meta || envelope.success === true)
       ? record(envelope.data)
       : envelope;
-  const viewed = describeDoctorActivity(controller, handler, params, query, result);
-  if (viewed) return viewed;
-
   if (controller === 'AppointmentsController' && handler === 'resolveActionRequest') {
     const action = record(result.action_request);
     if (action.status !== 'rejected') return null;
@@ -139,6 +135,7 @@ export class PortalActivityInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const request = context.switchToHttp().getRequest<ActivityRequest>();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return next.handle();
     const auth = request[AUTH_CONTEXT_KEY];
     const params = record(request.params);
     if (

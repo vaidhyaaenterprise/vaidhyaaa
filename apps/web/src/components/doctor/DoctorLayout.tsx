@@ -58,23 +58,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
   const [patientCount, setPatientCount] = useState(0);
   const clinicId = clinicRole?.clinic_id ?? null;
   const doctorId = clinicRole?.active && clinicRole.role === 'doctor' ? clinicRole.doctor_id : null;
-  const lastLoggedPage = useRef<string | null>(null);
   const loggingOut = useRef(false);
-  useEffect(() => {
-    if (!clinicId || !doctorId) {
-      lastLoggedPage.current = null;
-      return;
-    }
-    const key = `${me?.user.id ?? ''}:${clinicId}:${doctorId}:${activeSection}`;
-    if (lastLoggedPage.current === key) return;
-    lastLoggedPage.current = key;
-    void recordDoctorPortalEvent(clinicId, {
-      event: 'portal_page_viewed',
-      page: activeSection,
-    }).catch(() => {
-      // A logging failure must not prevent access to the doctor's workspace.
-    });
-  }, [activeSection, clinicId, doctorId, me?.user.id]);
   const [doctorProfile, setDoctorProfile] = useState<{
     clinicId: string;
     doctorId: string;

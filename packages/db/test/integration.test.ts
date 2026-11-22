@@ -69,6 +69,7 @@ describe('@vaidya/db integration', () => {
     expect(applied).toContain('024_doctor_analytics_indexes.sql');
     expect(applied).toContain('025_doctor_activity_logs.sql');
     expect(applied).toContain('026_portal_activity_logs.sql');
+    expect(applied).toContain('027_saved_changes_activity_policy.sql');
 
     const status = await getAppliedMigrations(TEST_DATABASE_URL);
     expect(status.some((row) => row.name === '001_initial_schema_production.sql')).toBe(true);

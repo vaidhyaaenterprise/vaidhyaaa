@@ -1,10 +1,9 @@
-import { apiGet, apiPost, apiRequest } from '@/lib/api/client';
+import { apiGet, apiRequest } from '@/lib/api/client';
 import type {
   DoctorActivityEntry,
   DoctorActivityPage,
   DoctorActivityQuery,
 } from './doctor-activity';
-import type { PortalTabId } from '@/lib/navigation';
 
 export type ClinicActivityEntry = DoctorActivityEntry & {
   actorRole: 'doctor' | 'clinic_admin';
@@ -38,15 +37,7 @@ export function fetchClinicActivity(
   );
 }
 
-export function addClinicActivity(clinicId: string, summary: string) {
-  return apiPost<ClinicActivityEntry>(`/v1/clinics/${clinicId}/activity-log`, { summary });
-}
-
-export type ClinicPortalEvent =
-  | { event: 'portal_page_viewed'; page: PortalTabId }
-  | { event: 'portal_signed_out' }
-  | { event: 'inbox_item_viewed' }
-  | { event: 'patient_history_viewed' | 'call_viewed'; target_id: string };
+export type ClinicPortalEvent = { event: 'portal_signed_out' };
 
 export async function recordAdminPortalEvent(
   clinicId: string,

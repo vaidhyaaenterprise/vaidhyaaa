@@ -10,7 +10,6 @@ import {
   type AppointmentApiRow,
 } from '@/lib/api/appointments';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
-import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
 import {
   fetchClinicHours,
   fetchDoctorSchedules,
@@ -407,13 +406,6 @@ export function TodayQueue() {
         return;
       }
 
-      if (clinicId) {
-        void recordDoctorPortalEvent(clinicId, {
-          event: 'appointment_viewed',
-          target_id: id,
-        }).catch(() => {});
-      }
-
       if (patient.status === 'visited') {
         setVisitedDetailsModal(patient);
         setSelectedId(null);
@@ -422,7 +414,7 @@ export function TodayQueue() {
 
       setSelectedId(id);
     },
-    [clinicId, patients],
+    [patients],
   );
 
   const startConsultation = useCallback(
@@ -436,14 +428,8 @@ export function TodayQueue() {
       );
       setSelectedId(id);
       showToast('Consultation started.');
-      if (clinicId) {
-        void recordDoctorPortalEvent(clinicId, {
-          event: 'consultation_started',
-          target_id: id,
-        }).catch(() => {});
-      }
     },
-    [clinicId, showToast],
+    [showToast],
   );
 
   const skipPatient = useCallback(
@@ -453,14 +439,8 @@ export function TodayQueue() {
       );
       if (selectedId === id) setSelectedId(null);
       showToast('Patient skipped.');
-      if (clinicId) {
-        void recordDoctorPortalEvent(clinicId, {
-          event: 'consultation_skipped',
-          target_id: id,
-        }).catch(() => {});
-      }
     },
-    [clinicId, selectedId, showToast],
+    [selectedId, showToast],
   );
 
   const saveDraft = useCallback(
@@ -481,14 +461,8 @@ export function TodayQueue() {
         ),
       );
       showToast('Draft saved.');
-      if (clinicId) {
-        void recordDoctorPortalEvent(clinicId, {
-          event: 'consultation_draft_saved',
-          target_id: id,
-        }).catch(() => {});
-      }
     },
-    [clinicId, showToast],
+    [showToast],
   );
 
   const markVisited = useCallback(

@@ -4,7 +4,6 @@ import { JobInfrastructureModule } from '../../common/jobs/job-infrastructure.mo
 import { DatabaseModule } from '../database/database.module';
 import { DoctorActivityController } from './doctor-activity.controller';
 import { DoctorActivityService } from './doctor-activity.service';
-import { DoctorActivityInterceptor } from './doctor-activity.interceptor';
 import { DoctorActivityRetentionController } from './doctor-activity-retention.controller';
 import { DoctorActivityRetentionService } from './doctor-activity-retention.service';
 import { PortalActivityController } from './portal-activity.controller';
@@ -15,7 +14,6 @@ import { PortalActivityInterceptor } from './portal-activity.interceptor';
   imports: [DatabaseModule, JobInfrastructureModule],
   controllers: [DoctorActivityController, DoctorActivityRetentionController, PortalActivityController],
   providers: [DoctorActivityService, DoctorActivityRetentionService, PortalActivityService,
-    { provide: APP_INTERCEPTOR, useClass: DoctorActivityInterceptor },
     { provide: APP_INTERCEPTOR, useClass: PortalActivityInterceptor }],
   exports: [DoctorActivityService, PortalActivityService],
 })

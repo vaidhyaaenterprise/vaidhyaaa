@@ -90,7 +90,7 @@ afterEach(() => {
 });
 
 describe('CallInboxPageContent', () => {
-  it('records the canonical call ID rather than a different feed or source ID', async () => {
+  it('does not record activity when opening a call from a different feed or source ID', async () => {
     const canonicalCallId = '00000000-0000-4000-8000-000000000912';
     const feedRow = {
       ...ROWS[0]!,
@@ -103,15 +103,11 @@ describe('CallInboxPageContent', () => {
     const open = await screen.findByRole('button', { name: /View call details for Patient 1,/ });
     expect(recordAdminPortalEvent).not.toHaveBeenCalled();
     fireEvent.click(open);
-    expect(recordAdminPortalEvent).toHaveBeenCalledWith(CLINIC_ID, {
-      event: 'call_viewed',
-      target_id: canonicalCallId,
-    });
-    expect(recordAdminPortalEvent).toHaveBeenCalledOnce();
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Call details' })).toBeInTheDocument();
   });
 
-  it('records a generic inbox view without inventing a call ID for a feed-only item', async () => {
+  it('does not record activity when opening a feed-only inbox item', async () => {
     mockedFetchCallInbox.mockResolvedValueOnce([
       { ...ROWS[0]!, call_id: null, source_type: 'conversation_message' },
     ]);
@@ -119,13 +115,11 @@ describe('CallInboxPageContent', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: /View call details for Patient 1,/ }),
     );
-    expect(recordAdminPortalEvent).toHaveBeenCalledWith(CLINIC_ID, { event: 'inbox_item_viewed' });
-    expect(recordAdminPortalEvent).toHaveBeenCalledOnce();
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Call details' })).toBeInTheDocument();
   });
 
-  it('still opens call details if recording the view fails', async () => {
-    vi.mocked(recordAdminPortalEvent).mockRejectedValueOnce(new Error('logging unavailable'));
+  it('opens call details without an activity request', async () => {
     render(<CallInboxPageContent />);
     fireEvent.click(
       await screen.findByRole('button', { name: /View call details for Patient 1,/ }),
@@ -133,6 +127,7 @@ describe('CallInboxPageContent', () => {
     const dialog = screen.getByRole('dialog', { name: 'Call details' });
     expect(within(dialog).getByText('Booked summary')).toBeInTheDocument();
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
   });
 
   it('does not impersonate an active clinic admin when the membership is inactive', async () => {

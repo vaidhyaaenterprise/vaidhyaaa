@@ -43,27 +43,16 @@ describe('Clinic administrator activity access and actors', () => {
     const { service, repository, clinics } = setup();
     for (const actor of [{ userId, clinicId, clinicRole: 'doctor' as const, doctorId }, { userId, platformRole: 'platform_admin' as const }, { userId, clinicId, platformRole: 'support' as const }, { userId, clinicRole: 'clinic_admin' as const }, { ...auth, clinicId: targetId }]) {
       await expect(service.list(actor, clinicId, {})).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      await expect(service.addManual(actor, clinicId, { summary: 'entry' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
       await expect(service.recordClientEvent(actor, clinicId, { event: 'portal_signed_out' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     }
     expect(repository.listClinic).not.toHaveBeenCalled(); expect(repository.insertAdmin).not.toHaveBeenCalled(); expect(clinics.findClinicById).not.toHaveBeenCalled();
   });
 
-  it('uses authenticated administrator attribution for manual and automatic writes', async () => {
+  it('uses authenticated administrator attribution for server-owned saved changes', async () => {
     const { service, repository } = setup();
-    await service.addManual(auth, clinicId, { summary: '  Called a patient.  ' });
-    expect(repository.insertAdmin).toHaveBeenCalledWith({ clinicId, actorUserId: userId, action: 'manual_activity_added', source: 'manual', summary: 'Called a patient.' });
     await service.recordAutomatic(auth, { action: 'clinic_details_updated', summary: 'Updated clinic details.' });
     expect(repository.insertAdmin).toHaveBeenLastCalledWith({ clinicId, actorUserId: userId, action: 'clinic_details_updated', source: 'automatic', summary: 'Updated clinic details.' });
     await expect(service.recordAutomatic({ userId, clinicId, clinicRole: 'doctor', doctorId }, { action: 'x', summary: 'x' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
-  });
-
-  it('rejects identity/date/source injection and blank/oversized manual entries', async () => {
-    const { service, repository } = setup();
-    for (const body of [{ summary: '  ' }, { summary: 'a'.repeat(1001) }, { summary: 'x', createdAt: '2020-01-01' }, { summary: 'x', doctorId }, { summary: 'x', actorRole: 'doctor' }]) {
-      await expect(service.addManual(auth, clinicId, body)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-    }
-    expect(repository.insertAdmin).not.toHaveBeenCalled();
   });
 });
 
@@ -100,27 +89,29 @@ describe('Clinic activity filters, sorting and pagination', () => {
 });
 
 describe('Administrator portal events', () => {
-  it('records only allowed events using server-owned summaries and clinic-validated targets', async () => {
-    const { service, repository, patients, clinicalSetup } = setup();
-    await service.recordClientEvent(auth, clinicId, { event: 'patient_history_viewed', target_id: targetId });
-    expect(patients.findById).toHaveBeenCalledWith(clinicId, targetId);
-    expect(repository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ summary: 'Viewed patient history for Asha.', targetType: 'patient', targetId }));
-    await service.recordClientEvent(auth, clinicId, { event: 'call_viewed', target_id: targetId });
-    expect(clinicalSetup.findCall).toHaveBeenCalledWith(clinicId, targetId);
-    expect(repository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'call_viewed', targetType: 'call', targetId }));
-    await service.recordClientEvent(auth, clinicId, { event: 'inbox_item_viewed' });
-    expect(repository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ summary: 'Opened a call inbox record.' }));
-    await service.recordClientEvent(auth, clinicId, { event: 'portal_page_viewed', page: 'activity-log' });
-    expect(repository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ summary: 'Opened Activity Log.' }));
+  it.each([
+    { event: 'patient_history_viewed', target_id: targetId },
+    { event: 'call_viewed', target_id: targetId },
+    { event: 'inbox_item_viewed' },
+    { event: 'portal_page_viewed', page: 'activity-log' },
+  ])('ignores legacy $event without looking up targets or recording activity', async (body) => {
+    const { service, repository, patients, clinicalSetup, users } = setup();
+    await expect(service.recordClientEvent(auth, clinicId, body)).resolves.toEqual({ ignored: true });
+    expect(patients.findById).not.toHaveBeenCalled();
+    expect(clinicalSetup.findCall).not.toHaveBeenCalled();
+    expect(users.findUserById).not.toHaveBeenCalled();
+    expect(repository.insertAdmin).not.toHaveBeenCalled();
   });
 
-  it('rejects other-clinic targets, arbitrary facts and doctor-only events', async () => {
-    const { service, repository, patients, clinicalSetup } = setup();
-    patients.findById.mockResolvedValueOnce([]);
-    clinicalSetup.findCall.mockResolvedValueOnce([]);
-    await expect(service.recordClientEvent(auth, clinicId, { event: 'patient_history_viewed', target_id: targetId })).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    await expect(service.recordClientEvent(auth, clinicId, { event: 'call_viewed', target_id: targetId })).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    for (const body of [{ event: 'booking_created' }, { event: 'consultation_started', target_id: targetId }, { event: 'call_viewed' }, { event: 'inbox_item_viewed', target_id: targetId }, { event: 'portal_signed_out', summary: 'Forged' }]) {
+  it('records only explicit authenticated sign-out with a server-owned summary', async () => {
+    const { service, repository } = setup();
+    await service.recordClientEvent(auth, clinicId, { event: 'portal_signed_out' });
+    expect(repository.insertAdmin).toHaveBeenCalledWith({ clinicId, actorUserId: userId, source: 'automatic', action: 'portal_signed_out', summary: 'Signed out of the clinic administrator portal.' });
+  });
+
+  it('rejects forged logins, changes, manual facts and invalid event payloads', async () => {
+    const { service, repository } = setup();
+    for (const body of [{ event: 'portal_signed_in' }, { event: 'booking_created' }, { event: 'consultation_started', target_id: targetId }, { event: 'call_viewed' }, { event: 'inbox_item_viewed', target_id: targetId }, { event: 'portal_signed_out', summary: 'Forged' }, { summary: 'Manual entry' }]) {
       await expect(service.recordClientEvent(auth, clinicId, body)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     }
     expect(repository.insertAdmin).not.toHaveBeenCalled();

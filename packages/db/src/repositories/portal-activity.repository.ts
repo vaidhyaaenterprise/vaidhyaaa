@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, getTableColumns, gt, gte, lt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, gte, inArray, lt, not, or } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 
 import type { Database } from '../client';
 import { doctors, portalActivityLogs, users } from '../schema';
 import type { DoctorActivityListOptions } from './doctor-activity.repository';
+import { assertPortalActivityCanBeRecorded, IGNORED_PORTAL_ACTIVITY_ACTIONS } from './portal-activity-policy';
 
 export type PortalActivityInsert = {
   clinicId: string;
@@ -14,11 +16,15 @@ export type PortalActivityInsert = {
   targetId?: string | null;
 };
 export type PortalActivityListOptions = DoctorActivityListOptions & { doctorId?: string; adminOnly?: boolean };
+export type PortalAuthActivityInsert = {
+  clinicId: string; actorUserId: string; requestId: string;
+} & ({ actorRole: 'doctor'; doctorId: string } | { actorRole: 'clinic_admin' });
 
 export class PortalActivityRepository {
   constructor(private readonly db: Database) {}
 
   insertAdmin(values: PortalActivityInsert, transaction: Database = this.db) {
+    assertPortalActivityCanBeRecorded(values.action, values.source);
     return transaction.insert(portalActivityLogs).values({
       clinicId: values.clinicId,
       actorUserId: values.actorUserId,
@@ -30,6 +36,18 @@ export class PortalActivityRepository {
       targetType: values.targetType ?? null,
       targetId: values.targetId ?? null,
     }).returning();
+  }
+
+  insertAuthEvent(values: PortalAuthActivityInsert, transaction: Database = this.db) {
+    const doctorId = values.actorRole === 'doctor' ? values.doctorId : null;
+    const targetId = createHash('sha256').update(JSON.stringify([
+      values.clinicId, values.actorUserId, values.actorRole, doctorId, values.requestId,
+    ])).digest('hex');
+    return transaction.insert(portalActivityLogs).values({
+      clinicId: values.clinicId, actorUserId: values.actorUserId, actorRole: values.actorRole, doctorId,
+      source: 'automatic', action: 'portal_signed_in', targetType: 'auth_request', targetId,
+      summary: values.actorRole === 'doctor' ? 'Signed in to the doctor portal.' : 'Signed in to the clinic administrator portal.',
+    }).onConflictDoNothing().returning();
   }
 
   listClinic(scope: { clinicId: string }, options: PortalActivityListOptions) {
@@ -51,6 +69,7 @@ export class PortalActivityRepository {
         and(eq(portalActivityLogs.createdAt, cursorTime), compare(portalActivityLogs.id, options.cursor.id)),
       )!);
     }
+    filters.push(not(and(eq(portalActivityLogs.source, 'automatic'), inArray(portalActivityLogs.action, [...IGNORED_PORTAL_ACTIVITY_ACTIONS]))!));
     return this.db.select({
       ...getTableColumns(portalActivityLogs),
       actorName: users.name,

@@ -288,23 +288,15 @@ describe('doctor portal sidebar and navigation', () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it('records a page once per navigation rather than on profile refreshes', async () => {
+  it('does not record page navigation or profile refreshes as activity', async () => {
     const view = render(portal());
     await within(screen.getByRole('complementary')).findByText('Dr. Merp');
-    expect(recordDoctorPortalEvent).toHaveBeenCalledTimes(1);
-    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'portal_page_viewed',
-      page: 'today',
-    });
     view.rerender(portal());
-    expect(recordDoctorPortalEvent).toHaveBeenCalledTimes(1);
-    navigation.pathname = '/doctor/activity-log';
-    view.rerender(portal());
-    expect(recordDoctorPortalEvent).toHaveBeenCalledWith('clinic-1', {
-      event: 'portal_page_viewed',
-      page: 'activity',
-    });
-    expect(recordDoctorPortalEvent).toHaveBeenCalledTimes(2);
+    for (const pathname of ['/doctor/activity-log', '/doctor/settings', '/doctor']) {
+      navigation.pathname = pathname;
+      view.rerender(portal());
+    }
+    expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
   });
 
   it('does not let a delayed sign-out log clear a newer login or submit twice', async () => {

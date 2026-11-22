@@ -114,7 +114,7 @@ export {
   type DoctorActivityInsert,
   type DoctorActivityListOptions,
 } from './doctor-activity.repository';
-export { PortalActivityRepository, type PortalActivityInsert, type PortalActivityListOptions } from './portal-activity.repository';
+export { PortalActivityRepository, type PortalActivityInsert, type PortalActivityListOptions, type PortalAuthActivityInsert } from './portal-activity.repository';
 export class ClinicsRepository {
   constructor(private readonly db: Database) {}
 

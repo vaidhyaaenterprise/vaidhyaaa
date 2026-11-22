@@ -18,7 +18,6 @@ type Entry = {
 
 async function mockActivityApi(page: Page) {
   const listRequests: URL[] = [];
-  const manualRequests: unknown[] = [];
   const unexpected: string[] = [];
   const entries: Entry[] = Array.from({ length: 35 }, (_, index) => ({
     id: `clinic-activity-${index}`,
@@ -90,8 +89,6 @@ async function mockActivityApi(page: Page) {
           timezone: 'Asia/Kolkata',
         },
       };
-    } else if (path.endsWith('/activity-log/events') && method === 'POST') {
-      data = { ...entries[0], id: 'page-view', summary: 'Opened Activity Log.' };
     } else if (path.endsWith('/activity-log') && method === 'GET') {
       listRequests.push(url);
       const doctorId = url.searchParams.get('doctor_id');
@@ -128,21 +125,6 @@ async function mockActivityApi(page: Page) {
         earliestDate: '2026-08-22',
         todayDate: '2026-11-22',
       };
-    } else if (path.endsWith('/activity-log') && method === 'POST') {
-      const body = request.postDataJSON() as { summary: string };
-      manualRequests.push(body);
-      const entry: Entry = {
-        id: 'manual-entry',
-        action: 'manual',
-        source: 'manual',
-        summary: body.summary,
-        occurredAt: '2026-11-22T11:00:00.000Z',
-        actorRole: 'clinic_admin',
-        actorName: 'Clinic Manager',
-        doctorId: null,
-      };
-      entries.unshift(entry);
-      data = entry;
     } else {
       unexpected.push(`${method} ${path}`);
       data = {};
@@ -152,10 +134,10 @@ async function mockActivityApi(page: Page) {
       json: { data, meta: { request_id: 'clinic-activity-e2e', debug: null } },
     });
   });
-  return { listRequests, manualRequests, unexpected };
+  return { listRequests, unexpected };
 }
 
-test('clinic admin Activity Log combines actors, filters doctors and dates, and records manual entries', async ({
+test('clinic admin Activity Log combines actors and immediately filters doctors and dates without add controls', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -182,36 +164,38 @@ test('clinic admin Activity Log combines actors, filters doctors and dates, and 
   expect(api.listRequests.at(-1)?.searchParams.get('cursor')).toBe('clinic-next-page');
 
   await page.getByLabel('Activity by').selectOption(ARCHIVED_DOCTOR_ID);
+  await expect(log.getByText('Doctor-specific activity for the selected day.')).toBeVisible();
   await page.getByLabel('From', { exact: true }).fill('2026-11-21');
   await page.getByLabel('To', { exact: true }).fill('2026-11-21');
   await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('asc');
-  await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(log.getByText('Doctor-specific activity for the selected day.')).toBeVisible();
   await expect(log.getByRole('article')).toHaveCount(1);
-  expect(Object.fromEntries(api.listRequests.at(-1)!.searchParams)).toEqual({
-    doctor_id: ARCHIVED_DOCTOR_ID,
-    from: '2026-11-21',
-    to: '2026-11-21',
-    order: 'asc',
-  });
+  await expect
+    .poll(() => Object.fromEntries(api.listRequests.at(-1)!.searchParams))
+    .toEqual({
+      doctor_id: ARCHIVED_DOCTOR_ID,
+      from: '2026-11-21',
+      to: '2026-11-21',
+      order: 'asc',
+    });
   await page.getByLabel('Activity by').selectOption('clinic_admin');
-  await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(log.getByText('Clinic admin activity for the selected day.')).toBeVisible();
-  expect(Object.fromEntries(api.listRequests.at(-1)!.searchParams)).toEqual({
-    actor_role: 'clinic_admin',
-    from: '2026-11-21',
-    to: '2026-11-21',
-    order: 'asc',
-  });
+  await expect
+    .poll(() => Object.fromEntries(api.listRequests.at(-1)!.searchParams))
+    .toEqual({
+      actor_role: 'clinic_admin',
+      from: '2026-11-21',
+      to: '2026-11-21',
+      order: 'asc',
+    });
 
-  await page.getByRole('button', { name: '+ Add activity', exact: true }).click();
-  await page.getByLabel('Activity details').fill('  Recorded a clinic follow-up call.  ');
-  await page.getByRole('button', { name: 'Save activity' }).click();
-  await expect(page.getByText('Activity added.', { exact: true })).toBeVisible();
-  await expect(log.getByText('Recorded a clinic follow-up call.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /add activity|save activity/i })).toHaveCount(0);
+  await expect(page.getByLabel('Activity details')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(log.getByRole('article')).toHaveCount(30);
-  expect(api.manualRequests).toEqual([{ summary: 'Recorded a clinic follow-up call.' }]);
-  expect(Object.fromEntries(api.listRequests.at(-1)!.searchParams)).toEqual({ order: 'desc' });
+  await expect
+    .poll(() => Object.fromEntries(api.listRequests.at(-1)!.searchParams))
+    .toEqual({ order: 'desc' });
   await page.screenshot({
     path: test.info().outputPath('clinic-activity-desktop.png'),
     fullPage: false,
@@ -219,17 +203,19 @@ test('clinic admin Activity Log combines actors, filters doctors and dates, and 
   expect(api.unexpected).toEqual([]);
 });
 
-test('clinic admin activity filters and manual form remain usable on mobile', async ({ page }) => {
+test('clinic admin activity filters and read-only entries remain usable on mobile', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const api = await mockActivityApi(page);
   await page.goto('/activity-log');
   await expect(page.getByText('30 entries shown · 30 per page')).toBeVisible();
   await expect(page.getByLabel('Activity by')).toBeVisible();
-  await page.getByRole('button', { name: '+ Add activity', exact: true }).click();
-  await page
-    .getByLabel('Activity details')
-    .fill('A clinic activity with enough detail to wrap within a narrow mobile layout.');
-  await expect(page.getByRole('button', { name: 'Save activity' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /add activity|save activity/i })).toHaveCount(0);
+  await expect(page.getByLabel('Activity details')).toHaveCount(0);
+  await expect(page.getByLabel('From', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('To', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Sort by', exact: true })).toBeVisible();
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>

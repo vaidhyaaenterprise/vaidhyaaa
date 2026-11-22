@@ -32,6 +32,11 @@ function interceptorSetup(request: Record<string, unknown> = {}) {
 }
 
 describe('Admin activity capture', () => {
+  it.each(['GET', 'HEAD', 'OPTIONS'])('never captures a %s request, even for a saved-change handler name', async (method) => {
+    const { interceptor, context, recordAutomatic } = interceptorSetup({ method });
+    await lastValueFrom(interceptor.intercept(context, { handle: () => of({ doctor: { name: 'Dr. Merp' } }) }));
+    expect(recordAutomatic).not.toHaveBeenCalled();
+  });
   it.each([
     { authContext: undefined },
     { authContext: { userId: 'doctor', clinicId: 'clinic', clinicRole: 'doctor' } },
@@ -57,16 +62,13 @@ describe('Admin activity capture', () => {
     expect(recordAutomatic).toHaveBeenCalledOnce();
     expect(error).toHaveBeenCalledOnce();
   });
-  it('reads real API envelopes without copying patient search values', () => {
-    const entry = describeAdminActivity(
-      'ClinicClinicalController',
-      'searchPatientHistory',
-      {},
-      { phone: '9876543210' },
-      { data: { patients: [{}] }, meta: {} },
-    );
-    expect(entry?.summary).toContain('1 patient found');
-    expect(JSON.stringify(entry)).not.toContain('9876543210');
+  it.each([
+    ['ClinicClinicalController', 'searchPatientHistory'],
+    ['AppointmentsController', 'getAppointment'],
+    ['ClinicClinicalController', 'getCall'],
+    ['CallInboxController', 'getCallDetail'],
+  ])('does not capture reads or views even when successful: %s.%s', (controller, handler) => {
+    expect(describeAdminActivity(controller!, handler!, {}, { phone: '9876543210' }, { data: { patients: [{}] }, meta: {} })).toBeNull();
   });
   it('records doctor creation without copying login credentials', () => {
     const entry = describeAdminActivity(
