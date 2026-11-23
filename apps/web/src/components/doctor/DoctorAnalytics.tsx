@@ -76,38 +76,9 @@ export function DoctorAnalytics() {
     loadState.doctorId === doctorId
       ? loadState.data
       : null;
-  const topConditions = useMemo(
-    () =>
-      (analytics?.top_conditions ?? [])
-        .filter((item) => item.condition.trim() && item.count > 0)
-        .sort(
-          (left, right) =>
-            right.count - left.count || left.condition.localeCompare(right.condition),
-        )
-        .slice(0, 5),
-    [analytics],
-  );
-  const conditionSegments: [string, number, string][] = topConditions.map((item, index) => [
-    item.condition,
-    item.count,
-    CONDITION_COLORS[index]!,
-  ]);
-  const monthlySummary = useMemo(
-    () =>
-      [...(analytics?.monthly_summary ?? [])]
-        .sort((left, right) => left.period_start.localeCompare(right.period_start))
-        .slice(-6),
-    [analytics],
-  );
-
-  const totalThisMonth = analytics?.stats.confirmed_this_month ?? 0;
-  const totalNew = analytics?.stats.new_confirmed_this_month ?? 0;
-  const avgPerDay = analytics?.stats.average_confirmed_per_day ?? 0;
-  const followUps = analytics?.stats.follow_up_confirmed_this_month ?? 0;
 
   return (
     <>
-      {/* Header */}
       <div className="mb-5">
         <h1 className="text-[26px] font-black tracking-tight text-slate-900">Patient Analytics</h1>
         <p className="mt-1 text-sm text-slate-500">
@@ -142,159 +113,217 @@ export function DoctorAnalytics() {
           />
         )
       ) : (
-        <>
-          {/* Stats */}
-          <div className="portal-stat-grid mb-5 gap-[14px]">
-            <StatCard
-              label="Confirmed This Month"
-              value={totalThisMonth}
-              sub="appointments currently confirmed"
-            />
-            <StatCard label="New Confirmed" value={totalNew} sub="new-patient appointments" />
-            <StatCard label="Avg Confirmed / Day" value={avgPerDay} sub="active appointment days" />
-            <StatCard label="Confirmed Follow-ups" value={followUps} sub="follow-up appointments" />
-          </div>
-
-          <div className="mb-5 space-y-5">
-            <TrendCard
-              chartId="confirmed-trend-chart"
-              statusLabel="Confirmed"
-              title="Confirmed Appointment Trend"
-              description="Appointments currently confirmed, grouped by their scheduled date."
-              trends={analytics.trends.confirmed}
-              series={CONFIRMED_TREND_SERIES}
-              accentClass="border-t-teal-600"
-            />
-            <TrendCard
-              chartId="visited-trend-chart"
-              statusLabel="Visited"
-              title="Visited Appointment Trend"
-              description="Completed appointments marked as visited, grouped by their scheduled date."
-              trends={analytics.trends.visited}
-              series={VISITED_TREND_SERIES}
-              accentClass="border-t-violet-600"
-            />
-          </div>
-
-          {/* Bottom Grid */}
-          <div
-            data-testid="doctor-analytics-breakdown"
-            className="portal-breakdown-grid mb-5 gap-4"
-          >
-            {/* Top Conditions */}
-            <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="mb-4">
-                <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
-                  ◉ Top Conditions
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Based on reasons for appointments currently confirmed.
-                </p>
-              </div>
-              <div className="grid min-w-0 gap-4 sm:grid-cols-[150px_minmax(0,1fr)] sm:items-center">
-                <div
-                  className="mx-auto h-[150px] w-[150px] rounded-full"
-                  style={{ background: `conic-gradient(${buildConicGradient(conditionSegments)})` }}
-                >
-                  <div className="flex h-full items-center justify-center">
-                    <div className="h-[74px] w-[74px] rounded-full bg-white" />
-                  </div>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  {conditionSegments.length ? (
-                    conditionSegments.map(([name, value, color]) => (
-                      <div key={name} className="flex items-center justify-between gap-2 text-xs">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className="inline-block h-[10px] w-[10px] flex-shrink-0 rounded-[3px]"
-                            style={{ background: color }}
-                          />
-                          <span className="break-words">{name}</span>
-                        </span>
-                        <strong>{value}</strong>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-sm text-slate-500">
-                      No appointment reasons are recorded for confirmed appointments yet.
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Age Distribution */}
-            <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
-              <p className="mb-4 flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
-                👥 Age Distribution
-              </p>
-              <AgeDistribution data={analytics.age_groups} />
-            </div>
-          </div>
-
-          {/* Confirmed Monthly Summary Table */}
-          <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4">
-              <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
-                Confirmed Monthly Summary
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Confirmed appointments only, matching the current-month cards above.
-              </p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse">
-                <thead>
-                  <tr>
-                    <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      Month
-                    </th>
-                    <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      Confirmed Appointments
-                    </th>
-                    <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      New Confirmed
-                    </th>
-                    <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      Confirmed Follow-ups
-                    </th>
-                    <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                      Avg Confirmed / Day
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {monthlySummary.length ? (
-                    monthlySummary.map((row) => (
-                      <tr key={row.period_start} className="even:bg-slate-50">
-                        <td className="px-3 py-3 text-sm font-bold text-slate-900">{row.label}</td>
-                        <td className="px-3 py-3 text-sm text-slate-700">{row.total}</td>
-                        <td className="px-3 py-3">
-                          <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-[10px] py-0.5 text-[11px] font-extrabold text-blue-700">
-                            {row.new_patients}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3">
-                          <span className="inline-block rounded-full border border-green-200 bg-green-50 px-[10px] py-0.5 text-[11px] font-extrabold text-green-700">
-                            {row.follow_ups}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3 text-sm text-slate-500">{row.average_per_day}</td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
-                        No confirmed appointment data is available for the last six months.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
+        <AnalyticsDashboard analytics={analytics} />
       )}
+    </>
+  );
+}
+
+export type AnalyticsDashboardScope = 'doctor-default' | 'current-month' | 'custom-range';
+
+export function AnalyticsDashboard({
+  analytics,
+  scope = 'doctor-default',
+  chartIdPrefix = '',
+  testIdPrefix = 'doctor',
+}: {
+  analytics: DoctorAnalyticsData;
+  scope?: AnalyticsDashboardScope;
+  chartIdPrefix?: string;
+  testIdPrefix?: string;
+}) {
+  const topConditions = useMemo(
+    () =>
+      analytics.top_conditions
+        .filter((item) => item.condition.trim() && item.count > 0)
+        .sort(
+          (left, right) =>
+            right.count - left.count || left.condition.localeCompare(right.condition),
+        )
+        .slice(0, 5),
+    [analytics],
+  );
+  const conditionSegments: [string, number, string][] = topConditions.map((item, index) => [
+    item.condition,
+    item.count,
+    CONDITION_COLORS[index]!,
+  ]);
+  const monthlySummary = useMemo(
+    () =>
+      [...analytics.monthly_summary]
+        .sort((left, right) => left.period_start.localeCompare(right.period_start))
+        .slice(-6),
+    [analytics],
+  );
+
+  const totalThisMonth = analytics.stats.confirmed_this_month;
+  const totalNew = analytics.stats.new_confirmed_this_month;
+  const avgPerDay = analytics.stats.average_confirmed_per_day;
+  const followUps = analytics.stats.follow_up_confirmed_this_month;
+  const customRange = scope === 'custom-range';
+  const adminCurrentMonth = scope === 'current-month';
+
+  return (
+    <>
+      <div className="portal-stat-grid mb-5 gap-[14px]">
+        <StatCard
+          label={customRange ? 'Confirmed in Range' : 'Confirmed This Month'}
+          value={totalThisMonth}
+          sub={
+            customRange
+              ? 'confirmed appointments in selected range'
+              : 'appointments currently confirmed'
+          }
+        />
+        <StatCard label="New Confirmed" value={totalNew} sub="new-patient appointments" />
+        <StatCard label="Avg Confirmed / Day" value={avgPerDay} sub="active appointment days" />
+        <StatCard label="Confirmed Follow-ups" value={followUps} sub="follow-up appointments" />
+      </div>
+
+      <div className="mb-5 space-y-5">
+        <TrendCard
+          chartId={`${chartIdPrefix}confirmed-trend-chart`}
+          statusLabel="Confirmed"
+          title="Confirmed Appointment Trend"
+          description="Appointments currently confirmed, grouped by their scheduled date."
+          trends={analytics.trends.confirmed}
+          series={CONFIRMED_TREND_SERIES}
+          accentClass="border-t-teal-600"
+        />
+        <TrendCard
+          chartId={`${chartIdPrefix}visited-trend-chart`}
+          statusLabel="Visited"
+          title="Visited Appointment Trend"
+          description="Completed appointments marked as visited, grouped by their scheduled date."
+          trends={analytics.trends.visited}
+          series={VISITED_TREND_SERIES}
+          accentClass="border-t-violet-600"
+        />
+      </div>
+
+      <div
+        data-testid={`${testIdPrefix}-analytics-breakdown`}
+        className="portal-breakdown-grid mb-5 gap-4"
+      >
+        <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-4">
+            <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
+              ◉ Top Conditions
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {customRange
+                ? 'Based on reasons for confirmed appointments in the selected range.'
+                : adminCurrentMonth
+                  ? 'Based on reasons for confirmed appointments in the current month.'
+                  : 'Based on reasons for appointments currently confirmed.'}
+            </p>
+          </div>
+          <div className="grid min-w-0 gap-4 sm:grid-cols-[150px_minmax(0,1fr)] sm:items-center">
+            <div
+              className="mx-auto h-[150px] w-[150px] rounded-full"
+              style={{ background: `conic-gradient(${buildConicGradient(conditionSegments)})` }}
+            >
+              <div className="flex h-full items-center justify-center">
+                <div className="h-[74px] w-[74px] rounded-full bg-white" />
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {conditionSegments.length ? (
+                conditionSegments.map(([name, value, color]) => (
+                  <div key={name} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className="inline-block h-[10px] w-[10px] flex-shrink-0 rounded-[3px]"
+                        style={{ background: color }}
+                      />
+                      <span className="break-words">{name}</span>
+                    </span>
+                    <strong>{value}</strong>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-slate-500">
+                  No appointment reasons are recorded for confirmed appointments yet.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="mb-4 flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
+            👥 Age Distribution
+          </p>
+          <AgeDistribution data={analytics.age_groups} />
+        </div>
+      </div>
+
+      <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mb-4">
+          <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
+            Confirmed Monthly Summary
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {customRange
+              ? 'Confirmed appointments only, matching the selected range above.'
+              : 'Confirmed appointments only, matching the current-month cards above.'}
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                  Month
+                </th>
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                  Confirmed Appointments
+                </th>
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                  New Confirmed
+                </th>
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                  Confirmed Follow-ups
+                </th>
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                  Avg Confirmed / Day
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlySummary.length ? (
+                monthlySummary.map((row) => (
+                  <tr key={row.period_start} className="even:bg-slate-50">
+                    <td className="px-3 py-3 text-sm font-bold text-slate-900">{row.label}</td>
+                    <td className="px-3 py-3 text-sm text-slate-700">{row.total}</td>
+                    <td className="px-3 py-3">
+                      <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-[10px] py-0.5 text-[11px] font-extrabold text-blue-700">
+                        {row.new_patients}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3">
+                      <span className="inline-block rounded-full border border-green-200 bg-green-50 px-[10px] py-0.5 text-[11px] font-extrabold text-green-700">
+                        {row.follow_ups}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-sm text-slate-500">{row.average_per_day}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
+                    {customRange
+                      ? 'No confirmed appointment data is available for the selected range.'
+                      : adminCurrentMonth
+                        ? 'No confirmed appointment data is available for the current month.'
+                        : 'No confirmed appointment data is available for the last six months.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </>
   );
 }

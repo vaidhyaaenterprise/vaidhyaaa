@@ -26,6 +26,10 @@ describe('doctor route destinations', () => {
       '/appointments?date=2026-11-17',
     );
     expect(getPostLoginPath('/appointments', 'doctor')).toBe('/doctor');
+    expect(getPostLoginPath('/analytics?doctor_id=doctor-1', 'admin')).toBe(
+      '/analytics?doctor_id=doctor-1',
+    );
+    expect(getPostLoginPath('/analytics', 'doctor')).toBe('/doctor');
   });
 
   it.each([
@@ -51,6 +55,7 @@ describe('doctor route destinations', () => {
     expect(getPostLoginPath('/activity-log', 'admin')).toBe('/activity-log');
     expect(getPostLoginPath('/activity-log', 'doctor')).toBe('/doctor');
     expect(getSignInPath('/activity-log')).toBe('/login?next=%2Factivity-log');
+    expect(getSignInPath('/analytics')).toBe('/login?next=%2Fanalytics');
     expect(getSignInPath('/doctor/settings')).toBe('/login?next=%2Fdoctor%2Fsettings');
     expect(getSignInPath('/doctor/patient-history')).toBe(
       '/login?next=%2Fdoctor%2Fpatient-history',

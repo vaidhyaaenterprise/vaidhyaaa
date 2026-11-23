@@ -6,6 +6,7 @@ export type PortalTabId =
   | 'appointments'
   | 'patient-history'
   | 'clinic-setup'
+  | 'analytics'
   | 'knowledge-base'
   | 'activity-log'
   | 'settings';
@@ -23,6 +24,7 @@ export const PORTAL_NAV_ITEMS: PortalNavItem[] = [
   { id: 'appointments', label: 'Appointments', href: '/appointments' },
   { id: 'patient-history', label: 'Patient History', href: '/patient-history', adminOnly: true },
   { id: 'clinic-setup', label: 'Clinic setup', href: '/clinic-setup' },
+  { id: 'analytics', label: 'Analytics', href: '/analytics', adminOnly: true },
   { id: 'settings', label: 'Settings', href: '/settings' },
   { id: 'activity-log', label: 'Activity Log', href: '/activity-log', adminOnly: true },
   { id: 'knowledge-base', label: 'Knowledge base', href: '/knowledge-base', adminOnly: true },

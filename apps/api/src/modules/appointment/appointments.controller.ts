@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
+import { z } from 'zod';
 
 import {
   AppError,
@@ -31,6 +32,14 @@ import { DoctorOwnershipGuard } from '../../common/guards/doctor-ownership.guard
 import { AppointmentAdminService } from './appointment-admin.service';
 import { AppointmentLifecycleService } from './appointment-lifecycle.service';
 import { AppointmentsService } from './appointments.service';
+
+const clinicAnalyticsQuerySchema = z
+  .object({
+    doctor_id: z.string().uuid().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+  })
+  .strict();
 
 @Controller('clinics/:clinicId/appointments')
 @ClinicScoped()
@@ -83,6 +92,29 @@ export class AppointmentsController {
       doctorId: auth.doctorId,
     });
     return { analytics };
+  }
+
+  @Get('admin-analytics')
+  @Roles('clinic_admin')
+  async getClinicAnalytics(
+    @Param('clinicId') clinicId: string,
+    @Query() query: unknown,
+    @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
+  ) {
+    const auth = getAuthContext(request);
+    if (auth.clinicRole !== 'clinic_admin' || auth.clinicId !== clinicId) {
+      throw new AppError('FORBIDDEN', 'An administrator for this clinic is required.');
+    }
+    const parsed = clinicAnalyticsQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_ERROR', 'Invalid clinic analytics filters.');
+    }
+    return this.appointmentsService.getClinicAnalytics({
+      clinicId,
+      ...(parsed.data.doctor_id ? { doctorId: parsed.data.doctor_id } : {}),
+      ...(parsed.data.from ? { from: parsed.data.from } : {}),
+      ...(parsed.data.to ? { to: parsed.data.to } : {}),
+    });
   }
 
   @Get('action-requests')

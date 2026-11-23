@@ -650,6 +650,290 @@ export class AppointmentLifecycleRepository {
     };
   }
 
+  async getClinicAnalytics(input: {
+    clinicId: string;
+    doctorId?: string;
+    fromDate: string;
+    toDate: string;
+  }): Promise<DoctorAnalyticsResult> {
+    // Keep every card and chart on one snapshot so concurrent appointment updates
+    // cannot make totals disagree with the trend and summary rows.
+    return this.db.transaction(
+      async (transaction) => {
+        const doctorFilter = input.doctorId
+          ? sql`AND a.doctor_id = ${input.doctorId}::uuid`
+          : sql``;
+        const [statsRows, dailyRows, weeklyRows, monthlyRows, topConditionRows, ageGroupRows] =
+          await Promise.all([
+            transaction.execute<{
+              confirmed_this_month: number;
+              new_confirmed_this_month: number;
+              follow_up_confirmed_this_month: number;
+              average_confirmed_per_day: number;
+            }>(sql`
+          WITH bounds AS (
+            SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
+          ), confirmed AS (
+            SELECT a.is_followup, a.appointment_start::date AS appointment_date
+            FROM appointment_requests AS a
+            CROSS JOIN bounds AS b
+            WHERE a.clinic_id = ${input.clinicId}::uuid
+              ${doctorFilter}
+              AND a.status = 'confirmed'
+              AND a.appointment_start >= b.range_start
+              AND a.appointment_start < b.range_end + interval '1 day'
+          )
+          SELECT
+            count(*)::int AS confirmed_this_month,
+            count(*) FILTER (WHERE NOT is_followup)::int AS new_confirmed_this_month,
+            count(*) FILTER (WHERE is_followup)::int AS follow_up_confirmed_this_month,
+            coalesce(
+              round(count(*)::numeric / nullif(count(DISTINCT appointment_date), 0)),
+              0
+            )::int AS average_confirmed_per_day
+          FROM confirmed
+        `),
+            transaction.execute<AnalyticsPeriodRow>(sql`
+          WITH bounds AS (
+            SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
+          ), periods AS (
+            SELECT generate_series(b.range_start, b.range_end, interval '1 day')::date AS period_start
+            FROM bounds AS b
+          ), statuses(status) AS (
+            VALUES ('confirmed'), ('visited')
+          ), counts AS (
+            SELECT
+              a.appointment_start::date AS period_start,
+              a.status::text AS status,
+              count(*)::int AS total,
+              count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
+              count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
+            FROM appointment_requests AS a
+            CROSS JOIN bounds AS b
+            WHERE a.clinic_id = ${input.clinicId}::uuid
+              ${doctorFilter}
+              AND a.status IN ('confirmed', 'visited')
+              AND a.appointment_start >= b.range_start
+              AND a.appointment_start < b.range_end + interval '1 day'
+            GROUP BY a.appointment_start::date, a.status
+          )
+          SELECT
+            s.status,
+            p.period_start::text AS period_start,
+            to_char(p.period_start, 'DD Mon') AS label,
+            coalesce(c.total, 0)::int AS total,
+            coalesce(c.new_patients, 0)::int AS new_patients,
+            coalesce(c.follow_ups, 0)::int AS follow_ups
+          FROM periods AS p
+          CROSS JOIN statuses AS s
+          LEFT JOIN counts AS c
+            ON c.period_start = p.period_start AND c.status = s.status
+          ORDER BY p.period_start, s.status
+        `),
+            transaction.execute<AnalyticsPeriodRow>(sql`
+          WITH bounds AS (
+            SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
+          ), periods AS (
+            SELECT generate_series(
+              date_trunc('week', b.range_start)::date,
+              date_trunc('week', b.range_end)::date,
+              interval '1 week'
+            )::date AS period_start
+            FROM bounds AS b
+          ), statuses(status) AS (
+            VALUES ('confirmed'), ('visited')
+          ), counts AS (
+            SELECT
+              date_trunc('week', a.appointment_start)::date AS period_start,
+              a.status::text AS status,
+              count(*)::int AS total,
+              count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
+              count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
+            FROM appointment_requests AS a
+            CROSS JOIN bounds AS b
+            WHERE a.clinic_id = ${input.clinicId}::uuid
+              ${doctorFilter}
+              AND a.status IN ('confirmed', 'visited')
+              AND a.appointment_start >= b.range_start
+              AND a.appointment_start < b.range_end + interval '1 day'
+            GROUP BY date_trunc('week', a.appointment_start)::date, a.status
+          )
+          SELECT
+            s.status,
+            p.period_start::text AS period_start,
+            to_char(p.period_start, 'DD Mon') AS label,
+            coalesce(c.total, 0)::int AS total,
+            coalesce(c.new_patients, 0)::int AS new_patients,
+            coalesce(c.follow_ups, 0)::int AS follow_ups
+          FROM periods AS p
+          CROSS JOIN statuses AS s
+          LEFT JOIN counts AS c
+            ON c.period_start = p.period_start AND c.status = s.status
+          ORDER BY p.period_start, s.status
+        `),
+            transaction.execute<MonthlyAnalyticsPeriodRow>(sql`
+          WITH bounds AS (
+            SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
+          ), periods AS (
+            SELECT generate_series(
+              date_trunc('month', b.range_start)::date,
+              date_trunc('month', b.range_end)::date,
+              interval '1 month'
+            )::date AS period_start
+            FROM bounds AS b
+          ), statuses(status) AS (
+            VALUES ('confirmed'), ('visited')
+          ), counts AS (
+            SELECT
+              date_trunc('month', a.appointment_start)::date AS period_start,
+              a.status::text AS status,
+              count(*)::int AS total,
+              count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
+              count(*) FILTER (WHERE a.is_followup)::int AS follow_ups,
+              coalesce(
+                round(
+                  count(*)::numeric /
+                    nullif(count(DISTINCT a.appointment_start::date), 0)
+                ),
+                0
+              )::int AS average_per_day
+            FROM appointment_requests AS a
+            CROSS JOIN bounds AS b
+            WHERE a.clinic_id = ${input.clinicId}::uuid
+              ${doctorFilter}
+              AND a.status IN ('confirmed', 'visited')
+              AND a.appointment_start >= b.range_start
+              AND a.appointment_start < b.range_end + interval '1 day'
+            GROUP BY date_trunc('month', a.appointment_start)::date, a.status
+          )
+          SELECT
+            s.status,
+            p.period_start::text AS period_start,
+            to_char(p.period_start, 'Mon YYYY') AS label,
+            coalesce(c.total, 0)::int AS total,
+            coalesce(c.new_patients, 0)::int AS new_patients,
+            coalesce(c.follow_ups, 0)::int AS follow_ups,
+            coalesce(c.average_per_day, 0)::int AS average_per_day
+          FROM periods AS p
+          CROSS JOIN statuses AS s
+          LEFT JOIN counts AS c
+            ON c.period_start = p.period_start AND c.status = s.status
+          ORDER BY p.period_start, s.status
+        `),
+            transaction.execute<{ condition: string; count: number }>(sql`
+          WITH bounds AS (
+            SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
+          ), grouped AS (
+            SELECT
+              lower(regexp_replace(btrim(a.reason_for_visit), '\\s+', ' ', 'g'))
+                AS normalized_condition,
+              min(regexp_replace(btrim(a.reason_for_visit), '\\s+', ' ', 'g')) AS condition,
+              count(*)::int AS count
+            FROM appointment_requests AS a
+            CROSS JOIN bounds AS b
+            WHERE a.clinic_id = ${input.clinicId}::uuid
+              ${doctorFilter}
+              AND a.status = 'confirmed'
+              AND a.appointment_start >= b.range_start
+              AND a.appointment_start < b.range_end + interval '1 day'
+              AND btrim(a.reason_for_visit) <> ''
+            GROUP BY lower(regexp_replace(btrim(a.reason_for_visit), '\\s+', ' ', 'g'))
+          )
+          SELECT condition, count
+          FROM grouped
+          ORDER BY count DESC, normalized_condition ASC
+          LIMIT 5
+        `),
+            transaction.execute<{ label: string; count: number; sort_order: number }>(sql`
+          WITH bounds AS (
+            SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
+          ), age_ranges(label, min_age, max_age, sort_order) AS (
+            VALUES
+              ('0–18', 0, 18, 1),
+              ('19–30', 19, 30, 2),
+              ('31–45', 31, 45, 3),
+              ('46–60', 46, 60, 4),
+              ('61–75', 61, 75, 5),
+              ('76+', 76, NULL, 6)
+          ), encounter_ages AS (
+            SELECT DISTINCT
+              p.id,
+              coalesce(
+                p.age_years,
+                extract(year FROM age(b.range_end, p.date_of_birth))::int
+              ) AS age
+            FROM appointment_requests AS a
+            INNER JOIN patients AS p
+              ON p.clinic_id = a.clinic_id AND p.id = a.patient_id
+            CROSS JOIN bounds AS b
+            WHERE a.clinic_id = ${input.clinicId}::uuid
+              ${doctorFilter}
+              AND a.status IN ('confirmed', 'visited')
+              AND a.appointment_start >= b.range_start
+              AND a.appointment_start < b.range_end + interval '1 day'
+          ), counts AS (
+            SELECT r.sort_order, count(e.age)::int AS count
+            FROM age_ranges AS r
+            LEFT JOIN encounter_ages AS e
+              ON e.age >= r.min_age AND (r.max_age IS NULL OR e.age <= r.max_age)
+            GROUP BY r.sort_order
+          )
+          SELECT r.label, coalesce(c.count, 0)::int AS count, r.sort_order
+          FROM age_ranges AS r
+          LEFT JOIN counts AS c USING (sort_order)
+          ORDER BY r.sort_order
+        `),
+          ]);
+
+        const stats = statsRows[0];
+        const pointsForStatus = (
+          rows: AnalyticsPeriodRow[],
+          status: AnalyticsPeriodRow['status'],
+        ) => rows.filter((row) => row.status === status).map(mapAnalyticsPoint);
+        const monthlySummary = monthlyRows
+          .filter((row) => row.status === 'confirmed')
+          .map((row) => ({
+            ...mapAnalyticsPoint(row),
+            averagePerDay: Number(row.average_per_day),
+          }));
+
+        return {
+          stats: {
+            confirmedThisMonth: Number(stats?.confirmed_this_month ?? 0),
+            newConfirmedThisMonth: Number(stats?.new_confirmed_this_month ?? 0),
+            followUpConfirmedThisMonth: Number(stats?.follow_up_confirmed_this_month ?? 0),
+            averageConfirmedPerDay: Number(stats?.average_confirmed_per_day ?? 0),
+          },
+          trends: {
+            confirmed: {
+              daily: pointsForStatus(dailyRows, 'confirmed'),
+              weekly: pointsForStatus(weeklyRows, 'confirmed'),
+              monthly: pointsForStatus(monthlyRows, 'confirmed'),
+            },
+            visited: {
+              daily: pointsForStatus(dailyRows, 'visited'),
+              weekly: pointsForStatus(weeklyRows, 'visited'),
+              monthly: pointsForStatus(monthlyRows, 'visited'),
+            },
+          },
+          topConditions: topConditionRows.slice(0, 5).map((row) => ({
+            condition: row.condition,
+            count: Number(row.count),
+          })),
+          ageGroups: ageGroupRows.map((row) => ({
+            label: row.label,
+            count: Number(row.count),
+          })),
+          monthlySummary,
+        };
+      },
+      {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      },
+    );
+  }
+
   listClinicAdminAppointmentActivities(clinicId: string) {
     const retentionStartDate = clinicActivityRetentionStartDate(clinicId);
     // Select the final change before retention and pagination. Otherwise an old
