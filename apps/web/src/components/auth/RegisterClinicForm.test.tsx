@@ -1,0 +1,94 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  registerClinicAdmin,
+  resendVerificationCode,
+  sendVerificationCode,
+  verifyEmail,
+} from '@/lib/api/auth';
+import { RegisterClinicForm } from './RegisterClinicForm';
+
+vi.mock('@/lib/api/auth', () => ({
+  registerClinicAdmin: vi.fn(),
+  resendVerificationCode: vi.fn(),
+  sendVerificationCode: vi.fn(),
+  verifyEmail: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(registerClinicAdmin).mockResolvedValue({
+    email: 'admin@example.test',
+    clinic_unique_number: 1003,
+  });
+  vi.mocked(resendVerificationCode).mockResolvedValue({ ok: true });
+  vi.mocked(sendVerificationCode).mockResolvedValue({ ok: true });
+  vi.mocked(verifyEmail).mockResolvedValue({ ok: true });
+});
+
+afterEach(cleanup);
+
+function fill(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
+describe('RegisterClinicForm phone number validation', () => {
+  it.each(['Hospital Phone Number', 'Mobile Number'])(
+    '%s accepts digits only and never allows more than ten digits',
+    (label) => {
+      render(<RegisterClinicForm onRegistered={vi.fn()} />);
+      const input = screen.getByLabelText(label);
+
+      expect(input).toHaveAttribute('type', 'text');
+      expect(input).toHaveAttribute('inputmode', 'numeric');
+      expect(input).toHaveAttribute('minlength', '10');
+      expect(input).toHaveAttribute('maxlength', '10');
+      expect(input).toBeRequired();
+
+      fireEvent.change(input, { target: { value: '98ab123' } });
+      expect(input).toHaveValue('');
+
+      fireEvent.change(input, { target: { value: '98765432101' } });
+      expect(input).toHaveValue('');
+
+      fireEvent.change(input, { target: { value: '9876543210' } });
+      expect(input).toHaveValue('9876543210');
+      expect(input).toHaveAttribute('aria-invalid', 'false');
+    },
+  );
+
+  it('keeps registration disabled until both phone numbers have exactly ten digits', async () => {
+    render(<RegisterClinicForm onRegistered={vi.fn()} />);
+
+    fill('Hospital / Clinic Name', 'Vaidhyaa Clinic');
+    fill('Hospital Phone Number', '987654321');
+    fill('Hospital Address', '1 Clinic Street');
+    fill('City', 'Chennai');
+    fill('State', 'Tamil Nadu');
+    fill('ZIP / Postal Code', '600001');
+    fill('Full Name', 'Clinic Admin');
+    fill('Email', 'admin@example.test');
+    fill('Mobile Number', '987654321');
+    fill('Password', 'secret123');
+    fill('Confirm Password', 'secret123');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send Code' }));
+    await waitFor(() => expect(sendVerificationCode).toHaveBeenCalledWith('admin@example.test'));
+    fireEvent.change(screen.getByPlaceholderText('6-digit code'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(verifyEmail).toHaveBeenCalledWith('admin@example.test', '123456'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verified' })).toBeDisabled());
+
+    const submit = screen.getByRole('button', { name: 'Register clinic' });
+    expect(submit).toBeDisabled();
+
+    fill('Hospital Phone Number', '9876543210');
+    expect(submit).toBeDisabled();
+
+    fill('Mobile Number', '9876543210');
+    expect(submit).toBeEnabled();
+  });
+});

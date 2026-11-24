@@ -122,6 +122,13 @@ function callOccurredAt(call: RepositoryCall): Date {
   return call.startedAt ?? call.createdAt;
 }
 
+function firstNonBlank(...values: Array<string | null | undefined>): string | null {
+  for (const value of values) {
+    if (value?.trim()) return value;
+  }
+  return null;
+}
+
 function callFields(call: RepositoryCall | undefined) {
   return {
     call_id: call?.id ?? null,
@@ -265,7 +272,7 @@ export class CallInboxService {
         occurred_at: occurredAt.toISOString(),
         outcome: 'appointment_booked',
         action_needed: actionFor('appointment_booked', booking.status),
-        summary: booking.reasonForVisit || call?.summary || null,
+        summary: firstNonBlank(call?.summary, booking.reasonForVisit),
         created_appointment_request_id: booking.id,
         created_callback_request_id: null,
         created_emergency_incident_id: null,
@@ -296,7 +303,7 @@ export class CallInboxService {
         occurred_at: occurredAt.toISOString(),
         outcome,
         action_needed: actionFor(outcome, action.status),
-        summary: action.reason || action.reasonForVisit || call?.summary || null,
+        summary: firstNonBlank(call?.summary, action.reason, action.reasonForVisit),
         created_appointment_request_id: action.appointmentId,
         created_callback_request_id: null,
         created_emergency_incident_id: null,
@@ -329,7 +336,7 @@ export class CallInboxService {
         occurred_at: occurredAt.toISOString(),
         outcome: 'callback_requested',
         action_needed: actionFor('callback_requested', callback.status),
-        summary: callback.reason || call?.summary || null,
+        summary: firstNonBlank(call?.summary, callback.reason),
         created_appointment_request_id: null,
         created_callback_request_id: callback.id,
         created_emergency_incident_id: null,
@@ -358,7 +365,7 @@ export class CallInboxService {
         occurred_at: occurredAt.toISOString(),
         outcome: 'emergency',
         action_needed: actionFor('emergency', emergency.status),
-        summary: emergency.detectedReason || emergency.messageText || call?.summary || null,
+        summary: firstNonBlank(call?.summary, emergency.detectedReason, emergency.messageText),
         created_appointment_request_id: null,
         created_callback_request_id: null,
         created_emergency_incident_id: emergency.id,
@@ -397,7 +404,7 @@ export class CallInboxService {
         occurred_at: occurredAt.toISOString(),
         outcome: 'general_inquiry',
         action_needed: 'none',
-        summary: inquiry.messageText || call?.summary || null,
+        summary: firstNonBlank(call?.summary, inquiry.messageText),
         created_appointment_request_id: null,
         created_callback_request_id: null,
         created_emergency_incident_id: null,

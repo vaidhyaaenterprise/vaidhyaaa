@@ -144,6 +144,68 @@ describe('CallInboxService', () => {
     expect(callInbox.listVoiceInquiryMessages).toHaveBeenCalledOnce();
   });
 
+  it('uses the linked post-call summary instead of the appointment booking reason', async () => {
+    const linkedCall = {
+      ...call('call-booking-summary', 'session-booking-summary', 'appointment_booked', 2),
+      summary: 'The patient booked a consultation and confirmed the appointment details.',
+    };
+    const { service } = makeService({
+      calls: [linkedCall],
+      bookings: [
+        {
+          id: 'booking-summary',
+          clinicId: CLINIC_ID,
+          sourceSessionId: 'session-booking-summary',
+          patientPhone: '9876543210',
+          patientName: 'Patient',
+          patientId: null,
+          status: 'confirmed',
+          reasonForVisit: 'knee pain',
+          appointmentStart: '2026-09-25 09:30:00',
+          createdAt: date(2),
+          updatedAt: date(2),
+        },
+      ],
+    });
+
+    const result = await service.list({ clinicId: CLINIC_ID, limit: 200 });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.summary).toBe(
+      'The patient booked a consultation and confirmed the appointment details.',
+    );
+  });
+
+  it('falls back to the appointment reason when a linked call has no post-call summary', async () => {
+    const linkedCall = {
+      ...call('call-booking-fallback', 'session-booking-fallback', 'appointment_booked', 2),
+      summary: '   ',
+    };
+    const { service } = makeService({
+      calls: [linkedCall],
+      bookings: [
+        {
+          id: 'booking-fallback',
+          clinicId: CLINIC_ID,
+          sourceSessionId: 'session-booking-fallback',
+          patientPhone: '9876543210',
+          patientName: 'Patient',
+          patientId: null,
+          status: 'confirmed',
+          reasonForVisit: 'knee pain',
+          appointmentStart: '2026-09-25 09:30:00',
+          createdAt: date(2),
+          updatedAt: date(2),
+        },
+      ],
+    });
+
+    const result = await service.list({ clinicId: CLINIC_ID, limit: 200 });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.summary).toBe('knee pain');
+  });
+
   it('normalizes canonical DB sources and suppresses duplicate raw call outcomes', async () => {
     const callbackCall = call('call-callback', 'session-callback', 'callback_requested', 5);
     const { service } = makeService({

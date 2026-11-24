@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 
+import { DigitsInput } from '@/components/ui/DigitsInput';
 import {
   registerClinicAdmin,
   resendVerificationCode,
@@ -73,10 +74,12 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
   };
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.admin_email.trim());
+  const clinicPhoneValid = /^[0-9]{10}$/.test(form.clinic_phone);
+  const adminPhoneValid = /^[0-9]{10}$/.test(form.admin_phone);
 
   const canSubmit =
     form.clinic_name.trim() &&
-    form.clinic_phone.trim() &&
+    clinicPhoneValid &&
     form.address_line1.trim() &&
     form.city.trim() &&
     form.state.trim() &&
@@ -84,7 +87,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
     form.zip_code.trim() &&
     form.admin_name.trim() &&
     form.admin_email.trim() &&
-    form.admin_phone.trim() &&
+    adminPhoneValid &&
     form.password.length >= 6 &&
     form.confirm_password === form.password &&
     codeState === 'verified';
@@ -248,7 +251,29 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-clinic-phone">
           Hospital Phone Number
         </label>
-        <input id="reg-clinic-phone" value={form.clinic_phone} onChange={update('clinic_phone')} placeholder="e.g. +91 98400 12345" className={inputClasses} />
+        <DigitsInput
+          id="reg-clinic-phone"
+          value={form.clinic_phone}
+          onValueChange={(value) => setForm((previous) => ({ ...previous, clinic_phone: value }))}
+          minLength={10}
+          maxLength={10}
+          required
+          autoComplete="tel"
+          aria-describedby="reg-clinic-phone-help"
+          aria-invalid={form.clinic_phone.length > 0 && !clinicPhoneValid}
+          placeholder="e.g. 9840012345"
+          className={inputClasses}
+        />
+        <p
+          id="reg-clinic-phone-help"
+          className={`mt-1 text-xs ${
+            form.clinic_phone.length > 0 && !clinicPhoneValid
+              ? 'font-semibold text-red-600'
+              : 'text-slate-500'
+          }`}
+        >
+          Enter exactly 10 digits.
+        </p>
       </div>
       <div>
         <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-address">
@@ -291,14 +316,14 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         </p>
         <div>
           <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-admin-name">
-            Administrator Full Name
+            Full Name
           </label>
           <input id="reg-admin-name" value={form.admin_name} onChange={update('admin_name')} placeholder="Full name" className={inputClasses} />
         </div>
         <div className="mt-3 space-y-3">
           <div>
             <label className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-700" htmlFor="reg-admin-email">
-              Admin Email
+              Email
               {codeState === 'verified' ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-extrabold text-teal-800">
                   <svg viewBox="0 0 24 24" fill="none" className="h-3 w-3" aria-hidden>
@@ -340,9 +365,33 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
           </div>
           <div>
             <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-admin-phone">
-              Admin Mobile Number
+              Mobile Number
             </label>
-            <input id="reg-admin-phone" value={form.admin_phone} onChange={update('admin_phone')} placeholder="+91 ..." className={inputClasses} />
+            <DigitsInput
+              id="reg-admin-phone"
+              value={form.admin_phone}
+              onValueChange={(value) =>
+                setForm((previous) => ({ ...previous, admin_phone: value }))
+              }
+              minLength={10}
+              maxLength={10}
+              required
+              autoComplete="tel"
+              aria-describedby="reg-admin-phone-help"
+              aria-invalid={form.admin_phone.length > 0 && !adminPhoneValid}
+              placeholder="e.g. 9876543210"
+              className={inputClasses}
+            />
+            <p
+              id="reg-admin-phone-help"
+              className={`mt-1 text-xs ${
+                form.admin_phone.length > 0 && !adminPhoneValid
+                  ? 'font-semibold text-red-600'
+                  : 'text-slate-500'
+              }`}
+            >
+              Enter exactly 10 digits.
+            </p>
           </div>
         </div>
 

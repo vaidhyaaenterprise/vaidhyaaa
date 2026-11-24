@@ -135,7 +135,9 @@ export const inviteClinicAdminSchema = z.object({
 export const registerClinicAdminSchema = z
   .object({
     clinic_name: z.string().min(1),
-    clinic_phone: z.string().min(1),
+    clinic_phone: z
+      .string()
+      .regex(/^[0-9]{10}$/, 'Hospital phone number must contain exactly 10 digits.'),
     address_line1: z.string().min(1),
     city: z.string().min(1),
     state: z.string().min(1),
@@ -143,7 +145,9 @@ export const registerClinicAdminSchema = z
     zip_code: z.string().min(1).max(20),
     admin_name: z.string().min(1),
     admin_email: z.string().email(),
-    admin_phone: z.string().min(6),
+    admin_phone: z
+      .string()
+      .regex(/^[0-9]{10}$/, 'Mobile number must contain exactly 10 digits.'),
     password: z.string().min(6, 'Password must be at least 6 characters.'),
     confirm_password: z.string().min(6),
   })
