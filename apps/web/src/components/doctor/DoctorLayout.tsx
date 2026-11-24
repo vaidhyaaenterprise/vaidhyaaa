@@ -21,6 +21,7 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { clearDevAuthProfile, getAuthSessionVersion } from '@/lib/dev-auth/storage';
 import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
+import { formatDoctorName } from '@/lib/doctor-name';
 
 import {
   DOCTOR_NAV_ITEMS,
@@ -130,7 +131,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
     doctorProfile?.clinicId === clinicId && doctorProfile?.doctorId === doctorId
       ? doctorProfile
       : null;
-  const doctorName = currentProfile?.doctor?.name ?? me?.user.name ?? 'Doctor';
+  const doctorName = currentProfile?.doctor?.name ?? me?.user.name;
   const qualification = currentProfile?.doctor?.qualification?.trim();
   const serviceNames = currentProfile?.serviceNames ?? [];
   const serviceText = serviceNames.join(', ');
@@ -192,14 +193,14 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
           <div className="mb-[18px] rounded-[18px] border border-white/[0.09] bg-white/[0.06] p-[14px]">
             <div className="mb-2 flex items-center gap-[10px]">
               <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-700 to-blue-600 text-[15px] font-extrabold text-white">
-                {doctorName
+                {(doctorName ?? 'Doctor')
                   .split(' ')
                   .map((n) => n[0])
                   .join('')
                   .slice(0, 2)}
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-bold text-white">{doctorName}</p>
+                <p className="text-sm font-bold text-white">{formatDoctorName(doctorName)}</p>
                 <p className="text-xs text-slate-400">
                   {qualification ||
                     (currentProfile
@@ -259,7 +260,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
         <main className="portal-main min-w-0 overflow-y-auto px-4 py-5 pb-14 sm:px-6 sm:py-7 sm:pb-16 lg:px-8">
           <div className="mb-5 lg:hidden">
             <div className="mb-3 rounded-2xl bg-[#0b1220] p-4">
-              <p className="font-bold text-white">{doctorName}</p>
+              <p className="font-bold text-white">{formatDoctorName(doctorName)}</p>
               {qualification ? <p className="text-xs text-slate-400">{qualification}</p> : null}
               <p
                 className={`mb-3 mt-1 break-words text-xs font-semibold ${serviceNames.length ? 'text-teal-300' : 'text-slate-500'}`}

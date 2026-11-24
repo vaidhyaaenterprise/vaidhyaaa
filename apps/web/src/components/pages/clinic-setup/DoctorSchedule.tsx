@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { replaceDoctorSchedulesSchema } from '@vaidya/shared';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
@@ -331,7 +333,7 @@ export function DoctorSchedule() {
             <option value="all">All doctors</option>
             {doctors.map((doctor) => (
               <option key={doctor.id} value={doctor.id}>
-                {doctor.name}
+                {formatDoctorName(doctor.name)}
               </option>
             ))}
           </select>
@@ -353,7 +355,7 @@ export function DoctorSchedule() {
 
               return (
                 <div key={doctor.id} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                  <h4 className="mb-3 font-bold text-slate-900">{doctor.name}</h4>
+                  <h4 className="mb-3 font-bold text-slate-900">{formatDoctorName(doctor.name)}</h4>
                   <div className="space-y-2">
                     {DAYS.map((day) => {
                       const dayHours = getHoursForDay(doctor.id, day);

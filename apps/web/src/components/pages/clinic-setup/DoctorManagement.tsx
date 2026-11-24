@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName, stripDoctorPrefix } from '@/lib/doctor-name';
+
 import { PREDEFINED_CLINIC_SERVICES, findPredefinedClinicService } from '@vaidya/shared';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -173,14 +175,14 @@ export function DoctorManagement() {
   }, [cancelLoad, loadData]);
 
   const handleEdit = () => {
-    setTempDoctors(doctors.map((doctor) => ({ ...doctor })));
+    setTempDoctors(doctors.map((doctor) => ({ ...doctor, name: stripDoctorPrefix(doctor.name) })));
     setDeletedDoctorIds([]);
     setError(null);
     setIsEditing(true);
   };
 
   const handleCancel = () => {
-    setTempDoctors(doctors.map((doctor) => ({ ...doctor })));
+    setTempDoctors(doctors.map((doctor) => ({ ...doctor, name: stripDoctorPrefix(doctor.name) })));
     setDeletedDoctorIds([]);
     setError(null);
     setIsEditing(false);
@@ -200,21 +202,25 @@ export function DoctorManagement() {
       );
 
       for (const doctor of doctorsToSave) {
-        const doctorName = doctor.name.trim();
+        const doctorName = stripDoctorPrefix(doctor.name);
         if (!doctorName) {
           throw new Error('Doctor name cannot be empty.');
         }
         if (!doctor.serviceKey) {
-          throw new Error(`Select a service for ${doctorName}.`);
+          throw new Error(`Select a service for ${formatDoctorName(doctorName)}.`);
         }
-        if (String(doctor.fee).trim() === '' || !Number.isFinite(Number(doctor.fee)) || Number(doctor.fee) < 0) {
-          throw new Error(`Enter a valid consultation fee for ${doctorName}.`);
+        if (
+          String(doctor.fee).trim() === '' ||
+          !Number.isFinite(Number(doctor.fee)) ||
+          Number(doctor.fee) < 0
+        ) {
+          throw new Error(`Enter a valid consultation fee for ${formatDoctorName(doctorName)}.`);
         }
         if (
           !findPredefinedClinicService(doctor.serviceKey) &&
           !services.some((service) => service.key === doctor.serviceKey)
         ) {
-          throw new Error(`Select a predefined service for ${doctorName}.`);
+          throw new Error(`Select a predefined service for ${formatDoctorName(doctorName)}.`);
         }
       }
 
@@ -281,10 +287,12 @@ export function DoctorManagement() {
       }
 
       for (const doctor of doctorsToSave) {
-        const doctorName = doctor.name.trim();
+        const doctorName = stripDoctorPrefix(doctor.name);
         const resolvedServiceId = serviceIdByKey.get(doctor.serviceKey);
         if (!resolvedServiceId) {
-          throw new Error(`Could not save the selected service for ${doctorName}.`);
+          throw new Error(
+            `Could not save the selected service for ${formatDoctorName(doctorName)}.`,
+          );
         }
 
         const consultationFeeAmount = Number(doctor.fee);
@@ -318,7 +326,7 @@ export function DoctorManagement() {
         const persistedDoctor = doctors.find((entry) => entry.id === doctor.id);
         if (
           persistedDoctor &&
-          (persistedDoctor.name !== doctorName ||
+          (stripDoctorPrefix(persistedDoctor.name) !== doctorName ||
             persistedDoctor.specialization !== doctor.specialization.trim())
         ) {
           if (!isActive()) {
@@ -577,7 +585,9 @@ export function DoctorManagement() {
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="break-words font-bold text-slate-900">{doctor.name}</p>
+                    <p className="break-words font-bold text-slate-900">
+                      {formatDoctorName(doctor.name)}
+                    </p>
                     <p className="break-words text-sm text-slate-500">
                       {doctor.specialization || 'No qualification'}
                     </p>
@@ -653,8 +663,15 @@ export function DoctorManagement() {
                         onChange={(event) => updateDoctor(doctor.id, 'name', event.target.value)}
                         placeholder="Doctor name"
                         aria-label="Doctor name"
+                        aria-describedby={`doctor-name-help-${doctor.id}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                       />
+                      <p
+                        id={`doctor-name-help-${doctor.id}`}
+                        className="mt-1 text-xs text-slate-500"
+                      >
+                        Enter the name without the Dr. prefix. It is added automatically.
+                      </p>
                     </label>
                     <label className="block min-w-0">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -667,7 +684,7 @@ export function DoctorManagement() {
                           updateDoctor(doctor.id, 'specialization', event.target.value)
                         }
                         placeholder="Qualification"
-                        aria-label={`Qualification for ${doctor.name || 'new doctor'}`}
+                        aria-label={`Qualification for ${formatDoctorName(doctor.name, 'new doctor')}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                       />
                     </label>
@@ -684,7 +701,7 @@ export function DoctorManagement() {
                             updateDoctor(doctor.id, 'serviceName', selected.service_name);
                           }
                         }}
-                        aria-label={`Service for ${doctor.name || 'new doctor'}`}
+                        aria-label={`Service for ${formatDoctorName(doctor.name, 'new doctor')}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                         required
                       >
@@ -707,11 +724,9 @@ export function DoctorManagement() {
                       </span>
                       <DigitsInput
                         value={doctor.fee}
-                        onValueChange={(value) =>
-                          updateDoctor(doctor.id, 'fee', value)
-                        }
+                        onValueChange={(value) => updateDoctor(doctor.id, 'fee', value)}
                         placeholder="Fee"
-                        aria-label={`Fee for ${doctor.name || 'new doctor'}`}
+                        aria-label={`Fee for ${formatDoctorName(doctor.name, 'new doctor')}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                         min={0}
                       />
@@ -719,7 +734,7 @@ export function DoctorManagement() {
                     <div className="flex min-w-0 items-end justify-end">
                       <RemoveIconButton
                         onClick={() => removeDoctor(doctor.id)}
-                        label={`Remove ${doctor.name || 'new doctor'}`}
+                        label={`Remove ${formatDoctorName(doctor.name, 'new doctor')}`}
                       />
                     </div>
                   </div>

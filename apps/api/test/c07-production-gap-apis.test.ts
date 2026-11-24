@@ -545,8 +545,8 @@ describe('C07 production gap APIs', () => {
     }
   });
 
-  it('4. clinic admin can create manual appointment and mark visited', async () => {
-    const bookDate = addDays(formatDateInTimezone(new Date(), TIMEZONE), 3, TIMEZONE);
+  it('4. clinic admin can create a manual appointment and mark only same-day appointments visited', async () => {
+    const bookDate = formatDateInTimezone(new Date(), TIMEZONE);
     const start = combineDateAndTime(bookDate, '18:00:00', TIMEZONE);
     const end = combineDateAndTime(bookDate, '18:15:00', TIMEZONE);
 
@@ -556,7 +556,7 @@ describe('C07 production gap APIs', () => {
       headers: adminHeaders,
       payload: {
         patient_name: 'Manual Patient',
-        patient_phone: '+919876543210',
+        patient_phone: '9876543210',
         patient_age: 33,
         doctor_id: SEED.DOCTOR_MURUGAN_ID,
         clinic_service_id: SEED.GENERAL_SERVICE_ID,
@@ -586,6 +586,58 @@ describe('C07 production gap APIs', () => {
     };
     expect(visitBody.appointment.status).toBe('visited');
     expect(visitBody.patient_visit.id).toBeTruthy();
+
+    const futureDate = addDays(bookDate, 1, TIMEZONE);
+    const futureStart = combineDateAndTime(futureDate, '18:30:00', TIMEZONE);
+    const futureEnd = combineDateAndTime(futureDate, '18:45:00', TIMEZONE);
+    const createFuture = await app.inject({
+      method: 'POST',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/appointments`,
+      headers: adminHeaders,
+      payload: {
+        patient_name: 'Future Manual Patient',
+        patient_phone: '9876543211',
+        patient_age: 38,
+        doctor_id: SEED.DOCTOR_MURUGAN_ID,
+        clinic_service_id: SEED.GENERAL_SERVICE_ID,
+        reason_for_visit: 'Future routine checkup',
+        appointment_start: futureStart.toISOString(),
+        appointment_end: futureEnd.toISOString(),
+        override_reason: 'Admin booking outside slot capacity',
+        status: 'confirmed',
+      },
+    });
+    expect(createFuture.statusCode).toBe(201);
+    const futureAppointment = apiSuccessBodySchema.parse(createFuture.json()).data as {
+      appointment: { id: string; status: string };
+    };
+
+    const markFutureVisited = await app.inject({
+      method: 'PATCH',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/${futureAppointment.appointment.id}/mark-visited`,
+      headers: adminHeaders,
+      payload: { visit_reason: 'Must remain unvisited' },
+    });
+    expect(markFutureVisited.statusCode).toBe(400);
+    const futureError = apiErrorBodySchema.parse(markFutureVisited.json());
+    expect(futureError.error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: 'Appointments can be marked visited only on their scheduled date.',
+    });
+
+    const [futureState] = await sql<{ status: string; visit_count: number }[]>`
+      SELECT
+        ar.status,
+        count(pv.id)::int AS visit_count
+      FROM appointment_requests ar
+      LEFT JOIN patient_visits pv
+        ON pv.clinic_id = ar.clinic_id
+       AND pv.appointment_request_id = ar.id
+      WHERE ar.clinic_id = ${SEED.CLINIC_ID}::uuid
+        AND ar.id = ${futureAppointment.appointment.id}::uuid
+      GROUP BY ar.status
+    `;
+    expect(futureState).toEqual({ status: 'confirmed', visit_count: 0 });
   });
 
   it('5. platform admin can retry and cancel notifications', async () => {

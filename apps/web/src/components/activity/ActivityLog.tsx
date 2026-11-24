@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import { formatDoctorName } from '@/lib/doctor-name';
+import { formatActivitySummary } from '@/lib/activity-display';
 import { fetchDoctorActivity, type DoctorActivityPage } from '@/lib/api/doctor-activity';
 import {
   fetchClinicActivity,
@@ -235,13 +237,13 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                     value={filters.actor}
                     disabled={!page}
                     onChange={(event) => applyFilters({ ...filters, actor: event.target.value })}
-                    className={INPUT_CLASS}
+                    className={`${INPUT_CLASS} normal-case`}
                   >
                     <option value="all">All activity</option>
                     <option value="clinic_admin">Clinic admins</option>
                     {(page?.doctors ?? []).map((doctor) => (
                       <option key={doctor.id} value={doctor.id}>
-                        {doctor.name}
+                        {formatDoctorName(doctor.name)}
                       </option>
                     ))}
                   </select>
@@ -389,7 +391,9 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                           <div className="min-w-0 flex-1 basis-56">
                             {adminMode ? (
                               <p className="mb-2 break-words text-sm font-bold text-slate-800">
-                                {entry.actorName}{' '}
+                                {entry.actorRole === 'doctor'
+                                  ? formatDoctorName(entry.actorName)
+                                  : entry.actorName}{' '}
                                 <span className="ml-1 text-xs font-medium text-slate-500">
                                   · {entry.actorRole === 'doctor' ? 'Doctor' : 'Clinic admin'}
                                 </span>
@@ -401,7 +405,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                               {entry.source === 'manual' ? 'Manual activity' : 'Portal activity'}
                             </span>
                             <p className="mt-2 whitespace-pre-wrap break-words text-sm font-semibold text-slate-800">
-                              {entry.summary}
+                              {formatActivitySummary(entry)}
                             </p>
                           </div>
                           <time dateTime={entry.occurredAt} className="text-xs text-slate-500">

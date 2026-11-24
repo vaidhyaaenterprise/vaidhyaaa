@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MIN_SLOT_DURATION_MINUTES } from '@vaidya/shared';
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -294,7 +296,7 @@ export function BookingRules() {
     const scoped = toScopedRules(
       row,
       rows.map((rule) => rule.id),
-      doctorNameById.get(preferredDoctorId) ?? 'Doctor',
+      doctorNameById.get(preferredDoctorId) ?? '',
       allowDoctorServiceEdit,
     );
 
@@ -569,7 +571,7 @@ export function BookingRules() {
             >
               {availableDoctors.map((doctor) => (
                 <option key={doctor.id} value={doctor.id}>
-                  {doctor.name}
+                  {formatDoctorName(doctor.name)}
                 </option>
               ))}
             </select>
@@ -595,7 +597,7 @@ export function BookingRules() {
             <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
               <span className="text-sm font-semibold text-slate-600">Doctor</span>
               <span className="min-w-0 break-words text-sm font-bold text-slate-900 sm:text-right">
-                {rules.doctorName}
+                {formatDoctorName(rules.doctorName)}
               </span>
             </div>
             <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3">

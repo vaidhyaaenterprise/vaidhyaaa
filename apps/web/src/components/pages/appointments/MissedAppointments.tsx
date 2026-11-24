@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useAuth } from '@/components/auth/AuthProvider';
 import { EditablePatientName } from './EditablePatientName';
 import type { Appointment } from './types';
@@ -87,7 +89,8 @@ export function MissedAppointments({
                   <p className="mt-0.5 text-xs text-slate-600">{appointment.patientPhone}</p>
                 ) : null}
                 <p className="mt-0.5 text-xs text-slate-600">
-                  {appointment.doctorName} · {formatTime(appointment.appointmentTime)} ·{' '}
+                  {formatDoctorName(appointment.doctorName)} ·{' '}
+                  {formatTime(appointment.appointmentTime)} ·{' '}
                   {formatDate(appointment.appointmentDate)}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">

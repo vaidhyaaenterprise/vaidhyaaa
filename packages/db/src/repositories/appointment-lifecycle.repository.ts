@@ -394,7 +394,7 @@ export class AppointmentLifecycleRepository {
             CROSS JOIN bounds AS b
             WHERE a.clinic_id = ${clinicId}::uuid
               AND a.doctor_id = ${doctorId}::uuid
-              AND a.status = 'confirmed'
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.month_start
               AND a.appointment_start < b.next_month
           )
@@ -425,18 +425,25 @@ export class AppointmentLifecycleRepository {
           ), counts AS (
             SELECT
               a.appointment_start::date AS period_start,
-              a.status::text AS status,
+              reporting.status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
+            CROSS JOIN LATERAL (
+              SELECT 'confirmed'::text AS status
+              WHERE a.status IN ('confirmed', 'visited', 'no_show')
+              UNION ALL
+              SELECT 'visited'::text AS status
+              WHERE a.status = 'visited'
+            ) AS reporting
             WHERE a.clinic_id = ${clinicId}::uuid
               AND a.doctor_id = ${doctorId}::uuid
-              AND a.status IN ('confirmed', 'visited')
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.today - interval '6 days'
               AND a.appointment_start < b.today + interval '1 day'
-            GROUP BY a.appointment_start::date, a.status
+            GROUP BY a.appointment_start::date, reporting.status
           )
           SELECT
             s.status,
@@ -468,18 +475,25 @@ export class AppointmentLifecycleRepository {
           ), counts AS (
             SELECT
               date_trunc('week', a.appointment_start)::date AS period_start,
-              a.status::text AS status,
+              reporting.status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
+            CROSS JOIN LATERAL (
+              SELECT 'confirmed'::text AS status
+              WHERE a.status IN ('confirmed', 'visited', 'no_show')
+              UNION ALL
+              SELECT 'visited'::text AS status
+              WHERE a.status = 'visited'
+            ) AS reporting
             WHERE a.clinic_id = ${clinicId}::uuid
               AND a.doctor_id = ${doctorId}::uuid
-              AND a.status IN ('confirmed', 'visited')
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.current_week - interval '5 weeks'
               AND a.appointment_start < b.current_week + interval '1 week'
-            GROUP BY date_trunc('week', a.appointment_start)::date, a.status
+            GROUP BY date_trunc('week', a.appointment_start)::date, reporting.status
           )
           SELECT
             s.status,
@@ -511,7 +525,7 @@ export class AppointmentLifecycleRepository {
           ), counts AS (
             SELECT
               date_trunc('month', a.appointment_start)::date AS period_start,
-              a.status::text AS status,
+              reporting.status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups,
@@ -524,12 +538,19 @@ export class AppointmentLifecycleRepository {
               )::int AS average_per_day
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
+            CROSS JOIN LATERAL (
+              SELECT 'confirmed'::text AS status
+              WHERE a.status IN ('confirmed', 'visited', 'no_show')
+              UNION ALL
+              SELECT 'visited'::text AS status
+              WHERE a.status = 'visited'
+            ) AS reporting
             WHERE a.clinic_id = ${clinicId}::uuid
               AND a.doctor_id = ${doctorId}::uuid
-              AND a.status IN ('confirmed', 'visited')
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.current_month - interval '5 months'
               AND a.appointment_start < b.current_month + interval '1 month'
-            GROUP BY date_trunc('month', a.appointment_start)::date, a.status
+            GROUP BY date_trunc('month', a.appointment_start)::date, reporting.status
           )
           SELECT
             s.status,
@@ -679,7 +700,7 @@ export class AppointmentLifecycleRepository {
             CROSS JOIN bounds AS b
             WHERE a.clinic_id = ${input.clinicId}::uuid
               ${doctorFilter}
-              AND a.status = 'confirmed'
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.range_start
               AND a.appointment_start < b.range_end + interval '1 day'
           )
@@ -704,18 +725,25 @@ export class AppointmentLifecycleRepository {
           ), counts AS (
             SELECT
               a.appointment_start::date AS period_start,
-              a.status::text AS status,
+              reporting.status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
+            CROSS JOIN LATERAL (
+              SELECT 'confirmed'::text AS status
+              WHERE a.status IN ('confirmed', 'visited', 'no_show')
+              UNION ALL
+              SELECT 'visited'::text AS status
+              WHERE a.status = 'visited'
+            ) AS reporting
             WHERE a.clinic_id = ${input.clinicId}::uuid
               ${doctorFilter}
-              AND a.status IN ('confirmed', 'visited')
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.range_start
               AND a.appointment_start < b.range_end + interval '1 day'
-            GROUP BY a.appointment_start::date, a.status
+            GROUP BY a.appointment_start::date, reporting.status
           )
           SELECT
             s.status,
@@ -745,18 +773,25 @@ export class AppointmentLifecycleRepository {
           ), counts AS (
             SELECT
               date_trunc('week', a.appointment_start)::date AS period_start,
-              a.status::text AS status,
+              reporting.status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
+            CROSS JOIN LATERAL (
+              SELECT 'confirmed'::text AS status
+              WHERE a.status IN ('confirmed', 'visited', 'no_show')
+              UNION ALL
+              SELECT 'visited'::text AS status
+              WHERE a.status = 'visited'
+            ) AS reporting
             WHERE a.clinic_id = ${input.clinicId}::uuid
               ${doctorFilter}
-              AND a.status IN ('confirmed', 'visited')
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.range_start
               AND a.appointment_start < b.range_end + interval '1 day'
-            GROUP BY date_trunc('week', a.appointment_start)::date, a.status
+            GROUP BY date_trunc('week', a.appointment_start)::date, reporting.status
           )
           SELECT
             s.status,
@@ -786,7 +821,7 @@ export class AppointmentLifecycleRepository {
           ), counts AS (
             SELECT
               date_trunc('month', a.appointment_start)::date AS period_start,
-              a.status::text AS status,
+              reporting.status,
               count(*)::int AS total,
               count(*) FILTER (WHERE NOT a.is_followup)::int AS new_patients,
               count(*) FILTER (WHERE a.is_followup)::int AS follow_ups,
@@ -799,12 +834,19 @@ export class AppointmentLifecycleRepository {
               )::int AS average_per_day
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
+            CROSS JOIN LATERAL (
+              SELECT 'confirmed'::text AS status
+              WHERE a.status IN ('confirmed', 'visited', 'no_show')
+              UNION ALL
+              SELECT 'visited'::text AS status
+              WHERE a.status = 'visited'
+            ) AS reporting
             WHERE a.clinic_id = ${input.clinicId}::uuid
               ${doctorFilter}
-              AND a.status IN ('confirmed', 'visited')
+              AND a.status IN ('confirmed', 'visited', 'no_show')
               AND a.appointment_start >= b.range_start
               AND a.appointment_start < b.range_end + interval '1 day'
-            GROUP BY date_trunc('month', a.appointment_start)::date, a.status
+            GROUP BY date_trunc('month', a.appointment_start)::date, reporting.status
           )
           SELECT
             s.status,

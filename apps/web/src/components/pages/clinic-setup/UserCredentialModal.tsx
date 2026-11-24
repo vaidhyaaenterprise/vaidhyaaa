@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -277,7 +279,7 @@ export function UserCredentialModal({
               {createdCredentials
                 ? 'Share these credentials securely. The password is shown only this time.'
                 : isEditing
-                  ? `Update access for ${editingUser?.name ?? 'this user'}.`
+                  ? `Update access for ${editingUser?.role === 'doctor' ? formatDoctorName(editingUser.name) : (editingUser?.name ?? 'this user')}.`
                   : 'Create secure access for a doctor or another clinic administrator.'}
             </p>
           </div>
@@ -371,7 +373,11 @@ export function UserCredentialModal({
             ) : (
               <div className="mb-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                 <div>
-                  <p className="text-sm font-bold text-slate-900">{editingUser?.name}</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {editingUser?.role === 'doctor'
+                      ? formatDoctorName(editingUser.name)
+                      : editingUser?.name}
+                  </p>
                   <p className="text-xs text-slate-500">
                     Role and doctor association cannot be changed
                   </p>
@@ -398,7 +404,7 @@ export function UserCredentialModal({
                   <option value="">Select a doctor</option>
                   {doctors.map((doctor) => (
                     <option key={doctor.id} value={doctor.id}>
-                      {doctor.name}
+                      {formatDoctorName(doctor.name)}
                     </option>
                   ))}
                 </select>

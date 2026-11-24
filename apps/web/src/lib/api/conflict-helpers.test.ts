@@ -8,7 +8,7 @@ const appointment = {
   patient_name: 'Asha Patient',
   appointment_start: '2026-09-21 09:30:00',
   appointment_end: '2026-09-21 10:00:00',
-  doctor_name: 'Dr. Test',
+  doctor_name: 'Test',
   service_name: 'General consultation',
   status: 'confirmed' as const,
 };
@@ -30,7 +30,9 @@ describe('formatScheduleConflicts', () => {
     const [message] = formatScheduleConflicts([appointmentConflict(reason)]);
 
     expect(message).toContain('Asha Patient');
-    expect(message).toContain('Asha Patient has booked an appointment on 21 Sep 2026 at 9:30 AM with Dr. Test.');
+    expect(message).toContain(
+      'Asha Patient has booked an appointment on 21 Sep 2026 at 9:30 AM with Dr. Test.',
+    );
     expect(message).toContain(expectedEnding);
     expect(message).not.toContain('00000000-0000-0000-0000-000000000123');
   });
@@ -43,7 +45,9 @@ describe('formatScheduleConflicts', () => {
       },
     ]);
 
-    expect(message).toBe('A patient has an existing appointment. These clinic hours would exclude the appointment.');
+    expect(message).toBe(
+      'A patient has an existing appointment. These clinic hours would exclude the appointment.',
+    );
     expect(message).not.toContain('00000000-0000-0000-0000-000000000123');
   });
 
@@ -75,10 +79,17 @@ describe('formatScheduleConflicts', () => {
   });
 
   it('explains doctor availability conflicts and the date-specific holiday option', () => {
-    const [message] = formatScheduleConflicts([{
-      reason: 'doctor_schedule_outside_clinic_hours',
-      doctor_schedule: {doctor_name: 'Dr. Merp', day_of_week: 2, start_time: '09:00:00', end_time: '13:00:00'},
-    }]);
+    const [message] = formatScheduleConflicts([
+      {
+        reason: 'doctor_schedule_outside_clinic_hours',
+        doctor_schedule: {
+          doctor_name: 'Dr. Merp',
+          day_of_week: 2,
+          start_time: '09:00:00',
+          end_time: '13:00:00',
+        },
+      },
+    ]);
     expect(message).toContain('Dr. Merp is available on Tuesday from 9:00 AM to 1:00 PM');
     expect(message).toContain('Adjust the doctor');
     expect(message).toContain('Holiday setup');

@@ -208,7 +208,7 @@ describe('UserManagement', () => {
     render(<UserManagement />);
 
     expect(await screen.findByText('Merp Admin')).toBeInTheDocument();
-    expect(screen.getByText('Dr Existing')).toBeInTheDocument();
+    expect(screen.getByText('Dr. Existing')).toBeInTheDocument();
     expect(screen.getByText('merp.1003')).toBeInTheDocument();
     expect(screen.getByText('existing.1003')).toBeInTheDocument();
     expect(screen.getByText('MD')).toBeInTheDocument();
@@ -319,11 +319,11 @@ describe('UserManagement', () => {
     expect(mockedFetchDoctors).toHaveBeenCalledTimes(2);
 
     const doctorSelect = within(dialog).getByLabelText('Doctor');
-    expect(within(doctorSelect).getByRole('option', { name: 'Dr Newly Added' })).toHaveAttribute(
+    expect(within(doctorSelect).getByRole('option', { name: 'Dr. Newly Added' })).toHaveAttribute(
       'value',
       NEW_DOCTOR_ID,
     );
-    expect(within(doctorSelect).queryByRole('option', { name: 'Dr Existing' })).toBeNull();
+    expect(within(doctorSelect).queryByRole('option', { name: 'Dr. Existing' })).toBeNull();
 
     fireEvent.change(doctorSelect, { target: { value: NEW_DOCTOR_ID } });
     fireEvent.change(within(dialog).getByLabelText('Username'), {
@@ -396,7 +396,7 @@ describe('UserManagement', () => {
 
     fireEvent.click(addLogin);
     const dialog = await screen.findByRole('dialog', { name: 'Add a new login' });
-    expect(within(dialog).getByRole('option', { name: 'Dr Newly Added' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('option', { name: 'Dr. Newly Added' })).toBeInTheDocument();
   });
 
   it('prevents an access update from cancelling the Add login refresh', async () => {
@@ -610,7 +610,7 @@ describe('UserManagement', () => {
 
   it('edits only changed credential fields and keeps the clinic suffix server-controlled', async () => {
     render(<UserManagement />);
-    await screen.findByText('Dr Existing');
+    await screen.findByText('Dr. Existing');
     fireEvent.click(screen.getByRole('button', { name: 'Edit credentials for existing.1003' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Edit login credentials' });
@@ -630,7 +630,7 @@ describe('UserManagement', () => {
 
   it('requires confirmation before revoking a doctor login', async () => {
     render(<UserManagement />);
-    await screen.findByText('Dr Existing');
+    await screen.findByText('Dr. Existing');
     fireEvent.click(screen.getByRole('button', { name: 'Delete login for existing.1003' }));
 
     const dialog = screen.getByRole('alertdialog', { name: 'Delete this login?' });

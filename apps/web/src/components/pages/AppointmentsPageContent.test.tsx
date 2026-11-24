@@ -21,6 +21,9 @@ const SECOND_CLINIC_ID = '00000000-0000-0000-0000-000000000002';
 let effectiveRole: 'admin' | 'doctor' = 'admin';
 let activeClinicId = CLINIC_ID;
 
+const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+
 vi.mock('@/components/auth/AuthProvider', () => ({
   useAuth: () => ({
     effectiveRole,
@@ -235,6 +238,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  push.mockReset();
   effectiveRole = 'admin';
   activeClinicId = CLINIC_ID;
   mockedFetchAppointments.mockReset();
@@ -280,6 +284,23 @@ afterEach(() => {
 });
 
 describe('AppointmentsPageContent', () => {
+  it('opens the selected appointment patient history with the current clinic context', async () => {
+    const date = getClinicDate(new Date(), 'Asia/Kolkata');
+    mockedFetchAppointments.mockResolvedValue([
+      {
+        ...appointmentRow('history-appointment', 'History Patient', date, 'confirmed'),
+        has_history: true,
+      },
+    ]);
+    render(<AppointmentsPageContent />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View patient history →' }));
+
+    expect(push).toHaveBeenCalledWith(
+      `/patient-history?phone=9876543210&appointment_id=history-appointment&clinic_id=${CLINIC_ID}`,
+    );
+  });
+
   it('keeps same-day confirmed appointments visible until clinic midnight, then reloads them as no show', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-14T18:29:59Z')); // 23:59:59 in the clinic.
@@ -536,6 +557,38 @@ describe('AppointmentsPageContent', () => {
     expect(await screen.findByText('Today confirmed patient')).toBeInTheDocument();
     expect(screen.getByText('Future confirmed patient')).toBeInTheDocument();
     expect(screen.queryByText('Past confirmed patient')).not.toBeInTheDocument();
+  });
+
+  it('enables Mark Visited only for appointments on the clinic-local current date', async () => {
+    const clinicToday = getClinicDate(new Date(), 'Asia/Kolkata');
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('today', 'Today action patient', clinicToday, 'confirmed'),
+      appointmentRow('future', 'Future action patient', shiftDate(clinicToday, 1), 'confirmed'),
+    ]);
+
+    render(<AppointmentsPageContent />);
+
+    const todayCard = (await screen.findByText('Today action patient')).closest('.rounded-2xl');
+    const futureCard = screen.getByText('Future action patient').closest('.rounded-2xl');
+    expect(todayCard).not.toBeNull();
+    expect(futureCard).not.toBeNull();
+
+    const todayAction = within(todayCard as HTMLElement).getByRole('button', {
+      name: /Mark Visited/i,
+    });
+    const futureAction = within(futureCard as HTMLElement).getByRole('button', {
+      name: /Mark Visited/i,
+    });
+    expect(todayAction).toBeEnabled();
+    expect(futureAction).toBeDisabled();
+
+    fireEvent.click(futureAction);
+    expect(screen.queryByRole('textbox', { name: 'Visit reason' })).not.toBeInTheDocument();
+    expect(mockedMarkAppointmentVisited).not.toHaveBeenCalled();
+
+    fireEvent.click(todayAction);
+    expect(screen.getByRole('textbox', { name: 'Visit reason' })).toBeInTheDocument();
+    expect(mockedMarkAppointmentVisited).not.toHaveBeenCalled();
   });
 
   it('marks a confirmed appointment visited, prevents duplicate saves, and refetches it into Visited', async () => {

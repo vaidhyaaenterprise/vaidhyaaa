@@ -84,7 +84,7 @@ vi.mock('./DoctorActivityLog', () => ({ DoctorActivityLog: () => <h1>Doctor acti
 
 const doctor: DoctorApiRow = {
   id: 'doctor-1',
-  name: 'Dr. Merp',
+  name: 'Merp',
   qualification: 'MBBS, MS (Orthopaedics)',
   active: true,
   user_id: 'user-1',

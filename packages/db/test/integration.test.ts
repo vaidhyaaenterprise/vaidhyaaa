@@ -433,22 +433,22 @@ describe('@vaidya/db integration', () => {
         const analytics = await repository.getDoctorAnalytics(clinicId, doctorId);
 
         expect(analytics.stats).toMatchObject({
-          confirmedThisMonth: 2,
-          newConfirmedThisMonth: 1,
+          confirmedThisMonth: 3,
+          newConfirmedThisMonth: 2,
           followUpConfirmedThisMonth: 1,
           averageConfirmedPerDay: 1,
         });
         expect(analytics.monthlySummary).toHaveLength(6);
         expect(analytics.monthlySummary[0]?.total).toBe(0);
         expect(analytics.monthlySummary.at(-1)).toMatchObject({
-          total: 2,
-          newPatients: 1,
+          total: 3,
+          newPatients: 2,
           followUps: 1,
           averagePerDay: 1,
         });
         expect(analytics.trends.confirmed.monthly.at(-1)).toMatchObject({
-          total: 2,
-          newPatients: 1,
+          total: 3,
+          newPatients: 2,
           followUps: 1,
         });
         expect(analytics.trends.visited.monthly.at(-1)).toMatchObject({
@@ -474,6 +474,110 @@ describe('@vaidya/db integration', () => {
         );
         expect(analytics.ageGroups.find((group) => group.label === '31–45')?.count).toBe(1);
         expect(analytics.ageGroups.find((group) => group.label === '61–75')?.count).toBe(1);
+
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+  });
+
+  it('13. doctor and admin daily analytics retain visited and no-show outcomes in confirmed totals', async () => {
+    const rollback = new Error('rollback doctor daily-analytics test fixtures');
+    await expect(
+      connection.db.transaction(async (tx) => {
+        const clinicId = randomUUID();
+        const doctorId = randomUUID();
+        const serviceId = randomUUID();
+
+        await tx.execute(query`
+          INSERT INTO clinics (
+            id, name, primary_phone, address_line1, city, state, country,
+            timezone, default_language_code
+          ) VALUES (
+            ${clinicId}, 'Daily analytics clinic', '+914400008888', 'Test road',
+            'Chennai', 'Tamil Nadu', 'India', 'Pacific/Kiritimati', 'english'
+          )
+        `);
+        await tx.execute(query`
+          INSERT INTO doctors (id, clinic_id, name, qualification, active)
+          VALUES (${doctorId}, ${clinicId}, 'Dr Daily Analytics', 'MD', true)
+        `);
+        await tx.execute(query`
+          INSERT INTO clinic_services (id, clinic_id, service_name, service_key, active)
+          VALUES (${serviceId}, ${clinicId}, 'Daily Consultation', 'daily_consultation', true)
+        `);
+        await tx.execute(query`
+          WITH bounds AS (
+            SELECT (now() AT TIME ZONE 'Pacific/Kiritimati')::date AS today
+          )
+          INSERT INTO appointment_requests (
+            clinic_id, patient_name, doctor_id, clinic_service_id,
+            reason_for_visit, appointment_start, appointment_end, status, is_followup
+          )
+          SELECT ${clinicId}::uuid, 'Confirmed Patient', ${doctorId}::uuid, ${serviceId}::uuid,
+            'Confirmed appointment', today - interval '1 day' + interval '9 hours',
+            today - interval '1 day' + interval '9 hours 30 minutes', 'confirmed', false FROM bounds
+          UNION ALL
+          SELECT ${clinicId}, 'Visited Patient', ${doctorId}, ${serviceId},
+            'Completed visit', today - interval '1 day' + interval '10 hours',
+            today - interval '1 day' + interval '10 hours 30 minutes', 'visited', true FROM bounds
+          UNION ALL
+          SELECT ${clinicId}, 'No-show Patient', ${doctorId}, ${serviceId},
+            'Missed confirmed appointment', today - interval '1 day' + interval '11 hours',
+            today - interval '1 day' + interval '11 hours 30 minutes', 'no_show', false FROM bounds
+          UNION ALL
+          SELECT ${clinicId}, 'Pending Patient', ${doctorId}, ${serviceId},
+            'Pending appointment', today - interval '1 day' + interval '12 hours',
+            today - interval '1 day' + interval '12 hours 30 minutes',
+            'pending_confirmation', false FROM bounds
+          UNION ALL
+          SELECT ${clinicId}, 'Cancelled Patient', ${doctorId}, ${serviceId},
+            'Cancelled appointment', today - interval '1 day' + interval '13 hours',
+            today - interval '1 day' + interval '13 hours 30 minutes', 'cancelled', true FROM bounds
+        `);
+
+        const repository = createRepositories(
+          tx as unknown as typeof connection.db,
+        ).appointmentLifecycle;
+        const analytics = await repository.getDoctorAnalytics(clinicId, doctorId);
+
+        expect(analytics.trends.confirmed.daily).toHaveLength(7);
+        expect(analytics.trends.confirmed.daily.at(-2)).toMatchObject({
+          total: 3,
+          newPatients: 2,
+          followUps: 1,
+        });
+        expect(analytics.trends.confirmed.daily.reduce((sum, point) => sum + point.total, 0)).toBe(
+          3,
+        );
+        expect(analytics.trends.visited.daily).toHaveLength(7);
+        expect(analytics.trends.visited.daily.at(-2)).toMatchObject({
+          total: 1,
+          newPatients: 0,
+          followUps: 1,
+        });
+        expect(analytics.trends.visited.daily.reduce((sum, point) => sum + point.total, 0)).toBe(1);
+
+        const [dateRow] = await tx.execute<{ scheduled_date: string }>(query`
+          SELECT ((now() AT TIME ZONE 'Pacific/Kiritimati')::date - 1)::text AS scheduled_date
+        `);
+        expect(dateRow?.scheduled_date).toBeTruthy();
+        const clinicAnalytics = await repository.getClinicAnalytics({
+          clinicId,
+          fromDate: dateRow!.scheduled_date,
+          toDate: dateRow!.scheduled_date,
+        });
+        expect(clinicAnalytics.stats).toMatchObject({
+          confirmedThisMonth: 3,
+          newConfirmedThisMonth: 2,
+          followUpConfirmedThisMonth: 1,
+          averageConfirmedPerDay: 3,
+        });
+        expect(clinicAnalytics.trends.confirmed.daily).toEqual([
+          expect.objectContaining({ total: 3, newPatients: 2, followUps: 1 }),
+        ]);
+        expect(clinicAnalytics.trends.visited.daily).toEqual([
+          expect.objectContaining({ total: 1, newPatients: 0, followUps: 1 }),
+        ]);
 
         throw rollback;
       }),

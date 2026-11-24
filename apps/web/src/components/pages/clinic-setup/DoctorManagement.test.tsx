@@ -142,6 +142,35 @@ afterEach(() => {
 });
 
 describe('DoctorManagement predefined services', () => {
+  it('formats raw names for display without changing saved names, and explains the name input', async () => {
+    mockedFetchDoctors.mockResolvedValue([
+      { id: DOCTOR_ID, name: 'Merp', qualification: 'MD', user_id: null, active: true },
+    ]);
+    render(<DoctorManagement />);
+    expect(await screen.findByText('Dr. Merp')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('textbox', { name: 'Doctor name' })).toHaveValue('Merp');
+    expect(
+      screen.getByText('Enter the name without the Dr. prefix. It is added automatically.'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument());
+    expect(mockedPatchDoctor).not.toHaveBeenCalled();
+  });
+
+  it('rejects a prefix without a doctor name before sending any changes', async () => {
+    render(<DoctorManagement />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Doctor name' }), {
+      target: { value: 'Dr.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Doctor name cannot be empty.')).toBeInTheDocument();
+    expect(mockedPatchDoctor).not.toHaveBeenCalled();
+    expect(mockedCreateDoctor).not.toHaveBeenCalled();
+    expect(mockedCreateDoctorService).not.toHaveBeenCalled();
+  });
+
   it('keeps a cleared fee blank, validates it, and saves a fresh numeric fee', async () => {
     render(<DoctorManagement />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
@@ -149,14 +178,20 @@ describe('DoctorManagement predefined services', () => {
     fireEvent.change(fee, { target: { value: '' } });
     expect(fee).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter a valid consultation fee for Dr. Merp.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Enter a valid consultation fee for Dr. Merp.'),
+    ).toBeInTheDocument();
     expect(mockedPatchDoctorService).not.toHaveBeenCalled();
     expect(mockedPatchService).not.toHaveBeenCalled();
     fireEvent.change(fee, { target: { value: '750' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(mockedPatchDoctorService).toHaveBeenCalledWith(
-      CLINIC_ID, MAPPING_ID, expect.objectContaining({ consultation_fee_amount: 750 }),
-    ));
+    await waitFor(() =>
+      expect(mockedPatchDoctorService).toHaveBeenCalledWith(
+        CLINIC_ID,
+        MAPPING_ID,
+        expect.objectContaining({ consultation_fee_amount: 750 }),
+      ),
+    );
   });
 
   it('uses the full setup-grid width while the doctor editor is open', async () => {
@@ -205,7 +240,7 @@ describe('DoctorManagement predefined services', () => {
 
     await waitFor(() => {
       expect(mockedPatchDoctor).toHaveBeenCalledWith(CLINIC_ID, DOCTOR_ID, {
-        name: 'Dr. Merp',
+        name: 'Merp',
         qualification: 'DM',
       });
     });
@@ -236,6 +271,7 @@ describe('DoctorManagement predefined services', () => {
         active: true,
       });
     });
+    expect(mockedCreateDoctor).toHaveBeenCalledWith(CLINIC_ID, { name: 'New' });
     expect(mockedCreateDoctorService).toHaveBeenCalledWith(CLINIC_ID, {
       doctor_id: '00000000-0000-0000-0000-000000000202',
       clinic_service_id: DERMATOLOGY_SERVICE_ID,

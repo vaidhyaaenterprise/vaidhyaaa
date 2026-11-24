@@ -1,5 +1,15 @@
 import { DoctorPortalContent } from '@/components/doctor/DoctorPortalContent';
 
-export default function DoctorPatientHistoryPage() {
-  return <DoctorPortalContent section="history" />;
+import {
+  parsePatientHistoryLookup,
+  type PatientHistorySearchParams,
+} from '@/lib/patient-history-navigation';
+
+export default async function DoctorPatientHistoryPage({
+  searchParams,
+}: {
+  searchParams?: Promise<PatientHistorySearchParams>;
+}) {
+  const initialHistoryLookup = parsePatientHistoryLookup((await searchParams) ?? {});
+  return <DoctorPortalContent section="history" initialHistoryLookup={initialHistoryLookup} />;
 }

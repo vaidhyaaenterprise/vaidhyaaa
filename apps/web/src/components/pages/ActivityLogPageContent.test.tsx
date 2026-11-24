@@ -45,12 +45,12 @@ function page(overrides: Partial<ClinicActivityPage> = {}): ClinicActivityPage {
         source: 'automatic',
         occurredAt: '2026-11-21T09:00:00.000Z',
         actorRole: 'doctor',
-        actorName: 'Dr. Asha',
+        actorName: 'Asha',
         doctorId: 'doctor-1',
       },
     ],
     doctors: [
-      { id: 'doctor-1', name: 'Dr. Asha' },
+      { id: 'doctor-1', name: 'Asha' },
       { id: 'doctor-inactive', name: 'Dr. Archived' },
     ],
     nextCursor: null,
@@ -76,6 +76,11 @@ describe('clinic admin Activity Log', () => {
     expect(await screen.findByText('Updated clinic information.')).toBeInTheDocument();
     expect(screen.getByText('Updated Wednesday working hours.')).toBeInTheDocument();
     expect(screen.getByText('Clinic Manager')).toBeInTheDocument();
+    expect(
+      screen.getByText('Updated Wednesday working hours.').closest('article'),
+    ).toHaveTextContent('Dr. Asha');
+    expect(screen.queryByText('Dr. Clinic Manager')).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Dr. Asha' })).toBeInTheDocument();
     expect(screen.getByText('· Doctor')).toBeInTheDocument();
     expect(screen.getByText('· Clinic admin')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Dr. Archived' })).toBeInTheDocument();

@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { AnalyticsDashboard } from '@/components/AnalyticsDashboard';
@@ -179,7 +181,11 @@ export function AdminAnalyticsPageContent() {
     : null;
   const scopeLabel = response
     ? `${
-        selectedDoctor?.name ?? (response.filters.doctor_id ? 'Selected doctor' : 'All doctors')
+        selectedDoctor
+          ? formatDoctorName(selectedDoctor.name)
+          : response.filters.doctor_id
+            ? 'Selected doctor'
+            : 'All doctors'
       } · ${
         response.filters.defaulted_to_current_month
           ? 'Current month'
@@ -220,12 +226,12 @@ export function AdminAnalyticsPageContent() {
                       doctorId: event.target.value,
                     }))
                   }
-                  className={INPUT_CLASS}
+                  className={`${INPUT_CLASS} normal-case`}
                 >
                   <option value="all">All doctors</option>
                   {doctors.map((doctor) => (
                     <option key={doctor.id} value={doctor.id}>
-                      {doctor.name}
+                      {formatDoctorName(doctor.name)}
                       {doctor.active ? '' : ' (Inactive)'}
                     </option>
                   ))}

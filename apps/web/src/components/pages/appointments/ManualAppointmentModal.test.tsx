@@ -56,7 +56,7 @@ function renderModal(clinicTimezone: string | null = 'Asia/Kolkata') {
       onClose={vi.fn()}
       bookingRules={DEFAULT_BOOKING_RULES}
       clinicTimezone={clinicTimezone}
-      doctors={[{ id: 'doctor-1', name: 'Doctor' }]}
+      doctors={[{ id: 'doctor-1', name: 'Merp' }]}
       services={[{ id: 'service-1', name: 'Consultation' }]}
       doctorServiceMappings={[{ doctorId: 'doctor-1', serviceId: 'service-1' }]}
       onCreateAppointment={onCreate}
@@ -105,6 +105,7 @@ function submit() {
 describe('Manual appointment override time', () => {
   it('preserves the selected slot when enabling, editing and disabling override', async () => {
     openModal();
+    expect(screen.getByRole('option', { name: 'Dr. Merp' })).toHaveValue('doctor-1');
     await selectSecondSlot();
     const toggle = screen.getByRole('checkbox', { name: 'Override clinic hours' });
     fireEvent.click(toggle);

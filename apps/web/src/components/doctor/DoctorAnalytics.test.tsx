@@ -12,7 +12,7 @@ const { auth } = vi.hoisted(() => ({
       role: 'doctor',
       active: true,
     },
-    me: { user: { name: 'Dr. Dynamic' } },
+    me: { user: { name: 'Dynamic' } },
   },
 }));
 
@@ -135,11 +135,25 @@ describe('DoctorAnalytics', () => {
   it('renders database analytics, limits conditions to five and monthly summary to six months', async () => {
     render(<DoctorAnalytics />);
 
+    expect(
+      screen.getByText('Visualise patient visits, conditions, and trends for Dr. Dynamic'),
+    ).toBeInTheDocument();
+
     const totalCard = (await screen.findByText('Confirmed This Month')).parentElement!;
     expect(within(totalCard).getByText('42')).toBeInTheDocument();
-    expect(within(totalCard).getByText('appointments currently confirmed')).toBeInTheDocument();
+    expect(
+      within(totalCard).getByText(
+        'confirmed appointments, including completed and no-show outcomes',
+      ),
+    ).toBeInTheDocument();
+    expect(within(totalCard).queryByText(/currently confirmed/i)).not.toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'Confirmed Appointment Trend' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'All confirmed appointments by scheduled date, including those later visited or marked no-show.',
+      ),
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Visited Appointment Trend' })).toBeInTheDocument();
 
@@ -267,14 +281,110 @@ describe('DoctorAnalytics', () => {
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 
+  it('lets each chart independently show any one, two, or all three trend series', async () => {
+    render(<DoctorAnalytics />);
+
+    const confirmedCard = await screen.findByTestId('confirmed-trend-card');
+    const visitedCard = screen.getByTestId('visited-trend-card');
+    const confirmedSeries = within(confirmedCard).getByRole('group', {
+      name: 'Confirmed trend series',
+    });
+    const visitedSeries = within(visitedCard).getByRole('group', {
+      name: 'Visited trend series',
+    });
+    const confirmedTotal = within(confirmedSeries).getByRole('button', { name: 'Total' });
+    const confirmedNew = within(confirmedSeries).getByRole('button', { name: 'New' });
+    const confirmedFollowUp = within(confirmedSeries).getByRole('button', {
+      name: 'Follow-up',
+    });
+
+    for (const button of [confirmedTotal, confirmedNew, confirmedFollowUp]) {
+      expect(button).toHaveAttribute('aria-pressed', 'true');
+    }
+    for (const label of ['Total', 'New', 'Follow-up']) {
+      expect(within(visitedSeries).getByRole('button', { name: label })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    }
+
+    fireEvent.click(confirmedTotal);
+    expect(confirmedTotal).toHaveAttribute('aria-pressed', 'false');
+    expect(confirmedNew).toHaveAttribute('aria-pressed', 'true');
+    expect(confirmedFollowUp).toHaveAttribute('aria-pressed', 'true');
+
+    const confirmedChart = within(confirmedCard).getByTestId('confirmed-trend-chart');
+    const renderedSeriesTitles = Array.from(confirmedChart.querySelectorAll('svg title')).map(
+      (element) => element.textContent,
+    );
+    expect(renderedSeriesTitles).not.toContain('17 Nov: Total 8');
+    expect(renderedSeriesTitles).toContain('17 Nov: New 4');
+    expect(renderedSeriesTitles).toContain('17 Nov: Follow-up 4');
+    expect(
+      Array.from(confirmedChart.querySelectorAll('[data-axis-value]')).map(
+        (element) => element.textContent,
+      ),
+    ).toEqual(['0', '1', '2', '3', '4']);
+
+    const dailyPoint = within(confirmedChart).getByTestId(
+      'confirmed-trend-chart-period-2026-11-17',
+    );
+    fireEvent.mouseEnter(dailyPoint);
+    let tooltip = screen.getByRole('tooltip');
+    expect(tooltip).not.toHaveTextContent('Total8');
+    expect(tooltip).toHaveTextContent('New4');
+    expect(tooltip).toHaveTextContent('Follow-up4');
+    fireEvent.mouseLeave(dailyPoint);
+
+    const confirmedSummary = within(confirmedCard).getByRole('list', {
+      name: 'Confirmed appointment trend values',
+    });
+    expect(confirmedSummary).not.toHaveTextContent('Total 8');
+    expect(confirmedSummary).toHaveTextContent('New 4');
+    expect(confirmedSummary).toHaveTextContent('Follow-up 4');
+
+    fireEvent.click(confirmedFollowUp);
+    expect(confirmedFollowUp).toHaveAttribute('aria-pressed', 'false');
+    expect(confirmedNew).toHaveAttribute('aria-pressed', 'true');
+    expect(confirmedNew).toBeDisabled();
+    fireEvent.click(confirmedNew);
+    expect(confirmedNew).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(within(confirmedCard).getByRole('button', { name: 'Weekly' }));
+    expect(confirmedTotal).toHaveAttribute('aria-pressed', 'false');
+    expect(confirmedFollowUp).toHaveAttribute('aria-pressed', 'false');
+    expect(confirmedNew).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(confirmedTotal);
+    fireEvent.click(confirmedFollowUp);
+    for (const button of [confirmedTotal, confirmedNew, confirmedFollowUp]) {
+      expect(button).toHaveAttribute('aria-pressed', 'true');
+    }
+
+    for (const label of ['Total', 'New', 'Follow-up']) {
+      expect(within(visitedSeries).getByRole('button', { name: label })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    }
+
+    const visitedChart = within(visitedCard).getByTestId('visited-trend-chart');
+    const visitedPoint = within(visitedChart).getByTestId('visited-trend-chart-period-2026-11-17');
+    fireEvent.mouseEnter(visitedPoint);
+    tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Total3');
+    expect(tooltip).toHaveTextContent('New1');
+    expect(tooltip).toHaveTextContent('Follow-up2');
+  });
+
   it('recognizes zero-filled database buckets as empty while retaining six summary months', async () => {
     vi.mocked(fetchDoctorAnalytics).mockResolvedValueOnce(emptyAnalytics());
     render(<DoctorAnalytics />);
     expect(
-      await screen.findByText('No confirmed appointment trend data is available yet.'),
+      await screen.findByText('No selected confirmed appointment trend data is available yet.'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('No visited appointment trend data is available yet.'),
+      screen.getByText('No selected visited appointment trend data is available yet.'),
     ).toBeInTheDocument();
     expect(
       screen.getByText('No appointment reasons are recorded for confirmed appointments yet.'),

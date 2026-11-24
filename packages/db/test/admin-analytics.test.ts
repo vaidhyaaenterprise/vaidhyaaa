@@ -50,15 +50,20 @@ describe('clinic administrator analytics aggregation queries', () => {
       expect(query.sql).not.toMatch(/patient_name|patient_phone|examination_notes|advice/);
     }
 
-    expect(queries[0]!.sql).toContain("a.status = 'confirmed'");
+    expect(queries[0]!.sql).toContain("a.status IN ('confirmed', 'visited', 'no_show')");
     expect(queries[0]!.sql).toContain('count(DISTINCT appointment_date)');
     expect(queries[1]!.sql).toContain(
       "generate_series(b.range_start, b.range_end, interval '1 day')",
     );
     for (const query of queries.slice(1, 4)) {
-      expect(query.sql).toContain("a.status IN ('confirmed', 'visited')");
+      expect(query.sql).toContain("a.status IN ('confirmed', 'visited', 'no_show')");
       expect(query.sql).toContain("VALUES ('confirmed'), ('visited')");
       expect(query.sql).toContain('CROSS JOIN statuses AS s');
+      expect(query.sql).toContain('CROSS JOIN LATERAL');
+      expect(query.sql).toContain("SELECT 'confirmed'::text AS status");
+      expect(query.sql).toContain("SELECT 'visited'::text AS status");
+      expect(query.sql).toContain("WHERE a.status = 'visited'");
+      expect(query.sql).toContain('reporting.status');
     }
     expect(queries[4]!.sql).toContain("a.status = 'confirmed'");
     expect(queries[4]!.sql).toContain('LIMIT 5');

@@ -12,6 +12,7 @@ import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
 import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 
 let effectiveRole: 'admin' | 'doctor' = 'admin';
+let activeClinicId = 'clinic-1';
 let clinicRole: {
   clinic_id: string;
   role: 'clinic_admin' | 'doctor';
@@ -24,7 +25,7 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 }));
 
 vi.mock('@/hooks/useActiveClinicId', () => ({
-  useActiveClinicId: () => 'clinic-1',
+  useActiveClinicId: () => activeClinicId,
 }));
 
 vi.mock('@/lib/api/clinic-clinical', () => ({
@@ -44,6 +45,7 @@ const mockedUpdateAppointmentStatus = vi.mocked(updateAppointmentStatus);
 
 beforeEach(() => {
   effectiveRole = 'admin';
+  activeClinicId = 'clinic-1';
   clinicRole = null;
   vi.clearAllMocks();
   mockedSearchPatientHistory.mockReset();
@@ -90,7 +92,7 @@ const appointment: PatientHistoryItemApiRow = {
   id: 'appointment-1',
   at: '2026-11-12T09:00:00Z',
   doctor_id: 'doctor-1',
-  doctor_name: 'Dr. Kumar',
+  doctor_name: 'Kumar',
   clinic_service_id: 'service-1',
   clinic_service_name: 'General consultation',
   reason_for_visit: 'First reason',
@@ -113,6 +115,208 @@ const patient: PatientHistoryApiRow = {
     },
   ],
 };
+
+describe('Patient history appointment links', () => {
+  const lookup = { phone: '9876543210', appointmentId: appointment.id, clinicId: 'clinic-1' };
+
+  it('opens the matching appointment patient among family members sharing the linked phone', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([
+      {
+        ...patient,
+        id: 'relative-1',
+        name: 'Family member',
+        history: [{ ...appointment, id: 'relative-appointment' }],
+      },
+      patient,
+    ]);
+    render(<DoctorPatientHistory initialLookup={lookup} />);
+    expect(screen.getByLabelText('Phone')).toHaveValue(lookup.phone);
+    expect(screen.getByLabelText('Patient Name')).toHaveValue('');
+    expect(screen.getByLabelText('Date')).toHaveValue('');
+    await waitFor(() =>
+      expect(mockedSearchPatientHistory).toHaveBeenCalledWith(
+        'clinic-1',
+        { phone: lookup.phone },
+        expect.any(AbortSignal),
+      ),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: patient.name })).toBeInTheDocument();
+    expect(within(dialog).queryByText('Family member')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('First reason')).toBeInTheDocument();
+    expect(within(dialog).getByText('Second reason')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    fireEvent.change(screen.getByLabelText('Patient Name'), { target: { value: 'Other name' } });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockedSearchPatientHistory).toHaveBeenCalledOnce();
+  });
+
+  it('recognizes a linked visit without requiring an appointment timeline row', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([
+      {
+        ...patient,
+        history: [
+          {
+            ...appointment,
+            kind: 'visit',
+            id: 'visit-1',
+            appointment_request_id: appointment.id,
+            status: 'visited',
+          },
+        ],
+      },
+    ]);
+    render(<DoctorPatientHistory initialLookup={lookup} />);
+    expect(within(await screen.findByRole('dialog')).getByText('Visited')).toBeInTheDocument();
+  });
+
+  it('leaves selection to the user if the requested appointment is absent', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([patient]);
+    render(<DoctorPatientHistory initialLookup={{ ...lookup, appointmentId: 'missing' }} />);
+    expect(await screen.findByRole('button', { name: /View details/ })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('does not choose between multiple patients matching the appointment', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([
+      patient,
+      { ...patient, id: 'duplicate-identity', name: 'Other patient' },
+    ]);
+    render(<DoctorPatientHistory initialLookup={lookup} />);
+    expect(await screen.findAllByRole('button', { name: /View details/ })).toHaveLength(2);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens a unique phone match without an appointment and does not repeat on rerender', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([patient]);
+    const { rerender } = render(<DoctorPatientHistory initialLookup={{ phone: lookup.phone }} />);
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }),
+    );
+    rerender(<DoctorPatientHistory initialLookup={{ phone: lookup.phone }} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockedSearchPatientHistory).toHaveBeenCalledOnce();
+  });
+
+  it('shows family matches for selection when a phone-only lookup is ambiguous', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([
+      patient,
+      { ...patient, id: 'relative-1', name: 'Family member', history: [] },
+    ]);
+    render(<DoctorPatientHistory initialLookup={{ phone: lookup.phone }} />);
+    expect(await screen.findAllByRole('button', { name: /View details/ })).toHaveLength(2);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows an empty lookup and supports a manual retry', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([]);
+    render(<DoctorPatientHistory initialLookup={lookup} />);
+    expect(await screen.findByText('No patient records found')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    mockedSearchPatientHistory.mockResolvedValue([patient]);
+    fireEvent.click(screen.getByRole('button', { name: 'Search History' }));
+    expect(await screen.findByRole('button', { name: /View details/ })).toBeInTheDocument();
+    expect(mockedSearchPatientHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows lookup failures without opening history and permits a manual retry', async () => {
+    mockedSearchPatientHistory.mockRejectedValue(new Error('History temporarily unavailable'));
+    render(<DoctorPatientHistory initialLookup={lookup} />);
+    expect(await screen.findByText('History temporarily unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    mockedSearchPatientHistory.mockResolvedValue([patient]);
+    fireEvent.click(screen.getByRole('button', { name: 'Search History' }));
+    expect(await screen.findByRole('button', { name: /View details/ })).toBeInTheDocument();
+    expect(screen.queryByText('History temporarily unavailable')).not.toBeInTheDocument();
+  });
+
+  it('does not carry a linked phone or lookup into a different clinic', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([patient]);
+    const { rerender } = render(
+      <DoctorPatientHistory initialLookup={{ ...lookup, clinicId: 'clinic-2' }} />,
+    );
+    expect(screen.getByLabelText('Phone')).toHaveValue('');
+    expect(mockedSearchPatientHistory).not.toHaveBeenCalled();
+    activeClinicId = 'clinic-2';
+    rerender(<DoctorPatientHistory initialLookup={{ ...lookup, clinicId: 'clinic-2' }} />);
+    await screen.findByRole('dialog');
+    expect(mockedSearchPatientHistory).toHaveBeenCalledWith(
+      'clinic-2',
+      { phone: lookup.phone },
+      expect.any(AbortSignal),
+    );
+    activeClinicId = 'clinic-3';
+    rerender(<DoctorPatientHistory initialLookup={{ ...lookup, clinicId: 'clinic-2' }} />);
+    expect(screen.getByLabelText('Phone')).toHaveValue('');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText(patient.name)).not.toBeInTheDocument();
+    expect(mockedSearchPatientHistory).toHaveBeenCalledOnce();
+  });
+  it('aborts replaced and unmounted lookups and ignores a late response', async () => {
+    let finishFirst!: (rows: PatientHistoryApiRow[]) => void;
+    let finishSecond!: (rows: PatientHistoryApiRow[]) => void;
+    mockedSearchPatientHistory
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishSecond = resolve;
+          }),
+      );
+    const { rerender, unmount } = render(<DoctorPatientHistory initialLookup={lookup} />);
+    const firstSignal = mockedSearchPatientHistory.mock.calls[0]![2]!;
+    const nextPatient = {
+      ...patient,
+      id: 'next-patient',
+      name: 'Next Patient',
+      phone: '9123456789',
+      history: [{ ...appointment, id: 'next-appointment' }],
+    };
+    const nextLookup = {
+      phone: nextPatient.phone,
+      appointmentId: 'next-appointment',
+      clinicId: 'clinic-1',
+    };
+    rerender(<DoctorPatientHistory initialLookup={nextLookup} />);
+    expect(firstSignal.aborted).toBe(true);
+    await act(async () => finishSecond([nextPatient]));
+    await act(async () => finishFirst([patient]));
+    expect(within(screen.getByRole('dialog')).getByText('Next Patient')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).queryByText(patient.name)).not.toBeInTheDocument();
+    mockedSearchPatientHistory.mockImplementationOnce(() => new Promise(() => {}));
+    rerender(<DoctorPatientHistory initialLookup={lookup} />);
+    const unmountSignal = mockedSearchPatientHistory.mock.calls[2]![2]!;
+    unmount();
+    expect(unmountSignal.aborted).toBe(true);
+  });
+
+  it('discards a pending lookup when the signed-in role changes', async () => {
+    let finishFirst!: (rows: PatientHistoryApiRow[]) => void;
+    mockedSearchPatientHistory
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([]);
+    const { rerender } = render(<DoctorPatientHistory initialLookup={lookup} />);
+    const firstSignal = mockedSearchPatientHistory.mock.calls[0]![2]!;
+    effectiveRole = 'doctor';
+    clinicRole = { clinic_id: 'clinic-1', role: 'doctor', doctor_id: 'doctor-1', active: true };
+    rerender(<DoctorPatientHistory initialLookup={lookup} />);
+    expect(firstSignal.aborted).toBe(true);
+    expect(await screen.findByText('No patient records found')).toBeInTheDocument();
+    await act(async () => finishFirst([patient]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText(patient.name)).not.toBeInTheDocument();
+  });
+});
 
 describe('Patient history date filtering', () => {
   it('searches by date alone only after submission and keeps full patient history', async () => {

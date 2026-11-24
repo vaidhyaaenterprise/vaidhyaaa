@@ -151,7 +151,7 @@ describe('doctor-scoped clinic setup requests', () => {
   it('loads booking rules without the admin-only settings API or another doctor fallback', async () => {
     render(<BookingRules />);
 
-    expect(await screen.findByText('Active Clinic Doctor')).toBeInTheDocument();
+    expect(await screen.findByText('Dr. Active Clinic Doctor')).toBeInTheDocument();
     expect(screen.queryByText('Other Clinic Doctor')).not.toBeInTheDocument();
     expect(screen.queryByText('Doctor service edit')).not.toBeInTheDocument();
     expect(mockedFetchClinicSettings).not.toHaveBeenCalled();
@@ -161,7 +161,7 @@ describe('doctor-scoped clinic setup requests', () => {
   it('loads the schedule using the doctor membership for the active clinic', async () => {
     render(<DoctorSchedule />);
 
-    expect(await screen.findByText('Active Clinic Doctor')).toBeInTheDocument();
+    expect(await screen.findByText('Dr. Active Clinic Doctor')).toBeInTheDocument();
     expect(mockedFetchDoctorSchedules).toHaveBeenCalledWith(
       ACTIVE_CLINIC_ID,
       ACTIVE_DOCTOR_ID,

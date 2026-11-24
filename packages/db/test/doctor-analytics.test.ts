@@ -134,18 +134,33 @@ describe('doctor analytics aggregation query', () => {
       expect(query.sql).not.toMatch(/patient_name|patient_phone|examination_notes|advice/);
     }
 
-    expect(queries[0]!.sql).toContain("a.status = 'confirmed'");
+    expect(queries[0]!.sql).toContain("a.status IN ('confirmed', 'visited', 'no_show')");
     expect(queries[0]!.sql).toContain('now() AT TIME ZONE c.timezone');
     expect(queries[0]!.sql).toContain('count(DISTINCT appointment_date)');
 
-    for (const query of queries.slice(1, 4)) {
-      expect(query.sql).toContain("a.status IN ('confirmed', 'visited')");
+    for (const query of queries.slice(2, 4)) {
+      expect(query.sql).toContain("a.status IN ('confirmed', 'visited', 'no_show')");
       expect(query.sql).toContain("VALUES ('confirmed'), ('visited')");
       expect(query.sql).toContain('CROSS JOIN statuses AS s');
+      expect(query.sql).toContain('CROSS JOIN LATERAL');
+      expect(query.sql).toContain("SELECT 'confirmed'::text AS status");
+      expect(query.sql).toContain("SELECT 'visited'::text AS status");
+      expect(query.sql).toContain("WHERE a.status = 'visited'");
+      expect(query.sql).toContain('reporting.status');
       expect(query.sql).toContain('a.clinic_id =');
       expect(query.sql).toContain('a.doctor_id =');
     }
-    expect(queries[1]!.sql).toContain("interval '6 days'");
+    expect(queries[1]!.sql).toContain("VALUES ('confirmed'), ('visited')");
+    expect(queries[1]!.sql).toContain('CROSS JOIN statuses AS s');
+    expect(queries[1]!.sql).toContain('CROSS JOIN LATERAL');
+    expect(queries[1]!.sql).toContain("SELECT 'confirmed'::text AS status");
+    expect(queries[1]!.sql).toContain("SELECT 'visited'::text AS status");
+    expect(queries[1]!.sql).toContain("a.status IN ('confirmed', 'visited', 'no_show')");
+    expect(queries[1]!.sql).toContain("WHERE a.status = 'visited'");
+    expect(queries[1]!.sql).toContain("b.today - interval '6 days'");
+    expect(queries[1]!.sql).toContain("b.today + interval '1 day'");
+    expect(queries[1]!.sql).not.toContain("b.today + interval '6 days'");
+    expect(queries[1]!.sql).toContain('reporting.status');
     expect(queries[2]!.sql).toContain("interval '5 weeks'");
     expect(queries[3]!.sql).toContain("interval '5 months'");
     expect(queries[3]!.sql).toContain("interval '1 month'");

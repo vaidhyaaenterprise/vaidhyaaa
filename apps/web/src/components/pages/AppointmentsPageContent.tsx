@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -44,6 +45,7 @@ import { fetchDoctorServices, fetchDoctors, fetchServices } from '@/lib/api/clin
 import { fetchClinicSettings } from '@/lib/api/clinic-settings';
 import { getClinicDate } from '@/lib/home-dashboard';
 import { buildManualAppointmentPayload, DEFAULT_BOOKING_RULES } from '@/lib/manual-appointment';
+import { buildPatientHistoryHref } from '@/lib/patient-history-navigation';
 import type {
   Appointment,
   AppointmentActionRequest,
@@ -84,6 +86,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 export function AppointmentsPageContent() {
+  const router = useRouter();
   const { effectiveRole } = useAuth();
   const { profile: clinicProfile, status: clinicProfileStatus } = useClinicProfile();
   const clinicId = useActiveClinicId();
@@ -607,6 +610,10 @@ export function AppointmentsPageContent() {
     if (!clinicId) {
       return;
     }
+    const appointment = confirmedAppointments.find((item) => item.id === id);
+    if (!clinicDate || !appointment || appointment.appointmentDate !== clinicDate) {
+      throw new Error('Appointments can be marked visited only on their scheduled date.');
+    }
     const targetClinicId = clinicId;
     await markAppointmentVisited(targetClinicId, id, {
       visit_reason: visitReason,
@@ -616,8 +623,16 @@ export function AppointmentsPageContent() {
     }
   };
 
-  const handleViewHistory = (patientPhone: string) => {
-    console.log('View history for:', patientPhone);
+  const handleViewHistory = (patientPhone: string, appointmentId?: string) => {
+    if (!clinicId) return;
+    router.push(
+      buildPatientHistoryHref({
+        role: effectiveRole,
+        phone: patientPhone,
+        appointmentId,
+        clinicId,
+      }),
+    );
   };
 
   const handleCreateAppointment = async (data: ManualAppointmentData) => {
@@ -832,6 +847,7 @@ export function AppointmentsPageContent() {
           appointments={visibleConfirmed}
           dateLabel={selectedDateLabel}
           minimumEditDate={clinicDate ?? undefined}
+          currentClinicDate={clinicDate ?? undefined}
           onEditTime={handleEditTime}
           onCancel={handleCancel}
           onEditPatientName={handleEditPatientName}

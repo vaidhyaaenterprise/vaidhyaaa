@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { EditablePatientName } from './EditablePatientName';
@@ -8,17 +10,19 @@ import type { Appointment } from './types';
 interface AppointmentCardProps {
   appointment: Appointment;
   minimumEditDate?: string | undefined;
+  currentClinicDate?: string | undefined;
   onConfirm?: (id: string) => void;
   onEditTime?: (id: string, newDate: string, newTime: string) => Promise<void>;
   onCancel?: (id: string) => Promise<void>;
   onEditPatientName?: (id: string, patientName: string) => Promise<void>;
   onMarkVisited?: (id: string, visitReason: string) => Promise<void>;
-  onViewHistory?: (patientPhone: string) => void;
+  onViewHistory?: (patientPhone: string, appointmentId?: string) => void;
 }
 
 export function AppointmentCard({
   appointment,
   minimumEditDate,
+  currentClinicDate,
   onConfirm,
   onEditTime,
   onCancel,
@@ -30,7 +34,7 @@ export function AppointmentCard({
   const isAdmin = effectiveRole === 'admin';
   const currentDoctorId = clinicRole?.doctor_id;
   const isOwnAppointment = currentDoctorId ? currentDoctorId === appointment.doctorId : false;
-  
+
   const [isEditingTime, setIsEditingTime] = useState(false);
   const [editedDate, setEditedDate] = useState(appointment.appointmentDate);
   const [editedTime, setEditedTime] = useState(appointment.appointmentTime);
@@ -48,7 +52,11 @@ export function AppointmentCard({
   // The confirmation and reschedule lifecycle endpoints are clinic-admin-only.
   // Doctors can still mark their own confirmed appointments as visited.
   const canConfirm = isAdmin;
-  const canMarkVisited = isAdmin || isOwnAppointment;
+  const hasMarkVisitedPermission = isAdmin || isOwnAppointment;
+  const isScheduledForToday = Boolean(
+    currentClinicDate && appointment.appointmentDate === currentClinicDate,
+  );
+  const canMarkVisited = hasMarkVisitedPermission && isScheduledForToday;
 
   const handleConfirm = () => {
     if (onConfirm && canConfirm) {
@@ -121,13 +129,29 @@ export function AppointmentCard({
   const getStatusBadge = () => {
     switch (appointment.status) {
       case 'pending_confirmation':
-        return <span className="rounded-full border-2 border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700">Pending</span>;
+        return (
+          <span className="rounded-full border-2 border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700">
+            Pending
+          </span>
+        );
       case 'confirmed':
-        return <span className="rounded-full border-2 border-green-300 bg-green-50 px-3 py-1 text-xs font-bold text-green-700">Confirmed</span>;
+        return (
+          <span className="rounded-full border-2 border-green-300 bg-green-50 px-3 py-1 text-xs font-bold text-green-700">
+            Confirmed
+          </span>
+        );
       case 'visited':
-        return <span className="rounded-full border-2 border-blue-300 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">Visited</span>;
+        return (
+          <span className="rounded-full border-2 border-blue-300 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
+            Visited
+          </span>
+        );
       case 'cancelled':
-        return <span className="rounded-full border-2 border-red-300 bg-red-50 px-3 py-1 text-xs font-bold text-red-700">Cancelled</span>;
+        return (
+          <span className="rounded-full border-2 border-red-300 bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
+            Cancelled
+          </span>
+        );
       default:
         return null;
     }
@@ -135,11 +159,13 @@ export function AppointmentCard({
 
   const getVisitTypeBadge = () => {
     return (
-      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-        appointment.visitType === 'new' 
-          ? 'border-purple-300 bg-purple-50 text-purple-700' 
-          : 'border-teal-300 bg-teal-50 text-teal-700'
-      }`}>
+      <span
+        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+          appointment.visitType === 'new'
+            ? 'border-purple-300 bg-purple-50 text-purple-700'
+            : 'border-teal-300 bg-teal-50 text-teal-700'
+        }`}
+      >
         {appointment.visitType === 'new' ? 'New' : 'Follow-up'}
       </span>
     );
@@ -148,7 +174,11 @@ export function AppointmentCard({
   const getSourceBadge = () => {
     return (
       <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-        {appointment.source === 'agent' ? 'Bot' : appointment.source === 'manual' ? 'Manual' : 'Admin'}
+        {appointment.source === 'agent'
+          ? 'Bot'
+          : appointment.source === 'manual'
+            ? 'Manual'
+            : 'Admin'}
       </span>
     );
   };
@@ -171,22 +201,26 @@ export function AppointmentCard({
           </div>
           <p className="text-sm text-slate-600">{appointment.patientPhone}</p>
           <p className="mt-1 text-sm text-slate-700">
-            <span className="font-semibold">{appointment.doctorName}</span> · {appointment.serviceName}
+            <span className="font-semibold">{formatDoctorName(appointment.doctorName)}</span> ·{' '}
+            {appointment.serviceName}
           </p>
           <p className="mt-1 text-sm text-slate-600">{appointment.reasonForVisit}</p>
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="text-right">
-            <p className="text-lg font-bold text-slate-900">{formatTime(appointment.appointmentTime)}</p>
+            <p className="text-lg font-bold text-slate-900">
+              {formatTime(appointment.appointmentTime)}
+            </p>
             <p className="text-xs text-slate-500">{appointment.appointmentDate}</p>
           </div>
           {getStatusBadge()}
         </div>
       </div>
 
-      {appointment.hasHistory && (
+      {appointment.hasHistory && onViewHistory && (
         <button
-          onClick={() => onViewHistory?.(appointment.patientPhone)}
+          type="button"
+          onClick={() => onViewHistory(appointment.patientPhone, appointment.id)}
           className="mb-3 text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline"
         >
           View patient history →
@@ -209,13 +243,19 @@ export function AppointmentCard({
           </button>
         )}
 
-        {appointment.status === 'confirmed' && canMarkVisited && (
+        {appointment.status === 'confirmed' && hasMarkVisitedPermission && (
           <button
+            type="button"
+            disabled={!canMarkVisited}
+            title={
+              canMarkVisited ? undefined : 'Mark Visited is available only on the appointment date.'
+            }
             onClick={() => {
+              if (!canMarkVisited) return;
               setVisitError(null);
               setIsMarkingVisited(true);
             }}
-            className="rounded-xl border-2 border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100"
+            className="rounded-xl border-2 border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:hover:bg-slate-100"
           >
             ✓ Mark Visited
           </button>
@@ -235,17 +275,18 @@ export function AppointmentCard({
           </button>
         )}
 
-        {(appointment.status === 'pending_confirmation' || appointment.status === 'confirmed') && isAdmin && (
-          <button
-            onClick={() => {
-              setCancelError(null);
-              setIsConfirmingCancellation(true);
-            }}
-            className="rounded-xl border-2 border-red-300 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
-          >
-            Cancel
-          </button>
-        )}
+        {(appointment.status === 'pending_confirmation' || appointment.status === 'confirmed') &&
+          isAdmin && (
+            <button
+              onClick={() => {
+                setCancelError(null);
+                setIsConfirmingCancellation(true);
+              }}
+              className="rounded-xl border-2 border-red-300 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+            >
+              Cancel
+            </button>
+          )}
       </div>
 
       {isConfirmingCancellation ? (
@@ -349,6 +390,11 @@ export function AppointmentCard({
 
       {isMarkingVisited && (
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          {!canMarkVisited ? (
+            <p role="alert" className="mb-2 text-xs font-semibold text-amber-700">
+              Mark Visited is available only on the appointment date.
+            </p>
+          ) : null}
           <textarea
             value={visitReason}
             onChange={(e) => {
@@ -366,7 +412,7 @@ export function AppointmentCard({
           <div className="flex gap-2">
             <button
               onClick={() => void handleMarkVisitedSave()}
-              disabled={isSavingVisit || !visitReason.trim()}
+              disabled={isSavingVisit || !visitReason.trim() || !canMarkVisited}
               className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSavingVisit ? 'Saving Visit…' : 'Save Visit'}

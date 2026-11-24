@@ -578,6 +578,24 @@ export class AppointmentAdminService {
         );
       }
 
+      const [clinic] = await this.repos.slots.findClinicTimezone(input.clinicId, tx);
+      if (!clinic) {
+        throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+      }
+      const appointmentDate = appointment.appointmentStart.trim().slice(0, 10);
+      const clinicToday = formatClinicLocalTimestamp(new Date(), clinic.timezone).slice(0, 10);
+      if (appointmentDate !== clinicToday) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Appointments can be marked visited only on their scheduled date.',
+          {
+            appointment_date: appointmentDate,
+            clinic_today: clinicToday,
+            timezone: clinic.timezone,
+          },
+        );
+      }
+
       // A status correction can re-confirm an appointment with an existing clinical
       // visit. Reuse that record under the appointment lock and preserve its notes.
       const [retainedVisit] = await this.repos.patients.findVisitByAppointmentId(

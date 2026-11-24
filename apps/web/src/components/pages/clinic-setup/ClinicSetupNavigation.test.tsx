@@ -192,14 +192,8 @@ describe('Clinic Setup navigation safety', () => {
 
     const { rerender, unmount } = render(<ClinicSetupPageContent />);
     await waitFor(() => {
-      expect(mockedFetchClinicUsers).toHaveBeenCalledWith(
-        FIRST_CLINIC_ID,
-        expect.any(AbortSignal),
-      );
-      expect(mockedFetchClinicHours).toHaveBeenCalledWith(
-        FIRST_CLINIC_ID,
-        expect.any(AbortSignal),
-      );
+      expect(mockedFetchClinicUsers).toHaveBeenCalledWith(FIRST_CLINIC_ID, expect.any(AbortSignal));
+      expect(mockedFetchClinicHours).toHaveBeenCalledWith(FIRST_CLINIC_ID, expect.any(AbortSignal));
     });
 
     const firstClinicSignals = [
@@ -221,7 +215,7 @@ describe('Clinic Setup navigation safety', () => {
     activeClinicId = SECOND_CLINIC_ID;
     rerender(<ClinicSetupPageContent />);
 
-    expect(await screen.findAllByText('Second Clinic Doctor')).not.toHaveLength(0);
+    expect(await screen.findAllByText('Dr. Second Clinic Doctor')).not.toHaveLength(0);
     expect(firstClinicSignals).toHaveLength(13);
     expect(firstClinicSignals.every((signal) => signal.aborted)).toBe(true);
 
@@ -246,7 +240,7 @@ describe('Clinic Setup navigation safety', () => {
       ]);
     });
 
-    expect(screen.queryByText('First Clinic Doctor')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dr. First Clinic Doctor')).not.toBeInTheDocument();
     expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
 
     const secondClinicSignals = [

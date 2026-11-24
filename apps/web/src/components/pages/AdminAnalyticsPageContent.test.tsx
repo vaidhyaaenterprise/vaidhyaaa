@@ -54,7 +54,7 @@ function analytics(total = 5): DoctorAnalyticsData {
 }
 
 const doctors = [
-  { id: 'doctor-1', name: 'Dr. Asha', active: true },
+  { id: 'doctor-1', name: 'Asha', active: true },
   { id: 'doctor-2', name: 'Dr. Bala', active: true },
   { id: 'doctor-old', name: 'Dr. Archived', active: false },
 ];
@@ -93,8 +93,43 @@ describe('AdminAnalyticsPageContent', () => {
     expect(within(totalLabel.parentElement!).getByText('5')).toBeInTheDocument();
     expect(screen.getByText('Showing All doctors · Current month')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Dr. Archived (Inactive)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Dr. Asha' })).toBeInTheDocument();
     expect(screen.getByTestId('admin-analytics-breakdown')).toBeInTheDocument();
     expect(fetchAdminAnalytics).toHaveBeenCalledWith('clinic-1', {}, expect.any(AbortSignal));
+  });
+
+  it('uses the shared trend-series selector for clinic administrator analytics', async () => {
+    render(<AdminAnalyticsPageContent />);
+
+    const confirmedCard = await screen.findByTestId('confirmed-trend-card');
+    const seriesSelector = within(confirmedCard).getByRole('group', {
+      name: 'Confirmed trend series',
+    });
+    const total = within(seriesSelector).getByRole('button', { name: 'Total' });
+    const newPatients = within(seriesSelector).getByRole('button', { name: 'New' });
+    const followUps = within(seriesSelector).getByRole('button', { name: 'Follow-up' });
+    expect(total).toHaveAttribute('aria-pressed', 'true');
+    expect(newPatients).toHaveAttribute('aria-pressed', 'true');
+    expect(followUps).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(total);
+    expect(total).toHaveAttribute('aria-pressed', 'false');
+    expect(newPatients).toHaveAttribute('aria-pressed', 'true');
+    expect(followUps).toHaveAttribute('aria-pressed', 'true');
+    const confirmedSummary = within(confirmedCard).getByRole('list', {
+      name: 'Confirmed appointment trend values',
+    });
+    expect(confirmedSummary).not.toHaveTextContent('Total 5');
+    expect(confirmedSummary).toHaveTextContent('New 5');
+    expect(confirmedSummary).toHaveTextContent('Follow-up 0');
+
+    const visitedSeries = within(screen.getByTestId('visited-trend-card')).getByRole('group', {
+      name: 'Visited trend series',
+    });
+    expect(within(visitedSeries).getByRole('button', { name: 'Total' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 
   it('applies a doctor and future custom range with range-accurate labels', async () => {

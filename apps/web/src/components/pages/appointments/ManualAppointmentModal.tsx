@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { DigitsInput } from '@/components/ui/DigitsInput';
@@ -1000,7 +1002,7 @@ export function ManualAppointmentModal({
               >
                 {availableDoctors.map((doctor) => (
                   <option key={doctor.id} value={doctor.id}>
-                    {doctor.name}
+                    {formatDoctorName(doctor.name)}
                   </option>
                 ))}
               </select>

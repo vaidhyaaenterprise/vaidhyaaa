@@ -2,13 +2,20 @@
 
 import { useDoctorNav } from './DoctorLayout';
 import type { DoctorSection } from '@/lib/doctor-navigation';
+import type { PatientHistoryLookup } from '@/lib/patient-history-navigation';
 import { TodayQueue } from './TodayQueue';
 import { DoctorAnalytics } from './DoctorAnalytics';
 import { DoctorPatientHistory } from './DoctorPatientHistory';
 import { DoctorSettings } from './DoctorSettings';
 import { DoctorActivityLog } from './DoctorActivityLog';
 
-export function DoctorPortalContent({ section }: { section?: DoctorSection }) {
+export function DoctorPortalContent({
+  section,
+  initialHistoryLookup,
+}: {
+  section?: DoctorSection;
+  initialHistoryLookup?: PatientHistoryLookup | undefined;
+}) {
   const { activeSection: routeSection } = useDoctorNav();
   const activeSection = section ?? routeSection;
 
@@ -21,7 +28,11 @@ export function DoctorPortalContent({ section }: { section?: DoctorSection }) {
   }
 
   if (activeSection === 'history') {
-    return <DoctorPatientHistory />;
+    return (
+      <DoctorPatientHistory
+        {...(initialHistoryLookup ? { initialLookup: initialHistoryLookup } : {})}
+      />
+    );
   }
 
   if (activeSection === 'settings') {

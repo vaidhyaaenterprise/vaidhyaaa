@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -83,7 +85,7 @@ export function DoctorAnalytics() {
         <h1 className="text-[26px] font-black tracking-tight text-slate-900">Patient Analytics</h1>
         <p className="mt-1 text-sm text-slate-500">
           Visualise patient visits, conditions, and trends for{' '}
-          {me?.user.name ?? 'the signed-in doctor'}
+          {formatDoctorName(me?.user.name, 'the signed-in doctor')}
         </p>
       </div>
 
@@ -172,7 +174,7 @@ export function AnalyticsDashboard({
           sub={
             customRange
               ? 'confirmed appointments in selected range'
-              : 'appointments currently confirmed'
+              : 'confirmed appointments, including completed and no-show outcomes'
           }
         />
         <StatCard label="New Confirmed" value={totalNew} sub="new-patient appointments" />
@@ -185,7 +187,7 @@ export function AnalyticsDashboard({
           chartId={`${chartIdPrefix}confirmed-trend-chart`}
           statusLabel="Confirmed"
           title="Confirmed Appointment Trend"
-          description="Appointments currently confirmed, grouped by their scheduled date."
+          description="All confirmed appointments by scheduled date, including those later visited or marked no-show."
           trends={analytics.trends.confirmed}
           series={CONFIRMED_TREND_SERIES}
           accentClass="border-t-teal-600"
@@ -265,8 +267,8 @@ export function AnalyticsDashboard({
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {customRange
-              ? 'Confirmed appointments only, matching the selected range above.'
-              : 'Confirmed appointments only, matching the current-month cards above.'}
+              ? 'Confirmed totals, including visited and no-show outcomes, matching the selected range above.'
+              : 'Confirmed totals, including visited and no-show outcomes, matching the current-month cards above.'}
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -349,12 +351,28 @@ function TrendCard({
 }) {
   const [groupBy, setGroupBy] = useState<GroupBy>('daily');
   const [chartType, setChartType] = useState<ChartType>('area');
-  const data = trends[groupBy];
-  const hasData = data.some(
-    (point) => point.total > 0 || point.new_patients > 0 || point.follow_ups > 0,
+  const [visibleSeriesKeys, setVisibleSeriesKeys] = useState<TrendValueKey[]>(() =>
+    series.map((item) => item.key),
   );
+  const visibleSeries = useMemo<TrendSeries>(
+    () => series.filter((item) => visibleSeriesKeys.includes(item.key)),
+    [series, visibleSeriesKeys],
+  );
+  const data = trends[groupBy];
+  const hasData = data.some((point) => visibleSeries.some((item) => point[item.key] > 0));
   const statusSlug = statusLabel.toLowerCase();
-  const accentColor = series[0]?.color ?? '#0f766e';
+  const accentColor = visibleSeries[0]?.color ?? series[0]?.color ?? '#0f766e';
+
+  function toggleSeries(key: TrendValueKey) {
+    setVisibleSeriesKeys((current) => {
+      if (current.includes(key)) {
+        return current.length === 1 ? current : current.filter((item) => item !== key);
+      }
+      return series
+        .filter((item) => current.includes(item.key) || item.key === key)
+        .map((item) => item.key);
+    });
+  }
 
   return (
     <section
@@ -369,7 +387,7 @@ function TrendCard({
               className="rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide"
               style={{ color: accentColor, backgroundColor: `${accentColor}14` }}
             >
-              {statusLabel} only
+              {statusLabel === 'Confirmed' ? 'Confirmed total' : 'Visited only'}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">{description}</p>
@@ -392,26 +410,61 @@ function TrendCard({
       <div className="min-h-[280px]">
         {hasData ? (
           chartType === 'bar' ? (
-            <BarChart chartId={chartId} statusLabel={statusLabel} data={data} series={series} />
+            <BarChart
+              chartId={chartId}
+              statusLabel={statusLabel}
+              data={data}
+              series={visibleSeries}
+            />
           ) : (
             <LineAreaChart
               chartId={chartId}
               statusLabel={statusLabel}
               data={data}
               filled={chartType === 'area'}
-              series={series}
+              series={visibleSeries}
             />
           )
         ) : (
           <EmptyPanel
-            message={`No ${statusLabel.toLowerCase()} appointment trend data is available yet.`}
+            message={`No selected ${statusLabel.toLowerCase()} appointment trend data is available yet.`}
           />
         )}
       </div>
-      <div className="mt-[10px] flex flex-wrap justify-center gap-[14px]">
-        {series.map((item) => (
-          <LegendDot key={item.key} color={item.color} label={item.label} />
-        ))}
+      <div
+        role="group"
+        aria-label={`${statusLabel} trend series`}
+        className="mt-3 flex flex-wrap items-center justify-center gap-2"
+      >
+        <span className="mr-1 text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+          Display
+        </span>
+        {series.map((item) => {
+          const selected = visibleSeriesKeys.includes(item.key);
+          const isOnlySelection = selected && visibleSeriesKeys.length === 1;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              aria-pressed={selected}
+              disabled={isOnlySelection}
+              title={isOnlySelection ? 'At least one series must remain displayed.' : undefined}
+              onClick={() => toggleSeries(item.key)}
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors disabled:cursor-not-allowed ${
+                selected
+                  ? 'border-slate-300 bg-white text-slate-700 shadow-sm'
+                  : 'border-slate-200 bg-slate-50 text-slate-400 hover:bg-white hover:text-slate-600'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block h-[10px] w-[10px] rounded-[3px]"
+                style={{ background: item.color, opacity: selected ? 1 : 0.28 }}
+              />
+              {item.label}
+            </button>
+          );
+        })}
       </div>
     </section>
   );
@@ -569,6 +622,7 @@ function TrendInteractionLayer({
   chartId,
   statusLabel,
   data,
+  series,
   scale,
   accentColor,
   activeIndex,
@@ -577,6 +631,7 @@ function TrendInteractionLayer({
   chartId: string;
   statusLabel: string;
   data: DoctorAnalyticsPoint[];
+  series: TrendSeries;
   scale: CountScale;
   accentColor: string;
   activeIndex: number | null;
@@ -584,7 +639,8 @@ function TrendInteractionLayer({
 }) {
   const active = activeIndex === null ? null : data[activeIndex];
   const activeX = activeIndex === null ? 50 : periodXPercent(activeIndex, data.length);
-  const activeY = active ? 100 - (active.total / scale.max) * 100 : 50;
+  const activeValue = active ? Math.max(0, ...series.map((item) => active[item.key])) : 0;
+  const activeY = active ? 100 - (activeValue / scale.max) * 100 : 50;
   const placeBelow = activeY < 32;
 
   return (
@@ -592,7 +648,9 @@ function TrendInteractionLayer({
       <div className="absolute inset-0 z-10 flex">
         {data.map((point, index) => {
           const tooltipId = `${chartId}-tooltip-${point.period_start}`;
-          const description = `${point.label}: Total ${point.total}, New ${point.new_patients}, Follow-up ${point.follow_ups}`;
+          const description = `${point.label}: ${series
+            .map((item) => `${item.label} ${point[item.key]}`)
+            .join(', ')}`;
           return (
             <button
               key={point.period_start}
@@ -644,12 +702,12 @@ function TrendInteractionLayer({
           >
             <p className="mb-1 font-extrabold">{active.label}</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-slate-200">
-              <span>Total</span>
-              <strong className="text-right text-white">{active.total}</strong>
-              <span>New</span>
-              <strong className="text-right text-white">{active.new_patients}</strong>
-              <span>Follow-up</span>
-              <strong className="text-right text-white">{active.follow_ups}</strong>
+              {series.map((item) => (
+                <span key={item.key} className="contents">
+                  <span>{item.label}</span>
+                  <strong className="text-right text-white">{active[item.key]}</strong>
+                </span>
+              ))}
             </div>
           </div>
         </>
@@ -661,15 +719,17 @@ function TrendInteractionLayer({
 function TrendAccessibleSummary({
   data,
   statusLabel,
+  series,
 }: {
   data: DoctorAnalyticsPoint[];
   statusLabel: string;
+  series: TrendSeries;
 }) {
   return (
     <ul className="sr-only" aria-label={`${statusLabel} appointment trend values`}>
       {data.map((point) => (
         <li key={point.period_start}>
-          {point.label}: Total {point.total}, New {point.new_patients}, Follow-up {point.follow_ups}
+          {point.label}: {series.map((item) => `${item.label} ${point[item.key]}`).join(', ')}
         </li>
       ))}
     </ul>
@@ -691,7 +751,7 @@ function BarChart({
   const scale = trendScale(data, series);
   const accentColor = series[0]?.color ?? '#0f766e';
 
-  useEffect(() => setActiveIndex(null), [data]);
+  useEffect(() => setActiveIndex(null), [data, series]);
 
   return (
     <>
@@ -729,13 +789,14 @@ function BarChart({
           chartId={chartId}
           statusLabel={statusLabel}
           data={data}
+          series={series}
           scale={scale}
           accentColor={accentColor}
           activeIndex={activeIndex}
           setActiveIndex={setActiveIndex}
         />
       </CountChartFrame>
-      <TrendAccessibleSummary data={data} statusLabel={statusLabel} />
+      <TrendAccessibleSummary data={data} statusLabel={statusLabel} series={series} />
     </>
   );
 }
@@ -768,7 +829,7 @@ function LineAreaChart({
   const totalPoints = seriesPoints[0]?.points ?? [];
   const totalLine = totalPoints.map((point) => `${point.x},${point.y}`).join(' ');
 
-  useEffect(() => setActiveIndex(null), [data, filled]);
+  useEffect(() => setActiveIndex(null), [data, filled, series]);
 
   return (
     <>
@@ -826,26 +887,15 @@ function LineAreaChart({
           chartId={chartId}
           statusLabel={statusLabel}
           data={data}
+          series={series}
           scale={scale}
           accentColor={accentColor}
           activeIndex={activeIndex}
           setActiveIndex={setActiveIndex}
         />
       </CountChartFrame>
-      <TrendAccessibleSummary data={data} statusLabel={statusLabel} />
+      <TrendAccessibleSummary data={data} statusLabel={statusLabel} series={series} />
     </>
-  );
-}
-
-function LegendDot({ color, label }: { color: string; label: string }) {
-  return (
-    <span className="flex items-center gap-1.5 text-xs text-slate-600">
-      <span
-        className="inline-block h-[10px] w-[10px] rounded-[3px]"
-        style={{ background: color }}
-      />
-      {label}
-    </span>
   );
 }
 

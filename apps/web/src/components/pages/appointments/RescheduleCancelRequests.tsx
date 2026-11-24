@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { latestAppointmentActivities } from '@/lib/appointment-filters';
@@ -79,7 +81,9 @@ export function RescheduleCancelRequests({
           <div className="space-y-4">
             {Object.entries(groupedRequests).map(([doctorId, group]) => (
               <div key={doctorId} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <h5 className="mb-3 text-sm font-bold text-slate-700">{group.doctorName}</h5>
+                <h5 className="mb-3 text-sm font-bold text-slate-700">
+                  {formatDoctorName(group.doctorName)}
+                </h5>
                 <div className="space-y-3">
                   {group.requests.map((request) => (
                     <RequestCard
@@ -98,7 +102,9 @@ export function RescheduleCancelRequests({
         </section>
       ) : (
         <p className="mb-5 text-sm text-slate-500">
-          {dateLabel ? `No pending requests for appointments on ${dateLabel}.` : 'No pending requests'}
+          {dateLabel
+            ? `No pending requests for appointments on ${dateLabel}.`
+            : 'No pending requests'}
         </p>
       )}
 
@@ -170,7 +176,7 @@ function ActivityCard({
             <p className="mt-0.5 text-sm text-slate-600">{activity.patientPhone}</p>
           ) : null}
           <p className="mt-1 text-sm text-slate-700">
-            {activity.doctorName} · {activity.serviceName}
+            {formatDoctorName(activity.doctorName)} · {activity.serviceName}
           </p>
           {activity.reasonForVisit ? (
             <p className="mt-1 text-sm text-slate-600">{activity.reasonForVisit}</p>
@@ -285,7 +291,7 @@ function RequestCard({
             onSave={(patientName) => onEditPatientName(request.appointmentId, patientName)}
           />
           <p className="text-sm text-slate-600">
-            {request.doctorName} · {request.serviceName}
+            {formatDoctorName(request.doctorName)} · {request.serviceName}
           </p>
           <p className="mt-1 text-sm text-slate-700">{request.reason}</p>
         </div>

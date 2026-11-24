@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -404,7 +406,7 @@ export function HolidaySetup() {
       return 'Whole clinic';
     }
     const names = normalizeDoctorIds(holiday.doctorIds)
-      .map((doctorId) => doctorNameById.get(doctorId) ?? 'Unknown doctor')
+      .map((doctorId) => formatDoctorName(doctorNameById.get(doctorId), 'Unknown doctor'))
       .join(', ');
     return names ? `Doctors: ${names}` : 'Doctors: none selected';
   };
@@ -621,7 +623,7 @@ export function HolidaySetup() {
                               checked={holiday.doctorIds.includes(doctor.id)}
                               onChange={() => toggleDoctorSelection(holiday.id, doctor.id)}
                             />
-                            {doctor.name}
+                            {formatDoctorName(doctor.name)}
                           </label>
                         ))}
                       </div>

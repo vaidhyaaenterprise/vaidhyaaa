@@ -166,7 +166,7 @@ describe('database-backed doctor dashboard', () => {
     await settledQueue();
     fireEvent.click(screen.getByText('Arun Kumar'));
     expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip temporarily' }));
     expect(recordDoctorPortalEvent).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Start Consultation/ }));
     fireEvent.change(screen.getByLabelText('Findings / Notes'), {
@@ -247,6 +247,56 @@ describe('database-backed doctor dashboard', () => {
       expect.any(AbortSignal),
       '2026-11-17',
     );
+  });
+  it('enables Start Consultation only while viewing the appointment date on the clinic current day', async () => {
+    vi.mocked(fetchAppointments).mockImplementation(async (_clinicId, _statuses, _signal, date) => {
+      if (date === '2026-11-17') {
+        return [
+          appointment({
+            id: 'future-appointment',
+            patient_name: 'Future Day Patient',
+            appointment_start: '2026-11-17 15:30:00',
+            appointment_end: '2026-11-17 16:00:00',
+          }),
+        ];
+      }
+      if (date === '2026-11-15') {
+        return [
+          appointment({
+            id: 'past-appointment',
+            patient_name: 'Past Day Patient',
+            appointment_start: '2026-11-15 11:00:00',
+            appointment_end: '2026-11-15 11:30:00',
+          }),
+        ];
+      }
+      return [appointment({ patient_name: 'Today Patient' })];
+    });
+
+    render(<TodayQueue />);
+    await settledQueue();
+
+    expect(await screen.findByText('Today Patient')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Start Consultation/ })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText(/Appointment date/i), {
+      target: { value: '2026-11-17' },
+    });
+    expect(await screen.findByText('Future Day Patient')).toBeInTheDocument();
+    const futureAction = screen.getByRole('button', { name: /Start Consultation/ });
+    expect(futureAction).toBeDisabled();
+    fireEvent.click(futureAction);
+    expect(screen.queryByText('Current Consultation')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Appointment date/i), {
+      target: { value: '2026-11-15' },
+    });
+    expect(await screen.findByText('Past Day Patient')).toBeInTheDocument();
+    const pastAction = screen.getByRole('button', { name: /Start Consultation/ });
+    expect(pastAction).toBeDisabled();
+    fireEvent.click(pastAction);
+    expect(screen.queryByText('Current Consultation')).not.toBeInTheDocument();
+    expect(markAppointmentVisited).not.toHaveBeenCalled();
   });
   it('uses the saved holiday instead of inventing working shifts', async () => {
     vi.mocked(fetchHolidays).mockResolvedValue([

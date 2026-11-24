@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
@@ -98,7 +100,7 @@ function AppointmentActionCard({
         <div>
           <p className="text-sm font-bold text-slate-900">{appointment.patientName}</p>
           <p className="mt-0.5 text-xs text-slate-600">
-            {appointment.doctorName} ·{' '}
+            {formatDoctorName(appointment.doctorName)} ·{' '}
             <span className="font-semibold">{formatTime(appointment.appointmentTime)}</span>
             {appointment.appointmentDate ? ` · ${formatDate(appointment.appointmentDate)}` : ''}
           </p>
@@ -141,7 +143,7 @@ function MissedAppointmentListItem({ appointment }: { appointment: Appointment }
       <div>
         <p className="text-sm font-bold text-slate-900">{appointment.patientName}</p>
         <p className="mt-0.5 text-xs text-slate-600">
-          {appointment.doctorName} ·{' '}
+          {formatDoctorName(appointment.doctorName)} ·{' '}
           <span className="font-semibold">{formatTime(appointment.appointmentTime)}</span>
           {appointment.appointmentDate ? ` · ${formatDate(appointment.appointmentDate)}` : ''}
         </p>
@@ -182,7 +184,7 @@ function TodayBookingListItem({
           <p className="mt-0.5 break-all text-xs text-slate-500">{appointment.patientPhone}</p>
         ) : null}
         <p className="mt-1 break-words text-xs text-slate-600">
-          {appointment.doctorName} · {appointment.serviceName}
+          {formatDoctorName(appointment.doctorName)} · {appointment.serviceName}
         </p>
         <p className="mt-0.5 break-words text-xs text-slate-600">
           Appointment: {formatDate(appointment.appointmentDate)} at{' '}
@@ -713,7 +715,9 @@ export function HomePageContent() {
                           <p className="text-sm font-semibold text-slate-900">
                             {appointment.patientName}
                           </p>
-                          <p className="text-xs text-slate-500">{appointment.doctorName}</p>
+                          <p className="text-xs text-slate-500">
+                            {formatDoctorName(appointment.doctorName)}
+                          </p>
                         </div>
                         <span className="text-sm font-bold text-slate-900">
                           {formatTime(appointment.appointmentTime)}

@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -118,7 +120,8 @@ export function DeleteUserLoginModal({
           Delete this login?
         </h2>
         <p id={descriptionId} className="mt-2 text-sm leading-6 text-slate-600">
-          Access for <strong>{name}</strong> ({username}) will be revoked. The{' '}
+          Access for <strong>{role === 'doctor' ? formatDoctorName(name) : name}</strong> (
+          {username}) will be revoked. The{' '}
           {role === 'doctor'
             ? 'doctor profile, appointments, and clinical history'
             : 'clinic records'}{' '}

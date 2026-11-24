@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppointmentAdminService } from '../src/modules/appointment/appointment-admin.service';
 
@@ -6,7 +6,10 @@ function installPrivateDependency(target: object, name: string, value: unknown):
   Object.defineProperty(target, name, { value });
 }
 
-function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
+function createHarness(
+  status: 'confirmed' | 'visited' = 'confirmed',
+  appointmentStart = '2026-11-21 09:30:00',
+) {
   const tx = { transaction: true };
   const appointment = {
     id: 'appointment-1',
@@ -16,7 +19,7 @@ function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
     patientPhone: '+91 98765 43210',
     doctorId: 'doctor-1',
     clinicServiceId: 'service-1',
-    appointmentStart: '2026-11-21 09:30:00',
+    appointmentStart,
     status,
   };
   const patient = { id: 'patient-1' };
@@ -32,6 +35,7 @@ function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
     insertVisit: vi.fn().mockResolvedValue([patientVisit]),
   };
   const slots = {
+    findClinicTimezone: vi.fn().mockResolvedValue([{ timezone: 'Asia/Kolkata' }]),
     updateAppointmentStatus: vi.fn().mockResolvedValue([updatedAppointment]),
   };
   const doctorActivity = { insert: vi.fn().mockResolvedValue([{ id: 'activity-1' }]) };
@@ -40,7 +44,12 @@ function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
   );
   const service = Object.create(AppointmentAdminService.prototype) as AppointmentAdminService;
 
-  installPrivateDependency(service, 'repos', { appointmentLifecycle, patients, slots, doctorActivity });
+  installPrivateDependency(service, 'repos', {
+    appointmentLifecycle,
+    patients,
+    slots,
+    doctorActivity,
+  });
   installPrivateDependency(service, 'dbService', { withTransaction });
 
   return {
@@ -59,36 +68,70 @@ function createHarness(status: 'confirmed' | 'visited' = 'confirmed') {
 }
 
 describe('AppointmentAdminService.markVisited', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-21T10:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('includes the doctor activity in the visit transaction without duplicating clinical notes', async () => {
     const h = createHarness();
     await h.service.markVisited({
-      clinicId: 'clinic-1', appointmentId: 'appointment-1', visitReason: 'Private reason',
-      diagnosis: 'Private diagnosis', actorUserId: 'doctor-user-1', actorClinicRole: 'doctor', actorDoctorId: 'doctor-1',
+      clinicId: 'clinic-1',
+      appointmentId: 'appointment-1',
+      visitReason: 'Private reason',
+      diagnosis: 'Private diagnosis',
+      actorUserId: 'doctor-user-1',
+      actorClinicRole: 'doctor',
+      actorDoctorId: 'doctor-1',
     });
-    expect(h.doctorActivity.insert).toHaveBeenCalledWith({
-      clinicId: 'clinic-1', doctorId: 'doctor-1', actorUserId: 'doctor-user-1',
-      action: 'appointment_visited', source: 'automatic', targetType: 'appointment', targetId: 'appointment-1',
-      summary: 'Marked an appointment as visited for Patient One (2026-11-21, 09:30).',
-    }, h.tx);
+    expect(h.doctorActivity.insert).toHaveBeenCalledWith(
+      {
+        clinicId: 'clinic-1',
+        doctorId: 'doctor-1',
+        actorUserId: 'doctor-user-1',
+        action: 'appointment_visited',
+        source: 'automatic',
+        targetType: 'appointment',
+        targetId: 'appointment-1',
+        summary: 'Marked an appointment as visited for Patient One (2026-11-21, 09:30).',
+      },
+      h.tx,
+    );
     expect(JSON.stringify(h.doctorActivity.insert.mock.calls)).not.toContain('Private');
   });
 
   it('rejects the visit transaction if recording the doctor activity fails', async () => {
     const h = createHarness();
     h.doctorActivity.insert.mockRejectedValueOnce(new Error('Activity write failed'));
-    await expect(h.service.markVisited({
-      clinicId: 'clinic-1', appointmentId: 'appointment-1', visitReason: 'Consultation',
-      actorUserId: 'doctor-user-1', actorClinicRole: 'doctor', actorDoctorId: 'doctor-1',
-    })).rejects.toThrow('Activity write failed');
+    await expect(
+      h.service.markVisited({
+        clinicId: 'clinic-1',
+        appointmentId: 'appointment-1',
+        visitReason: 'Consultation',
+        actorUserId: 'doctor-user-1',
+        actorClinicRole: 'doctor',
+        actorDoctorId: 'doctor-1',
+      }),
+    ).rejects.toThrow('Activity write failed');
     expect(h.withTransaction).toHaveBeenCalledOnce();
   });
 
   it('rechecks doctor ownership under the appointment lock before recording a visit or activity', async () => {
     const h = createHarness();
-    await expect(h.service.markVisited({
-      clinicId: 'clinic-1', appointmentId: 'appointment-1', visitReason: 'Consultation',
-      actorUserId: 'doctor-user-2', actorClinicRole: 'doctor', actorDoctorId: 'doctor-2',
-    })).rejects.toMatchObject({ code: 'DOCTOR_NOT_OWNER' });
+    await expect(
+      h.service.markVisited({
+        clinicId: 'clinic-1',
+        appointmentId: 'appointment-1',
+        visitReason: 'Consultation',
+        actorUserId: 'doctor-user-2',
+        actorClinicRole: 'doctor',
+        actorDoctorId: 'doctor-2',
+      }),
+    ).rejects.toMatchObject({ code: 'DOCTOR_NOT_OWNER' });
     expect(h.slots.updateAppointmentStatus).not.toHaveBeenCalled();
     expect(h.doctorActivity.insert).not.toHaveBeenCalled();
   });
@@ -115,6 +158,7 @@ describe('AppointmentAdminService.markVisited', () => {
       'appointment-1',
       harness.tx,
     );
+    expect(harness.slots.findClinicTimezone).toHaveBeenCalledWith('clinic-1', harness.tx);
     expect(harness.patients.upsertByPhone).toHaveBeenCalledWith(
       {
         clinicId: 'clinic-1',
@@ -157,6 +201,68 @@ describe('AppointmentAdminService.markVisited', () => {
       }),
       harness.tx,
     );
+  });
+
+  it.each([
+    ['past', '2026-11-20 09:30:00'],
+    ['future', '2026-11-22 09:30:00'],
+  ])(
+    'rejects a confirmed %s appointment before creating any visit data',
+    async (_datePosition, appointmentStart) => {
+      const harness = createHarness('confirmed', appointmentStart);
+
+      await expect(
+        harness.service.markVisited({
+          clinicId: 'clinic-1',
+          appointmentId: 'appointment-1',
+          visitReason: 'Must not be recorded',
+          actorUserId: 'admin-1',
+          actorClinicRole: 'clinic_admin',
+        }),
+      ).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+        message: 'Appointments can be marked visited only on their scheduled date.',
+        details: {
+          appointment_date: appointmentStart.slice(0, 10),
+          clinic_today: '2026-11-21',
+          timezone: 'Asia/Kolkata',
+        },
+      });
+
+      expect(harness.appointmentLifecycle.findAppointmentByIdForUpdate).toHaveBeenCalledWith(
+        'clinic-1',
+        'appointment-1',
+        harness.tx,
+      );
+      expect(harness.slots.findClinicTimezone).toHaveBeenCalledWith('clinic-1', harness.tx);
+      expect(harness.patients.findVisitByAppointmentId).not.toHaveBeenCalled();
+      expect(harness.patients.upsertByPhone).not.toHaveBeenCalled();
+      expect(harness.patients.insertVisit).not.toHaveBeenCalled();
+      expect(harness.slots.updateAppointmentStatus).not.toHaveBeenCalled();
+      expect(harness.appointmentLifecycle.insertAppointmentEvent).not.toHaveBeenCalled();
+      expect(harness.doctorActivity.insert).not.toHaveBeenCalled();
+    },
+  );
+
+  it('uses the clinic timezone when UTC and the clinic are on different dates', async () => {
+    vi.setSystemTime(new Date('2026-11-21T20:00:00.000Z'));
+    const harness = createHarness('confirmed', '2026-11-22 00:15:00');
+
+    await expect(
+      harness.service.markVisited({
+        clinicId: 'clinic-1',
+        appointmentId: 'appointment-1',
+        visitReason: 'Clinic-local same-day visit',
+        actorUserId: 'admin-1',
+        actorClinicRole: 'clinic_admin',
+      }),
+    ).resolves.toEqual({
+      appointment: harness.updatedAppointment,
+      patient_visit: harness.patientVisit,
+    });
+
+    expect(harness.slots.findClinicTimezone).toHaveBeenCalledWith('clinic-1', harness.tx);
+    expect(harness.slots.updateAppointmentStatus).toHaveBeenCalledOnce();
   });
 
   it('reuses a retained clinical visit after re-confirmation and preserves its original notes', async () => {

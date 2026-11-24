@@ -13,7 +13,7 @@ const appointment: Appointment = {
   patientName: 'Old Patient Name',
   patientPhone: '9876543210',
   doctorId: 'doctor-1',
-  doctorName: 'Dr One',
+  doctorName: 'Merp',
   serviceId: 'service-1',
   serviceName: 'General Consultation',
   appointmentDate: '2026-10-15',
@@ -32,6 +32,18 @@ afterEach(() => {
 });
 
 describe('AppointmentCard admin actions', () => {
+  it('identifies the selected appointment when opening patient history', () => {
+    const onViewHistory = vi.fn();
+    render(
+      <AppointmentCard
+        appointment={{ ...appointment, hasHistory: true }}
+        onViewHistory={onViewHistory}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'View patient history →' }));
+    expect(onViewHistory).toHaveBeenCalledWith('9876543210', 'appointment-1');
+  });
+
   it('edits only the patient name and omits the timing-policy sentence', async () => {
     const onEditPatientName = vi.fn().mockResolvedValue(undefined);
 
@@ -44,6 +56,9 @@ describe('AppointmentCard admin actions', () => {
       />,
     );
 
+    expect(screen.getByText('Dr. Merp')).toBeInTheDocument();
+    expect(appointment.doctorName).toBe('Merp');
+    expect(screen.getByText('Old Patient Name')).toBeInTheDocument();
     expect(screen.queryByText(/Edit available within/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit patient name for Old Patient Name' }));
     const nameInput = screen.getByRole('textbox', { name: 'Patient name' });

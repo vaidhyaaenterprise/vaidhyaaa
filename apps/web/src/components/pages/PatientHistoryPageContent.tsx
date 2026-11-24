@@ -4,7 +4,13 @@ import { DoctorPatientHistory } from '@/components/doctor/DoctorPatientHistory';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { PageHeader } from '@/components/layout/PageHeader';
 
-export function PatientHistoryPageContent() {
+import type { PatientHistoryLookup } from '@/lib/patient-history-navigation';
+
+export function PatientHistoryPageContent({
+  initialLookup,
+}: {
+  initialLookup?: PatientHistoryLookup | undefined;
+}) {
   const { effectiveRole } = useAuth();
 
   if (effectiveRole !== 'admin') {
@@ -18,5 +24,5 @@ export function PatientHistoryPageContent() {
     );
   }
 
-  return <DoctorPatientHistory />;
+  return <DoctorPatientHistory {...(initialLookup ? { initialLookup } : {})} />;
 }

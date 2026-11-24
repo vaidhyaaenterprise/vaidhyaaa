@@ -19,6 +19,7 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { computeDoctorDayAvailability } from '@/lib/doctor-dashboard';
 import { getClinicDate } from '@/lib/home-dashboard';
+import { formatDoctorName } from '@/lib/doctor-name';
 import type { Patient, PatientVisitHistory } from './doctor-data';
 import { useDoctorNav } from './DoctorLayout';
 
@@ -419,6 +420,10 @@ export function TodayQueue() {
 
   const startConsultation = useCallback(
     (id: string) => {
+      if (!isViewingToday) {
+        showToast('Consultations can only be started on the appointment date.');
+        return;
+      }
       setPatients((prev) =>
         prev.map((p) => {
           if (p.id === id) return { ...p, status: 'in-progress' as const };
@@ -429,7 +434,7 @@ export function TodayQueue() {
       setSelectedId(id);
       showToast('Consultation started.');
     },
-    [showToast],
+    [isViewingToday, showToast],
   );
 
   const skipPatient = useCallback(
@@ -467,6 +472,10 @@ export function TodayQueue() {
 
   const markVisited = useCallback(
     async (id: string) => {
+      if (!isViewingToday) {
+        showToast('Visits can only be completed on the appointment date.');
+        return;
+      }
       if (!clinicId) {
         showToast('Clinic context missing. Please re-login.');
         return;
@@ -547,7 +556,7 @@ export function TodayQueue() {
         }
       }
     },
-    [clinicId, context, patients, showToast],
+    [clinicId, context, isViewingToday, patients, showToast],
   );
 
   function selectDate(date: string) {
@@ -736,6 +745,7 @@ export function TodayQueue() {
                 color="text-blue-700"
                 patients={[inProgress]}
                 selectedId={selectedId}
+                canStartConsultation={isViewingToday}
                 onSelect={selectPatient}
                 onStart={startConsultation}
                 onSkip={skipPatient}
@@ -748,6 +758,7 @@ export function TodayQueue() {
                 color="text-amber-600"
                 patients={waiting}
                 selectedId={selectedId}
+                canStartConsultation={isViewingToday}
                 onSelect={selectPatient}
                 onStart={startConsultation}
                 onSkip={skipPatient}
@@ -760,6 +771,7 @@ export function TodayQueue() {
                 color="text-green-600"
                 patients={visited}
                 selectedId={selectedId}
+                canStartConsultation={isViewingToday}
                 onSelect={selectPatient}
                 onStart={startConsultation}
                 onSkip={skipPatient}
@@ -772,6 +784,7 @@ export function TodayQueue() {
                 color="text-slate-500"
                 patients={skipped}
                 selectedId={selectedId}
+                canStartConsultation={isViewingToday}
                 onSelect={selectPatient}
                 onStart={startConsultation}
                 onSkip={skipPatient}
@@ -793,6 +806,7 @@ export function TodayQueue() {
               onSaveDraft={saveDraft}
               onMarkVisited={markVisited}
               isMarkingVisited={markingVisitedId === currentConsult.id}
+              canCompleteVisit={isViewingToday}
               onShowHistory={(entry) => setHistoryModal({ patient: currentConsult, entry })}
             />
           )}
@@ -841,7 +855,9 @@ export function TodayQueue() {
                 <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
                   Doctor
                 </span>
-                <p className="text-sm font-bold text-slate-900">{historyModal.entry.doctor}</p>
+                <p className="text-sm font-bold text-slate-900">
+                  {formatDoctorName(historyModal.entry.doctor)}
+                </p>
               </div>
             </div>
           </div>
@@ -900,7 +916,9 @@ export function TodayQueue() {
                 <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
                   Doctor / Service
                 </span>
-                <p className="text-sm font-bold text-slate-900">{visitedDetailsModal.doctorName}</p>
+                <p className="text-sm font-bold text-slate-900">
+                  {formatDoctorName(visitedDetailsModal.doctorName)}
+                </p>
                 <p className="mt-0.5 text-xs text-slate-500">{visitedDetailsModal.serviceName}</p>
               </div>
             </div>
@@ -961,6 +979,7 @@ type PatientGroupProps = {
   color: string;
   patients: QueuePatient[];
   selectedId: string | null;
+  canStartConsultation: boolean;
   onSelect: (id: string) => void;
   onStart: (id: string) => void;
   onSkip: (id: string) => void;
@@ -972,6 +991,7 @@ function PatientGroup({
   color,
   patients,
   selectedId,
+  canStartConsultation,
   onSelect,
   onStart,
   onSkip,
@@ -987,6 +1007,7 @@ function PatientGroup({
             key={patient.id}
             patient={patient}
             selected={selectedId === patient.id}
+            canStartConsultation={canStartConsultation}
             onSelect={onSelect}
             onStart={onStart}
             onSkip={onSkip}
@@ -1000,12 +1021,20 @@ function PatientGroup({
 type PatientCardProps = {
   patient: QueuePatient;
   selected: boolean;
+  canStartConsultation: boolean;
   onSelect: (id: string) => void;
   onStart: (id: string) => void;
   onSkip: (id: string) => void;
 };
 
-function PatientCard({ patient, selected, onSelect, onStart, onSkip }: PatientCardProps) {
+function PatientCard({
+  patient,
+  selected,
+  canStartConsultation,
+  onSelect,
+  onStart,
+  onSkip,
+}: PatientCardProps) {
   return (
     <article
       className={`cursor-pointer rounded-[18px] border p-[14px] transition-all ${
@@ -1042,8 +1071,15 @@ function PatientCard({ patient, selected, onSelect, onStart, onSkip }: PatientCa
       {patient.status !== 'in-progress' && patient.status !== 'visited' && (
         <div className="mt-[10px] flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
           <button
+            type="button"
             onClick={() => onStart(patient.id)}
-            className="rounded-[11px] border border-blue-200 bg-blue-50 px-[11px] py-[7px] text-xs font-extrabold text-blue-700 hover:bg-blue-100"
+            disabled={!canStartConsultation}
+            title={
+              canStartConsultation
+                ? undefined
+                : 'Start Consultation is available only on the appointment date.'
+            }
+            className="rounded-[11px] border border-blue-200 bg-blue-50 px-[11px] py-[7px] text-xs font-extrabold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:hover:bg-slate-100"
           >
             › Start Consultation
           </button>
@@ -1052,7 +1088,7 @@ function PatientCard({ patient, selected, onSelect, onStart, onSkip }: PatientCa
               onClick={() => onSkip(patient.id)}
               className="rounded-[11px] border border-amber-200 bg-amber-50 px-[11px] py-[7px] text-xs font-extrabold text-amber-700 hover:bg-amber-100"
             >
-              Skip
+              Skip temporarily
             </button>
           )}
         </div>
@@ -1080,6 +1116,7 @@ type ConsultationPanelProps = {
   onSaveDraft: (id: string) => void;
   onMarkVisited: (id: string) => void;
   isMarkingVisited: boolean;
+  canCompleteVisit: boolean;
   onShowHistory: (entry: PatientVisitHistory) => void;
 };
 
@@ -1088,6 +1125,7 @@ function ConsultationPanel({
   onSaveDraft,
   onMarkVisited,
   isMarkingVisited,
+  canCompleteVisit,
   onShowHistory,
 }: ConsultationPanelProps) {
   return (
@@ -1134,7 +1172,9 @@ function ConsultationPanel({
                   <p className="text-[13px] font-bold text-slate-900">{h.date}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{h.reason}</p>
                   <p className="mt-0.5 text-xs font-bold text-teal-700">Dx: {h.diagnosis}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">by {h.doctor}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    by {formatDoctorName(h.doctor)}
+                  </p>
                 </button>
               ))}
             </div>
@@ -1206,7 +1246,12 @@ function ConsultationPanel({
             </button>
             <button
               onClick={() => onMarkVisited(patient.id)}
-              disabled={isMarkingVisited}
+              disabled={isMarkingVisited || !canCompleteVisit}
+              title={
+                canCompleteVisit
+                  ? undefined
+                  : 'Mark as Visited is available only on the appointment date.'
+              }
               className="flex-1 rounded-[13px] bg-teal-700 px-4 py-[10px] text-[13px] font-extrabold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isMarkingVisited ? 'Saving...' : '✓ Mark as Visited'}

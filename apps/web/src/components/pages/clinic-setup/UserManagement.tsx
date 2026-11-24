@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -11,10 +13,7 @@ import {
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { ApiRequestError } from '@/lib/api/client';
-import {
-  fetchDoctors,
-  type DoctorApiRow,
-} from '@/lib/api/clinic-clinical';
+import { fetchDoctors, type DoctorApiRow } from '@/lib/api/clinic-clinical';
 import {
   createClinicUserLogin,
   deleteClinicUserLogin,
@@ -433,7 +432,9 @@ export function UserManagement() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-bold text-slate-900">{user.name}</p>
+                      <p className="truncate text-sm font-bold text-slate-900">
+                        {user.role === 'doctor' ? formatDoctorName(user.name) : user.name}
+                      </p>
                       {isCurrentUser ? (
                         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-slate-600">
                           You
@@ -478,7 +479,7 @@ export function UserManagement() {
                 <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                   <button
                     type="button"
-                    aria-label={`Edit credentials for ${user.username ?? user.name}`}
+                    aria-label={`Edit credentials for ${user.username ?? (user.role === 'doctor' ? formatDoctorName(user.name) : user.name)}`}
                     disabled={userManagementBusy}
                     onClick={() =>
                       setCredentialModal({
@@ -501,7 +502,7 @@ export function UserManagement() {
                   </button>
                   <button
                     type="button"
-                    aria-label={`${user.membershipActive ? 'Pause' : 'Restore'} access for ${user.username ?? user.name}`}
+                    aria-label={`${user.membershipActive ? 'Pause' : 'Restore'} access for ${user.username ?? (user.role === 'doctor' ? formatDoctorName(user.name) : user.name)}`}
                     onClick={() => void toggleUserActive(user)}
                     disabled={
                       userManagementBusy ||
@@ -527,7 +528,7 @@ export function UserManagement() {
                   </button>
                   <button
                     type="button"
-                    aria-label={`Delete login for ${user.username ?? user.name}`}
+                    aria-label={`Delete login for ${user.username ?? (user.role === 'doctor' ? formatDoctorName(user.name) : user.name)}`}
                     onClick={() => setDeleteTarget(user)}
                     disabled={protectsAccess || userManagementBusy}
                     title={
