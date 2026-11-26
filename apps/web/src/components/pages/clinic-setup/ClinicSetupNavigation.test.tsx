@@ -68,6 +68,15 @@ vi.mock('@/components/auth/AuthProvider', () => ({
   }),
 }));
 
+vi.mock('@/hooks/useClinicSetupStatus', () => ({
+  useClinicSetupStatus: () => ({
+    status: 'ready',
+    data: { complete: true, completedCount: 4, steps: [] },
+    error: null,
+    refresh: vi.fn(),
+  }),
+}));
+
 vi.mock('@/hooks/useActiveClinicId', () => ({
   useActiveClinicId: () => activeClinicId,
 }));

@@ -295,6 +295,30 @@ export class AppointmentLifecycleRepository {
     return this.db.insert(callbackRequests).values(values).returning();
   }
 
+  findCallbackRequestById(clinicId: string, callbackRequestId: string) {
+    return this.db
+      .select()
+      .from(callbackRequests)
+      .where(
+        and(eq(callbackRequests.clinicId, clinicId), eq(callbackRequests.id, callbackRequestId)),
+      )
+      .limit(1);
+  }
+
+  completePendingCallbackRequest(clinicId: string, callbackRequestId: string) {
+    return this.db
+      .update(callbackRequests)
+      .set({ status: 'completed', updatedAt: new Date() })
+      .where(
+        and(
+          eq(callbackRequests.clinicId, clinicId),
+          eq(callbackRequests.id, callbackRequestId),
+          eq(callbackRequests.status, 'pending'),
+        ),
+      )
+      .returning();
+  }
+
   insertEmergencyIncident(values: typeof emergencyIncidents.$inferInsert) {
     return this.db.insert(emergencyIncidents).values(values).returning();
   }

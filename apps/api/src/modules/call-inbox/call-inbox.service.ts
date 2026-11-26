@@ -10,9 +10,6 @@ import {
 import { DATABASE_CONNECTION } from '../database/database.module';
 
 type RepositoryCall = Awaited<ReturnType<Repositories['callInbox']['listCalls']>>[number];
-type RepositoryInquiry = Awaited<
-  ReturnType<Repositories['callInbox']['listVoiceInquiryMessages']>
->[number];
 
 type CallInboxItem = {
   id: string;
@@ -73,60 +70,13 @@ const RAW_OUTCOME_ALIASES: Readonly<Record<string, CallInboxOutcome>> = {
   emergency_case: 'emergency',
 };
 
-// Some legacy Sarvam integrations recorded the business outcome on `calls`
-// without sending the conversation session or appointment id that was used by
-// the booking tool. Correlate only a nearby call with the same phone and
-// outcome so that the canonical appointment row and its raw call are rendered
-// as one inbox entry instead of two.
-const LEGACY_CALL_CORRELATION_WINDOW_MS = 12 * 60 * 60 * 1_000;
-
 function iso(value: Date | null | undefined): string | null {
   return value?.toISOString() ?? null;
-}
-
-function actionFor(
-  outcome: CallInboxOutcome,
-  sourceStatus?: string | null,
-): CallInboxItem['action_needed'] {
-  if (outcome === 'appointment_booked' && sourceStatus === 'pending_confirmation') {
-    return 'confirmation_needed';
-  }
-  if (
-    (outcome === 'appointment_cancelled' || outcome === 'appointment_rescheduled') &&
-    sourceStatus === 'pending'
-  ) {
-    return 'appointment_action_needed';
-  }
-  if (outcome === 'callback_requested' && sourceStatus === 'pending') {
-    return 'callback_needed';
-  }
-  if (outcome === 'emergency' && sourceStatus === 'alert_created') {
-    return 'emergency_response';
-  }
-  return 'none';
 }
 
 function normalizeRawOutcome(value: string | null): CallInboxOutcome | null {
   if (!value) return null;
   return RAW_OUTCOME_ALIASES[value.trim().toLowerCase()] ?? null;
-}
-
-function normalizePhoneForCorrelation(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const digits = value.replace(/\D/g, '');
-  if (!digits) return null;
-  return digits.length > 10 ? digits.slice(-10) : digits;
-}
-
-function callOccurredAt(call: RepositoryCall): Date {
-  return call.startedAt ?? call.createdAt;
-}
-
-function firstNonBlank(...values: Array<string | null | undefined>): string | null {
-  for (const value of values) {
-    if (value?.trim()) return value;
-  }
-  return null;
 }
 
 function callFields(call: RepositoryCall | undefined) {
@@ -168,271 +118,15 @@ export class CallInboxService {
       to: input.to && input.to < now ? input.to : now,
     };
     if (range.to < range.from) return { items: [], next_cursor: null };
-    const [calls, bookings, actions, callbacks, emergencies, inquiryMessages] = await Promise.all([
-      this.repos.callInbox.listCalls(input.clinicId, range),
-      this.repos.callInbox.listVoiceAppointmentBookings(input.clinicId, range),
-      this.repos.callInbox.listAppointmentCallActions(input.clinicId, range),
-      this.repos.callInbox.listCallbackRequests(input.clinicId, range),
-      this.repos.callInbox.listEmergencyIncidents(input.clinicId, range),
-      this.repos.callInbox.listVoiceInquiryMessages(input.clinicId, range),
-    ]);
-
-    // Calls are ordered newest-first. Keep the newest call for a session when a
-    // provider retries or reconnects under the same conversation session.
-    const callById = new Map(calls.map((call) => [call.id, call]));
-    const callBySession = new Map<string, RepositoryCall>();
-    const callByAppointmentRequest = new Map<string, RepositoryCall>();
-    const callByCallbackRequest = new Map<string, RepositoryCall>();
-    for (const call of calls) {
-      if (call.sessionId && !callBySession.has(call.sessionId)) {
-        callBySession.set(call.sessionId, call);
-      }
-      if (
-        call.createdAppointmentRequestId &&
-        !callByAppointmentRequest.has(call.createdAppointmentRequestId)
-      ) {
-        callByAppointmentRequest.set(call.createdAppointmentRequestId, call);
-      }
-      if (
-        call.createdCallbackRequestId &&
-        !callByCallbackRequest.has(call.createdCallbackRequestId)
-      ) {
-        callByCallbackRequest.set(call.createdCallbackRequestId, call);
-      }
-    }
-    const callFor = (
-      sourceCallId?: string | null,
-      sourceSessionId?: string | null,
-      reverseLinkedCall?: RepositoryCall,
-    ) =>
-      (sourceCallId ? callById.get(sourceCallId) : undefined) ??
-      (sourceSessionId ? callBySession.get(sourceSessionId) : undefined) ??
-      reverseLinkedCall;
-
-    const representedRawCalls = new Set<string>();
-    const representedSessions = new Set<string>();
     const items: CallInboxItem[] = [];
-    const markRepresented = (call: RepositoryCall | undefined, sessionId?: string | null) => {
-      if (call) representedRawCalls.add(call.id);
-      const representedSessionId = sessionId ?? call?.sessionId;
-      if (representedSessionId) representedSessions.add(representedSessionId);
-    };
-    const claimLegacyBookingCall = (booking: (typeof bookings)[number]) => {
-      const bookingPhone = normalizePhoneForCorrelation(booking.patientPhone);
-      if (!bookingPhone) return undefined;
+    const calls = await this.repos.callInbox.listCalls(input.clinicId, range);
 
-      return calls.find((candidate) => {
-        if (representedRawCalls.has(candidate.id)) return false;
-        if (normalizeRawOutcome(candidate.outcome) !== 'appointment_booked') return false;
-        if (normalizePhoneForCorrelation(candidate.patientPhone) !== bookingPhone) return false;
-        if (
-          candidate.createdAppointmentRequestId &&
-          candidate.createdAppointmentRequestId !== booking.id
-        ) {
-          return false;
-        }
-        if (
-          candidate.sessionId &&
-          booking.sourceSessionId &&
-          candidate.sessionId !== booking.sourceSessionId
-        ) {
-          return false;
-        }
-
-        return (
-          Math.abs(callOccurredAt(candidate).getTime() - booking.createdAt.getTime()) <=
-          LEGACY_CALL_CORRELATION_WINDOW_MS
-        );
-      });
-    };
-
-    for (const booking of bookings) {
-      const directlyLinkedCall = callFor(
-        null,
-        booking.sourceSessionId,
-        callByAppointmentRequest.get(booking.id),
-      );
-      const legacyCall = directlyLinkedCall ? undefined : claimLegacyBookingCall(booking);
-      const call = directlyLinkedCall ?? legacyCall;
-      markRepresented(call, booking.sourceSessionId);
-      // A legacy correlation means the raw call timestamp was stored without
-      // a trustworthy source link (and may also carry a missing timezone).
-      // Keep the canonical booking creation time in that case.
-      const occurredAt = legacyCall ? booking.createdAt : (call?.startedAt ?? booking.createdAt);
-      items.push({
-        id: booking.id,
-        clinic_id: booking.clinicId,
-        source_type: 'appointment_request',
-        source_id: booking.id,
-        ...callFields(call),
-        session_id: booking.sourceSessionId ?? call?.sessionId ?? null,
-        patient_phone: booking.patientPhone ?? call?.patientPhone ?? null,
-        patient_name: booking.patientName || call?.patientName || null,
-        patient_id: booking.patientId ?? call?.patientId ?? null,
-        occurred_at: occurredAt.toISOString(),
-        outcome: 'appointment_booked',
-        action_needed: actionFor('appointment_booked', booking.status),
-        summary: firstNonBlank(call?.summary, booking.reasonForVisit),
-        created_appointment_request_id: booking.id,
-        created_callback_request_id: null,
-        created_emergency_incident_id: null,
-        appointment_action_request_id: null,
-        appointment_start: booking.appointmentStart ?? null,
-        source_status: booking.status,
-        created_at: booking.createdAt.toISOString(),
-        updated_at: booking.updatedAt.toISOString(),
-      });
-    }
-
-    for (const action of actions) {
-      const outcome: CallInboxOutcome =
-        action.requestType === 'cancel' ? 'appointment_cancelled' : 'appointment_rescheduled';
-      const call = callFor(action.sourceCallId, action.sourceSessionId);
-      markRepresented(call, action.sourceSessionId);
-      const occurredAt = call?.startedAt ?? action.createdAt;
-      items.push({
-        id: action.id,
-        clinic_id: action.clinicId,
-        source_type: 'appointment_action_request',
-        source_id: action.id,
-        ...callFields(call),
-        session_id: action.sourceSessionId ?? call?.sessionId ?? null,
-        patient_phone: action.patientPhone ?? call?.patientPhone ?? null,
-        patient_name: action.patientName || call?.patientName || null,
-        patient_id: action.patientId ?? call?.patientId ?? null,
-        occurred_at: occurredAt.toISOString(),
-        outcome,
-        action_needed: actionFor(outcome, action.status),
-        summary: firstNonBlank(call?.summary, action.reason, action.reasonForVisit),
-        created_appointment_request_id: action.appointmentId,
-        created_callback_request_id: null,
-        created_emergency_incident_id: null,
-        appointment_action_request_id: action.id,
-        appointment_start: action.appointmentStart ?? null,
-        source_status: action.status,
-        created_at: action.createdAt.toISOString(),
-        updated_at: action.updatedAt.toISOString(),
-      });
-    }
-
-    for (const callback of callbacks) {
-      const call = callFor(
-        callback.sourceCallId,
-        callback.sourceSessionId,
-        callByCallbackRequest.get(callback.id),
-      );
-      markRepresented(call, callback.sourceSessionId);
-      const occurredAt = call?.startedAt ?? callback.createdAt;
-      items.push({
-        id: callback.id,
-        clinic_id: callback.clinicId,
-        source_type: 'callback_request',
-        source_id: callback.id,
-        ...callFields(call),
-        session_id: callback.sourceSessionId ?? call?.sessionId ?? null,
-        patient_phone: callback.patientPhone ?? call?.patientPhone ?? null,
-        patient_name: callback.patientName || call?.patientName || null,
-        patient_id: call?.patientId ?? null,
-        occurred_at: occurredAt.toISOString(),
-        outcome: 'callback_requested',
-        action_needed: actionFor('callback_requested', callback.status),
-        summary: firstNonBlank(call?.summary, callback.reason),
-        created_appointment_request_id: null,
-        created_callback_request_id: callback.id,
-        created_emergency_incident_id: null,
-        appointment_action_request_id: null,
-        appointment_start: null,
-        source_status: callback.status,
-        created_at: callback.createdAt.toISOString(),
-        updated_at: callback.updatedAt.toISOString(),
-      });
-    }
-
-    for (const emergency of emergencies) {
-      const call = callFor(emergency.sourceCallId, emergency.sourceSessionId);
-      markRepresented(call, emergency.sourceSessionId);
-      const occurredAt = call?.startedAt ?? emergency.createdAt;
-      items.push({
-        id: emergency.id,
-        clinic_id: emergency.clinicId,
-        source_type: 'emergency_incident',
-        source_id: emergency.id,
-        ...callFields(call),
-        session_id: emergency.sourceSessionId ?? call?.sessionId ?? null,
-        patient_phone: emergency.patientPhone ?? call?.patientPhone ?? null,
-        patient_name: emergency.patientName || call?.patientName || null,
-        patient_id: call?.patientId ?? null,
-        occurred_at: occurredAt.toISOString(),
-        outcome: 'emergency',
-        action_needed: actionFor('emergency', emergency.status),
-        summary: firstNonBlank(call?.summary, emergency.detectedReason, emergency.messageText),
-        created_appointment_request_id: null,
-        created_callback_request_id: null,
-        created_emergency_incident_id: emergency.id,
-        appointment_action_request_id: null,
-        appointment_start: null,
-        source_status: emergency.status,
-        created_at: emergency.createdAt.toISOString(),
-        updated_at: emergency.updatedAt.toISOString(),
-      });
-    }
-
-    // A clinic enquiry is derived from an explicit information-seeking intent
-    // persisted for a voice session. Generic telephony states (for example,
-    // "completed") are deliberately not treated as enquiries.
-    const inquiryBySession = new Map<string, RepositoryInquiry>();
-    for (const inquiry of inquiryMessages) {
-      if (!inquiryBySession.has(inquiry.sessionId)) {
-        inquiryBySession.set(inquiry.sessionId, inquiry);
-      }
-    }
-    for (const inquiry of inquiryBySession.values()) {
-      if (representedSessions.has(inquiry.sessionId)) continue;
-      const call = callFor(null, inquiry.sessionId);
-      markRepresented(call, inquiry.sessionId);
-      const occurredAt = call?.startedAt ?? inquiry.createdAt;
-      items.push({
-        id: inquiry.id,
-        clinic_id: inquiry.clinicId,
-        source_type: 'conversation_message',
-        source_id: inquiry.id,
-        ...callFields(call),
-        session_id: inquiry.sessionId,
-        patient_phone: inquiry.patientPhone ?? call?.patientPhone ?? null,
-        patient_name: inquiry.patientName ?? call?.patientName ?? null,
-        patient_id: inquiry.patientId ?? call?.patientId ?? null,
-        occurred_at: occurredAt.toISOString(),
-        outcome: 'general_inquiry',
-        action_needed: 'none',
-        summary: firstNonBlank(call?.summary, inquiry.messageText),
-        created_appointment_request_id: null,
-        created_callback_request_id: null,
-        created_emergency_incident_id: null,
-        appointment_action_request_id: null,
-        appointment_start: null,
-        source_status: inquiry.intent,
-        created_at: inquiry.createdAt.toISOString(),
-        updated_at: inquiry.createdAt.toISOString(),
-      });
-    }
-
-    // Backward-compatible fallback for integrations that already record one of
-    // the six business outcomes directly on calls. Transport-only states such
-    // as "answered", "forwarded", and "completed" are never shown as business
-    // outcomes.
-    const emittedRawSessions = new Set<string>();
+    // The call list is a post-call summary feed. Operational records created
+    // during a call (appointments, callbacks, emergencies, and messages) have
+    // their own workflows and must never create additional call-list entries.
     for (const call of calls) {
-      if (
-        representedRawCalls.has(call.id) ||
-        (call.sessionId
-          ? representedSessions.has(call.sessionId) || emittedRawSessions.has(call.sessionId)
-          : false)
-      ) {
-        continue;
-      }
       const outcome = normalizeRawOutcome(call.outcome);
-      if (!outcome) continue;
-      if (call.sessionId) emittedRawSessions.add(call.sessionId);
+      if (!outcome || !call.summary?.trim()) continue;
       const occurredAt = call.startedAt ?? call.createdAt;
       items.push({
         id: call.id,
@@ -445,7 +139,7 @@ export class CallInboxService {
         patient_id: call.patientId,
         occurred_at: occurredAt.toISOString(),
         outcome,
-        action_needed: actionFor(outcome),
+        action_needed: 'none',
         summary: call.summary,
         created_appointment_request_id: call.createdAppointmentRequestId,
         created_callback_request_id: call.createdCallbackRequestId,

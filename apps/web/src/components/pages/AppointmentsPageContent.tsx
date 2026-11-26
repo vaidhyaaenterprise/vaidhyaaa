@@ -1,9 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
+import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
+import { WorkspaceEmptyState } from '@/components/clinic/WorkspaceEmptyState';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PendingAppointments } from '@/components/pages/appointments/PendingAppointments';
 import { ConfirmedAppointments } from '@/components/pages/appointments/ConfirmedAppointments';
@@ -16,6 +19,7 @@ import {
 } from '@/components/pages/appointments/ManualAppointmentModal';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
 import {
   mapActionRequestRow,
   mapAppointmentActivityRow,
@@ -519,6 +523,20 @@ export function AppointmentsPageContent() {
           ? `No pending appointments for ${selectedDateLabel}.`
           : 'No current or upcoming pending appointments';
 
+  const showWelcome =
+    isAdmin &&
+    Boolean(clinicId) &&
+    !loading &&
+    !error &&
+    !selectedDate &&
+    pendingAppointments.length === 0 &&
+    confirmedAppointments.length === 0 &&
+    visitedAppointments.length === 0 &&
+    noShowAppointments.length === 0 &&
+    actionRequests.length === 0 &&
+    appointmentActivities.length === 0;
+  const setup = useClinicSetupStatus(showWelcome);
+
   const handleConfirm = async (id: string) => {
     if (!clinicId) {
       return;
@@ -736,6 +754,34 @@ export function AppointmentsPageContent() {
     }
   };
 
+  const manualAppointmentAction = (
+    <div className="flex max-w-md flex-col items-end gap-2">
+      <button
+        type="button"
+        onClick={() => void handleOpenManualAppointment()}
+        disabled={manualReferenceStatus === 'loading'}
+        className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"
+      >
+        {manualReferenceStatus === 'loading' ? 'Loading booking options…' : 'New appointment'}
+      </button>
+      {manualReferenceError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-end gap-2 text-right text-xs font-semibold text-red-600"
+        >
+          <span>{manualReferenceError}</span>
+          <button
+            type="button"
+            onClick={() => void handleOpenManualAppointment()}
+            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 font-bold text-red-700 hover:bg-red-100"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+
   if (loading) {
     return (
       <>
@@ -784,107 +830,140 @@ export function AppointmentsPageContent() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex min-w-0 flex-wrap gap-2">
-          <button
-            onClick={() => setSelectedDate('')}
-            className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
-          >
-            All dates
-          </button>
-          <input
-            type="date"
-            aria-label="Filter appointments by date"
-            value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
-          />
-        </div>
-        {isAdmin && (
-          <div className="flex max-w-md flex-col items-end gap-2">
-            <button
-              type="button"
-              onClick={() => void handleOpenManualAppointment()}
-              disabled={manualReferenceStatus === 'loading'}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"
+      {showWelcome ? (
+        <div className="space-y-4">
+          {setup.data && !setup.data.complete ? (
+            <ClinicGettingStarted
+              data={setup.data}
+              title="Get your clinic ready for appointments"
+              description="Add your doctors and services, then set clinic hours and doctor schedules. Your bookings and appointment updates will appear here."
+            />
+          ) : setup.status === 'loading' && !setup.data ? (
+            <LoadingState
+              title="Checking your clinic setup"
+              description="Finding the next step for your clinic."
+            />
+          ) : (
+            <WorkspaceEmptyState
+              icon="calendar"
+              title="Your appointments will appear here"
+              description="Create an appointment manually or receive a booking through your voice assistant. Manage appointments and patient visits here as bookings come in."
+              features={[
+                'Confirm booking requests',
+                'Track visits and missed appointments',
+                'Review reschedules and cancellations',
+              ]}
             >
-              {manualReferenceStatus === 'loading' ? 'Loading booking options…' : 'New appointment'}
-            </button>
-            {manualReferenceError ? (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-end gap-2 text-right text-xs font-semibold text-red-600"
+              {manualAppointmentAction}
+              <Link
+                href="/clinic-setup"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
               >
-                <span>{manualReferenceError}</span>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenManualAppointment()}
-                  className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 font-bold text-red-700 hover:bg-red-100"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : null}
+                Review clinic setup
+              </Link>
+            </WorkspaceEmptyState>
+          )}
+          {(setup.data && !setup.data.complete) || (setup.status === 'loading' && !setup.data) ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
+              <p className="text-sm text-slate-600">You can also add an appointment manually.</p>
+              {manualAppointmentAction}
+            </div>
+          ) : null}
+          {setup.error ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+            >
+              <p>We couldn’t check your clinic setup. You can review it or try again.</p>
+              <button
+                type="button"
+                onClick={setup.refresh}
+                className="font-bold underline underline-offset-4"
+              >
+                Retry setup check
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex min-w-0 flex-wrap gap-2">
+              <button
+                onClick={() => setSelectedDate('')}
+                className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                All dates
+              </button>
+              <input
+                type="date"
+                aria-label="Filter appointments by date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              />
+            </div>
+            {isAdmin ? manualAppointmentAction : null}
           </div>
-        )}
-      </div>
 
-      {selectedDate && (
-        <p className="mb-4 text-sm font-bold text-slate-600">
-          Showing appointments for: {selectedDateLabel}
-        </p>
+          {selectedDate && (
+            <p className="mb-4 text-sm font-bold text-slate-600">
+              Showing appointments for: {selectedDateLabel}
+            </p>
+          )}
+
+          <div className="portal-card-grid gap-4">
+            <PendingAppointments
+              appointments={visiblePending}
+              emptyMessage={pendingEmptyMessage}
+              onConfirm={(id) => void handleConfirm(id)}
+              onEditTime={handleEditTime}
+              onCancel={handleCancel}
+              onEditPatientName={handleEditPatientName}
+              onViewHistory={handleViewHistory}
+            />
+            <ConfirmedAppointments
+              appointments={visibleConfirmed}
+              dateLabel={selectedDateLabel}
+              minimumEditDate={clinicDate ?? undefined}
+              currentClinicDate={clinicDate ?? undefined}
+              onEditTime={handleEditTime}
+              onCancel={handleCancel}
+              onEditPatientName={handleEditPatientName}
+              onMarkVisited={handleMarkVisited}
+              onViewHistory={handleViewHistory}
+            />
+            <MissedAppointments
+              appointments={visibleMissed}
+              dateLabel={selectedDateLabel}
+              onEditPatientName={handleEditPatientName}
+            />
+            <VisitedPatients
+              appointments={visibleVisited}
+              dateLabel={selectedDateLabel}
+              onViewHistory={handleViewHistory}
+              onEditPatientName={handleEditPatientName}
+            />
+            <MissedAppointments
+              kind="no_show"
+              appointments={visibleNoShows}
+              dateLabel={selectedDateLabel}
+              onEditPatientName={handleEditPatientName}
+            />
+            {isAdmin && (
+              <RescheduleCancelRequests
+                requests={visibleActionRequests}
+                activities={visibleAppointmentActivities}
+                dateLabel={selectedDateLabel}
+                onApproveReschedule={handleApproveReschedule}
+                onRejectRequest={handleRejectRequest}
+                onCancelAppointment={handleCancelAppointment}
+                onEditPatientName={handleEditPatientName}
+              />
+            )}
+          </div>
+        </>
       )}
-
-      <div className="portal-card-grid gap-4">
-        <PendingAppointments
-          appointments={visiblePending}
-          emptyMessage={pendingEmptyMessage}
-          onConfirm={(id) => void handleConfirm(id)}
-          onEditTime={handleEditTime}
-          onCancel={handleCancel}
-          onEditPatientName={handleEditPatientName}
-          onViewHistory={handleViewHistory}
-        />
-        <ConfirmedAppointments
-          appointments={visibleConfirmed}
-          dateLabel={selectedDateLabel}
-          minimumEditDate={clinicDate ?? undefined}
-          currentClinicDate={clinicDate ?? undefined}
-          onEditTime={handleEditTime}
-          onCancel={handleCancel}
-          onEditPatientName={handleEditPatientName}
-          onMarkVisited={handleMarkVisited}
-          onViewHistory={handleViewHistory}
-        />
-        <MissedAppointments
-          appointments={visibleMissed}
-          dateLabel={selectedDateLabel}
-          onEditPatientName={handleEditPatientName}
-        />
-        <VisitedPatients
-          appointments={visibleVisited}
-          dateLabel={selectedDateLabel}
-          onViewHistory={handleViewHistory}
-          onEditPatientName={handleEditPatientName}
-        />
-        <MissedAppointments
-          kind="no_show"
-          appointments={visibleNoShows}
-          dateLabel={selectedDateLabel}
-          onEditPatientName={handleEditPatientName}
-        />
-        {isAdmin && (
-          <RescheduleCancelRequests
-            requests={visibleActionRequests}
-            activities={visibleAppointmentActivities}
-            dateLabel={selectedDateLabel}
-            onApproveReschedule={handleApproveReschedule}
-            onRejectRequest={handleRejectRequest}
-            onCancelAppointment={handleCancelAppointment}
-            onEditPatientName={handleEditPatientName}
-          />
-        )}
-      </div>
 
       <ManualAppointmentModal
         isOpen={isManualModalOpen}

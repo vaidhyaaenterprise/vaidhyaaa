@@ -6,6 +6,7 @@ import {
   bulkApproveKnowledgeEntriesInChunks,
   fetchKnowledgeEmbeddingStatus,
   fetchKnowledgeEntries,
+  fetchManualKnowledgeTemplate,
   patchKnowledgeEntry,
   type KnowledgeEntryApiRow,
 } from '@/lib/api/knowledge';
@@ -14,6 +15,33 @@ import { subscribeToClinicKnowledge } from '@/lib/supabase-realtime';
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
 const OTHER_CLINIC_ID = '00000000-0000-0000-0000-000000000002';
 let activeClinicId: string | null = CLINIC_ID;
+const { setupState, useSetupStatus } = vi.hoisted(() => {
+  const state = {
+    status: 'ready',
+    refresh: vi.fn(),
+    data: {
+      complete: true,
+      completedCount: 4,
+      steps: ['doctors', 'hours', 'schedules', 'booking'].map((id) => ({
+        id,
+        title: id === 'doctors' ? 'Add doctors' : id,
+        description: `Configure ${id}`,
+        href: `/clinic-setup?section=${id}`,
+        complete: true,
+      })),
+    },
+  };
+  return {
+    setupState: state,
+    useSetupStatus: vi.fn((enabled: boolean) => ({
+      status: enabled ? state.status : 'idle',
+      data: enabled && state.status === 'ready' ? state.data : null,
+      error: state.status === 'error' ? 'Setup unavailable' : null,
+      refresh: state.refresh,
+    })),
+  };
+});
+vi.mock('@/hooks/useClinicSetupStatus', () => ({ useClinicSetupStatus: useSetupStatus }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -34,6 +62,10 @@ vi.mock('@/hooks/useActiveClinicId', () => ({
 vi.mock('@/lib/api/knowledge', () => ({
   bulkApproveKnowledgeEntriesInChunks: vi.fn(),
   createManualKnowledgeEntry: vi.fn(),
+  createManualKnowledgeSection: vi.fn(),
+  removeManualKnowledgeQuestion: vi.fn(),
+  removeManualKnowledgeSection: vi.fn(),
+  updateManualKnowledgeSection: vi.fn(),
   fetchKnowledgeEmbeddingStatus: vi.fn(),
   fetchKnowledgeEntries: vi.fn(),
   fetchManualKnowledgeTemplate: vi.fn(),
@@ -47,6 +79,7 @@ vi.mock('@/lib/supabase-realtime', () => ({
 const mockedBulkApprove = vi.mocked(bulkApproveKnowledgeEntriesInChunks);
 const mockedFetchEntries = vi.mocked(fetchKnowledgeEntries);
 const mockedFetchEmbeddingStatus = vi.mocked(fetchKnowledgeEmbeddingStatus);
+const mockedFetchTemplate = vi.mocked(fetchManualKnowledgeTemplate);
 const mockedPatchKnowledgeEntry = vi.mocked(patchKnowledgeEntry);
 const mockedSubscribe = vi.mocked(subscribeToClinicKnowledge);
 
@@ -78,10 +111,25 @@ function knowledgeRow(id: string): KnowledgeEntryApiRow {
 }
 
 beforeEach(() => {
+  useSetupStatus.mockClear();
+  setupState.status = 'ready';
+  setupState.refresh.mockClear();
+  setupState.data.complete = true;
+  setupState.data.completedCount = 4;
+  setupState.data.steps.forEach((step) => {
+    step.complete = true;
+  });
   activeClinicId = CLINIC_ID;
   mockedBulkApprove.mockReset();
   mockedFetchEntries.mockReset().mockResolvedValue([]);
   mockedFetchEmbeddingStatus.mockReset().mockResolvedValue(null);
+  mockedFetchTemplate
+    .mockReset()
+    .mockResolvedValue({
+      source: 'manual-template',
+      sections: [],
+      summary: { total: 0, completed: 0, approved: 0, pending: 0, not_applicable: 0 },
+    });
   mockedPatchKnowledgeEntry.mockReset();
   mockedSubscribe.mockReset().mockReturnValue(() => undefined);
 });
@@ -89,6 +137,85 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+describe('KnowledgeBasePageContent first use', () => {
+  it('guides an empty clinic to its missing setup step without hiding knowledge management', async () => {
+    setupState.data.complete = false;
+    setupState.data.completedCount = 0;
+    setupState.data.steps.forEach((step) => {
+      step.complete = false;
+    });
+    render(<KnowledgeBasePageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Set up your clinic, then add its answers' }),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('link')
+        .some((link) => link.getAttribute('href') === '/clinic-setup?section=doctors'),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Knowledge Q&A' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Manual Knowledge Template' }),
+    ).toBeInTheDocument();
+    expect(mockedFetchTemplate).toHaveBeenCalledOnce();
+  });
+
+  it('opens the existing answer form from the configured clinic empty state', async () => {
+    mockedFetchEmbeddingStatus.mockRejectedValue(new Error('Optional status unavailable'));
+    render(<KnowledgeBasePageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Give your voice assistant clinic answers' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('No pending entries to review')).not.toBeInTheDocument();
+    expect(screen.queryByText('No approved entries yet')).not.toBeInTheDocument();
+    expect(screen.queryByText(/embeddings|0\/0|from the API/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add your first answers' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Manual Knowledge Template' }),
+    ).toBeInTheDocument();
+    expect(mockedFetchTemplate).toHaveBeenCalledOnce();
+  });
+
+  it.each(['inactive', 'unanswered'])(
+    'does not treat saved %s rows as a brand-new knowledge base',
+    async (kind) => {
+      const row = knowledgeRow('saved-row');
+      mockedFetchEntries.mockResolvedValue([
+        {
+          ...row,
+          answer: kind === 'unanswered' ? '' : row.answer,
+          status: kind === 'inactive' ? 'disabled' : 'needs_update',
+          applicable: kind !== 'inactive',
+        },
+      ]);
+      render(<KnowledgeBasePageContent />);
+      expect(await screen.findByText('No pending entries to review')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Manage Knowledge Q&A' })).toBeInTheDocument();
+      expect(
+        screen.queryByText('Give your voice assistant clinic answers'),
+      ).not.toBeInTheDocument();
+      expect(useSetupStatus.mock.calls.some(([enabled]) => enabled)).toBe(false);
+    },
+  );
+
+  it('uses a neutral empty state and retry when setup checking fails', async () => {
+    setupState.status = 'error';
+    render(<KnowledgeBasePageContent />);
+    expect(await screen.findByText('We couldn’t check your clinic setup.')).toBeInTheDocument();
+    expect(screen.queryByText('Set up your clinic, then add its answers')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry setup check' }));
+    expect(setupState.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('keeps required knowledge load failures separate from first-use guidance', async () => {
+    mockedFetchEntries.mockRejectedValue(new Error('Knowledge unavailable'));
+    render(<KnowledgeBasePageContent />);
+    expect(await screen.findByText('Could not load knowledge base')).toBeInTheDocument();
+    expect(screen.queryByText('Give your voice assistant clinic answers')).not.toBeInTheDocument();
+    expect(useSetupStatus.mock.calls.some(([enabled]) => enabled)).toBe(false);
+  });
 });
 
 describe('KnowledgeBasePageContent bulk refresh behavior', () => {
@@ -116,7 +243,9 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
 
     expect(await screen.findByText(approved.question)).toBeInTheDocument();
     expect(screen.queryByText('Could not load knowledge base')).not.toBeInTheDocument();
-    expect(screen.getByText('Approved Q&A loaded from the API.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Review and approve the clinic answers your voice assistant can share.'),
+    ).toBeInTheDocument();
   });
 
   it('shows the manual-template category names in the review queue', async () => {
@@ -189,7 +318,9 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
   it('coalesces a burst of realtime row changes into one knowledge reload', async () => {
     render(<KnowledgeBasePageContent />);
 
-    expect(await screen.findByText('No pending entries to review')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Give your voice assistant clinic answers' }),
+    ).toBeInTheDocument();
     await waitFor(() => expect(mockedSubscribe).toHaveBeenCalledOnce());
     expect(mockedFetchEntries).toHaveBeenCalledOnce();
 
@@ -242,7 +373,9 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
 
   it('aborts an in-flight realtime reload when the page unmounts', async () => {
     render(<KnowledgeBasePageContent />);
-    expect(await screen.findByText('No pending entries to review')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Give your voice assistant clinic answers' }),
+    ).toBeInTheDocument();
     await waitFor(() => expect(mockedSubscribe).toHaveBeenCalledOnce());
 
     const realtimeEntries = deferred<KnowledgeEntryApiRow[]>();

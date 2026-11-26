@@ -57,6 +57,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
 
   const [codeState, setCodeState] = useState<EmailCodeState>('idle');
   const [otp, setOtp] = useState('');
+  const [emailCodeError, setEmailCodeError] = useState<string | null>(null);
   const [otpError, setOtpError] = useState<string | null>(null);
   const [codeSentAt, setCodeSentAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -68,6 +69,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
     if (field === 'admin_email') {
       setCodeState('idle');
       setOtp('');
+      setEmailCodeError(null);
       setOtpError(null);
       setCodeSentAt(null);
     }
@@ -115,6 +117,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
       return;
     }
     setCodeState('sending');
+    setEmailCodeError(null);
     setOtpError(null);
     try {
       await sendVerificationCode(form.admin_email.trim());
@@ -122,7 +125,9 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
       setCodeSentAt(Date.now());
     } catch (err) {
       setCodeState('idle');
-      setOtpError(errorMessage(err, 'Could not send the verification code. Please try again.'));
+      setEmailCodeError(
+        errorMessage(err, 'Could not send the verification code. Please try again.'),
+      );
     }
   };
 
@@ -346,6 +351,8 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
                 value={form.admin_email}
                 onChange={update('admin_email')}
                 placeholder="admin@clinic.com"
+                aria-describedby={emailCodeError ? 'reg-admin-email-error' : undefined}
+                aria-invalid={Boolean(emailCodeError)}
                 disabled={codeState === 'sent' || codeState === 'verifying' || codeState === 'verified'}
                 className={`${inputClasses} sm:min-w-0 sm:flex-1 disabled:bg-slate-50 disabled:text-slate-400`}
               />
@@ -362,6 +369,15 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
                     : 'Send Code'}
               </button>
             </div>
+            {emailCodeError ? (
+              <p
+                id="reg-admin-email-error"
+                role="alert"
+                className="mt-1.5 text-xs font-semibold text-red-600"
+              >
+                {emailCodeError}
+              </p>
+            ) : null}
           </div>
           <div>
             <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-admin-phone">

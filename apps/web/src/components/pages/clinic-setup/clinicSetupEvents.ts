@@ -7,3 +7,9 @@ export function notifyClinicDoctorDetailsUpdated(clinicId: string) {
     }),
   );
 }
+
+export const CLINIC_SETUP_UPDATED_EVENT = 'vaidya:clinic-setup-updated';
+
+export function notifyClinicSetupUpdated(clinicId: string) {
+  window.dispatchEvent(new CustomEvent(CLINIC_SETUP_UPDATED_EVENT, { detail: { clinicId } }));
+}

@@ -16,6 +16,33 @@ const { auth } = vi.hoisted(() => ({
     },
   },
 }));
+const { setupState, useSetupStatus } = vi.hoisted(() => {
+  const state = {
+    status: 'ready',
+    refresh: vi.fn(),
+    data: {
+      complete: true,
+      completedCount: 4,
+      steps: ['doctors', 'hours', 'schedules', 'booking'].map((id) => ({
+        id,
+        title: id === 'doctors' ? 'Add doctors' : id,
+        description: `Configure ${id}`,
+        href: `/clinic-setup?section=${id}`,
+        complete: true,
+      })),
+    },
+  };
+  return {
+    setupState: state,
+    useSetupStatus: vi.fn((enabled: boolean) => ({
+      status: enabled ? state.status : 'idle',
+      data: enabled && state.status === 'ready' ? state.data : null,
+      error: state.status === 'error' ? 'Setup unavailable' : null,
+      refresh: state.refresh,
+    })),
+  };
+});
+vi.mock('@/hooks/useClinicSetupStatus', () => ({ useClinicSetupStatus: useSetupStatus }));
 
 vi.mock('@/components/auth/AuthProvider', () => ({
   useAuth: () => auth,
@@ -75,6 +102,14 @@ const ROWS: CallInboxApiRow[] = [
 ];
 
 beforeEach(() => {
+  useSetupStatus.mockClear();
+  setupState.status = 'ready';
+  setupState.refresh.mockClear();
+  setupState.data.complete = true;
+  setupState.data.completedCount = 4;
+  setupState.data.steps.forEach((step) => {
+    step.complete = true;
+  });
   auth.effectiveRole = 'admin';
   auth.clinicRole = { clinic_id: CLINIC_ID, role: 'clinic_admin', active: true };
   vi.mocked(recordAdminPortalEvent).mockReset().mockResolvedValue(undefined);
@@ -90,7 +125,82 @@ afterEach(() => {
 });
 
 describe('CallInboxPageContent', () => {
-  it('does not record activity when opening a call from a different feed or source ID', async () => {
+  it('guides a newly configured clinic with no recent calls to the next setup step', async () => {
+    mockedFetchCallInbox.mockResolvedValue([]);
+    setupState.data.complete = false;
+    setupState.data.completedCount = 0;
+    setupState.data.steps.forEach((step) => {
+      step.complete = false;
+    });
+    render(<CallInboxPageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Get your clinic ready for calls' }),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('link')
+        .some((link) => link.getAttribute('href') === '/clinic-setup?section=doctors'),
+    ).toBe(true);
+    expect(
+      screen.queryByText('No calls in the last 30 days match the current filters.'),
+    ).not.toBeInTheDocument();
+    expect(useSetupStatus).toHaveBeenLastCalledWith(true);
+  });
+
+  it('explains what will appear for a configured clinic and links to assistant settings', async () => {
+    mockedFetchCallInbox.mockResolvedValue([]);
+    render(<CallInboxPageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Your next call will appear here' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review voice assistant settings' })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
+    expect(screen.getByRole('link', { name: 'Add clinic answers' })).toHaveAttribute(
+      'href',
+      '/knowledge-base',
+    );
+    expect(screen.getByText('Post-call summaries')).toBeInTheDocument();
+    expect(screen.queryByText('Callback requests')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Call list' })).not.toBeInTheDocument();
+  });
+
+  it('uses a neutral state with retry when setup cannot be checked', async () => {
+    mockedFetchCallInbox.mockResolvedValue([]);
+    setupState.status = 'error';
+    render(<CallInboxPageContent />);
+    expect(await screen.findByText('We couldn’t check your clinic setup.')).toBeInTheDocument();
+    expect(screen.queryByText('Get your clinic ready for calls')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry setup check' }));
+    expect(setupState.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('keeps failed call loads as errors instead of treating them as a new clinic', async () => {
+    mockedFetchCallInbox.mockRejectedValue(new Error('Call inbox unavailable'));
+    render(<CallInboxPageContent />);
+    expect(await screen.findByText('Could not load calls')).toBeInTheDocument();
+    expect(useSetupStatus.mock.calls.some(([enabled]) => enabled)).toBe(false);
+    expect(screen.queryByText('Your next call will appear here')).not.toBeInTheDocument();
+  });
+
+  it('does not classify an empty outcome filter as first use and can clear the filter', async () => {
+    mockedFetchCallInbox.mockImplementation(async (_clinic, outcomes = []) =>
+      outcomes.length > 0 ? [] : ROWS,
+    );
+    render(<CallInboxPageContent />);
+    await screen.findByText('Booked summary');
+    fireEvent.click(screen.getByRole('button', { name: 'All outcomes' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Emergency' }));
+    expect(
+      await screen.findByText('No calls in the last 30 days match the current filters.'),
+    ).toBeInTheDocument();
+    expect(useSetupStatus.mock.calls.some(([enabled]) => enabled)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear outcome filters' }));
+    expect(await screen.findByText('Booked summary')).toBeInTheDocument();
+    expect(screen.queryByText('Your next call will appear here')).not.toBeInTheDocument();
+  });
+  it('excludes an appointment feed row even when it links to a canonical call ID', async () => {
     const canonicalCallId = '00000000-0000-4000-8000-000000000912';
     const feedRow = {
       ...ROWS[0]!,
@@ -100,23 +210,29 @@ describe('CallInboxPageContent', () => {
     };
     mockedFetchCallInbox.mockResolvedValueOnce([feedRow]);
     render(<CallInboxPageContent />);
-    const open = await screen.findByRole('button', { name: /View call details for Patient 1,/ });
+    expect(
+      await screen.findByRole('heading', { name: 'Your next call will appear here' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /View call details for Patient 1,/ }),
+    ).not.toBeInTheDocument();
     expect(recordAdminPortalEvent).not.toHaveBeenCalled();
-    fireEvent.click(open);
-    expect(recordAdminPortalEvent).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: 'Call details' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Call details' })).not.toBeInTheDocument();
   });
 
-  it('does not record activity when opening a feed-only inbox item', async () => {
+  it('excludes a conversation-message feed item from the Call List', async () => {
     mockedFetchCallInbox.mockResolvedValueOnce([
       { ...ROWS[0]!, call_id: null, source_type: 'conversation_message' },
     ]);
     render(<CallInboxPageContent />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: /View call details for Patient 1,/ }),
-    );
+    expect(
+      await screen.findByRole('heading', { name: 'Your next call will appear here' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /View call details for Patient 1,/ }),
+    ).not.toBeInTheDocument();
     expect(recordAdminPortalEvent).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: 'Call details' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Call details' })).not.toBeInTheDocument();
   });
 
   it('opens call details without an activity request', async () => {
@@ -139,7 +255,7 @@ describe('CallInboxPageContent', () => {
     expect(recordAdminPortalEvent).not.toHaveBeenCalled();
   });
 
-  it('loads one normalized clinic-scoped inbox and shows all six outcomes', async () => {
+  it('loads call-sourced post-call summaries and shows all six outcomes', async () => {
     render(<CallInboxPageContent />);
 
     expect(await screen.findByText('Booked summary')).toBeInTheDocument();
@@ -155,6 +271,56 @@ describe('CallInboxPageContent', () => {
     expect(screen.queryByText('Callback only')).not.toBeInTheDocument();
     expect(screen.queryByText('Appointment requests only')).not.toBeInTheDocument();
     expect(screen.queryByText('Action needed')).not.toBeInTheDocument();
+  });
+
+  it('excludes callback API and other non-call records while retaining call-source callback summaries', async () => {
+    const callbackSummary = {
+      ...inboxRow(7, 'callback_requested', 'Post-call callback summary'),
+      source_type: 'call' as const,
+    };
+    const callbackApiRow = {
+      ...inboxRow(8, 'callback_requested', 'Callback API reason'),
+      source_type: 'callback_request' as const,
+    };
+    const appointmentApiRow = {
+      ...inboxRow(9, 'appointment_booked', 'Appointment API reason'),
+      source_type: 'appointment_request' as const,
+    };
+    const blankPostCallSummary = {
+      ...inboxRow(10, 'general_inquiry', '   '),
+      source_type: 'call' as const,
+    };
+    mockedFetchCallInbox.mockResolvedValueOnce([
+      callbackSummary,
+      callbackApiRow,
+      appointmentApiRow,
+      blankPostCallSummary,
+    ]);
+
+    render(<CallInboxPageContent />);
+
+    expect(await screen.findByText('Post-call callback summary')).toBeInTheDocument();
+    expect(screen.getByText('Callback')).toBeInTheDocument();
+    expect(screen.queryByText('Callback API reason')).not.toBeInTheDocument();
+    expect(screen.queryByText('Appointment API reason')).not.toBeInTheDocument();
+    expect(screen.queryByText('Patient 10')).not.toBeInTheDocument();
+  });
+
+  it('treats a feed containing only callback API records as an empty Call List', async () => {
+    mockedFetchCallInbox.mockResolvedValueOnce([
+      {
+        ...inboxRow(11, 'callback_requested', 'Callback API only'),
+        source_type: 'callback_request',
+      },
+    ]);
+
+    render(<CallInboxPageContent />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Your next call will appear here' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Callback API only')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Call list' })).not.toBeInTheDocument();
   });
 
   it('does not show recording or transcript sections in call details', async () => {

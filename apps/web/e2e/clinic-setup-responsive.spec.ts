@@ -77,11 +77,11 @@ async function mockClinicSetupApi(page: Page) {
   await page.addInitScript(
     ({ clinicId, adminId }) => {
       window.localStorage.setItem(
-        'vaidya_dev_auth',
+        'vaidya_shared_auth_session_v1',
         JSON.stringify({
-          userId: adminId,
-          clinicId,
-          role: 'clinic_admin',
+          version: 1,
+          token: 'clinic-responsive-test-token',
+          profile: { userId: adminId, clinicId, role: 'clinic_admin' },
         }),
       );
     },
@@ -161,7 +161,19 @@ async function mockClinicSetupApi(page: Page) {
         ],
       };
     } else if (apiPath.endsWith('/booking-rules')) {
-      data = { booking_rules: [] };
+      data = {
+        booking_rules: doctorServices.map((mapping, index) => ({
+          id: `00000000-0000-0000-0000-00000000080${index + 1}`,
+          doctor_id: mapping.doctor_id,
+          clinic_service_id: mapping.clinic_service_id,
+          slot_duration_minutes: 15,
+          capacity_per_slot: 3,
+          booking_horizon_days: 45,
+          active: true,
+        })),
+      };
+    } else if (apiPath.endsWith('/slot-reconciliation/status')) {
+      data = { state: 'ready', remaining: 0, failed: 0 };
     } else if (apiPath.endsWith('/doctors')) {
       data = { doctors };
     } else if (apiPath.endsWith('/services')) {

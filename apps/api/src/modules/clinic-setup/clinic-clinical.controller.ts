@@ -461,6 +461,19 @@ export class ClinicClinicalController {
     return { callback_requests: callbackRequests };
   }
 
+  @Patch('callback-requests/:callbackRequestId/complete')
+  @ClinicAdmin()
+  async completeCallbackRequest(
+    @Param('clinicId') clinicId: string,
+    @Param('callbackRequestId') callbackRequestId: string,
+  ) {
+    const callbackRequest = await this.clinicalService.completeCallbackRequest(
+      clinicId,
+      callbackRequestId,
+    );
+    return { callback_request: callbackRequest };
+  }
+
   @Get('notifications')
   @ClinicAdmin()
   async listNotifications(@Param('clinicId') clinicId: string) {

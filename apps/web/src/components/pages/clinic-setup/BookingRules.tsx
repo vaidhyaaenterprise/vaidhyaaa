@@ -22,6 +22,7 @@ import { conflictsFromApiError, formatScheduleConflicts } from '@/lib/api/confli
 import { fetchClinicSettings, patchClinicSettings } from '@/lib/api/clinic-settings';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
+import { notifyClinicSetupUpdated } from './clinicSetupEvents';
 import { SlotUpdateStatus } from './SlotUpdateStatus';
 
 type DoctorScopedBookingRules = {
@@ -384,6 +385,7 @@ export function BookingRules() {
     setConflictModal(null);
     setNotice('Booking rules saved.');
     setSlotStatusRefresh((value) => value + 1);
+    notifyClinicSetupUpdated(clinicId);
   };
 
   const handleSave = async () => {

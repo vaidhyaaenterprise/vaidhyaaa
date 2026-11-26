@@ -15,8 +15,24 @@ import {
 import { fetchDoctorServices, fetchDoctors, fetchServices } from '@/lib/api/clinic-clinical';
 import { fetchClinicSettings } from '@/lib/api/clinic-settings';
 import { getClinicDate } from '@/lib/home-dashboard';
+import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
+import { computeClinicSetupProgress } from '@/lib/clinic-setup-status';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
+
+const emptySetup = computeClinicSetupProgress(
+  { doctors: [], services: [], mappings: [], hours: [], schedules: [], rules: [] },
+  '2026-11-26',
+);
+const completedSetup = {
+  ...emptySetup,
+  complete: true,
+  completedCount: 4,
+  steps: emptySetup.steps.map((step) => ({ ...step, complete: true })),
+};
+const refreshSetup = vi.fn();
+vi.mock('@/hooks/useClinicSetupStatus', () => ({ useClinicSetupStatus: vi.fn() }));
+
 const SECOND_CLINIC_ID = '00000000-0000-0000-0000-000000000002';
 let effectiveRole: 'admin' | 'doctor' = 'admin';
 let activeClinicId = CLINIC_ID;
@@ -238,6 +254,13 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  refreshSetup.mockReset();
+  vi.mocked(useClinicSetupStatus).mockReturnValue({
+    status: 'ready',
+    data: completedSetup,
+    error: null,
+    refresh: refreshSetup,
+  });
   push.mockReset();
   effectiveRole = 'admin';
   activeClinicId = CLINIC_ID;
@@ -1062,5 +1085,81 @@ describe('AppointmentsPageContent', () => {
     });
 
     expect(mockedRescheduleAppointment).not.toHaveBeenCalled();
+  });
+});
+
+describe('Appointments getting started', () => {
+  it('replaces empty sections with saved-setup guidance for a new clinic', async () => {
+    mockedFetchAppointments.mockResolvedValue([]);
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready',
+      data: emptySetup,
+      error: null,
+      refresh: refreshSetup,
+    });
+    render(<AppointmentsPageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Get your clinic ready for appointments' }),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('link')
+        .some((link) => link.getAttribute('href') === '/clinic-setup?section=doctors'),
+    ).toBe(true);
+    expect(screen.queryByRole('region', { name: 'Pending confirmation' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter appointments by date')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New appointment' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'New manual appointment' }),
+    ).toBeInTheDocument();
+  });
+
+  it('offers the existing booking flow after setup is saved', async () => {
+    mockedFetchAppointments.mockResolvedValue([]);
+    render(<AppointmentsPageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Your appointments will appear here' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New appointment' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'New manual appointment' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Pending confirmation' })).not.toBeInTheDocument();
+  });
+
+  it('keeps setup failures distinct and allows retry', async () => {
+    mockedFetchAppointments.mockResolvedValue([]);
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'error',
+      data: null,
+      error: 'Setup check failed',
+      refresh: refreshSetup,
+    });
+    render(<AppointmentsPageContent />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t check your clinic setup');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry setup check' }));
+    expect(refreshSetup).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Get your clinic ready for appointments')).not.toBeInTheDocument();
+  });
+
+  it('preserves activity even if other setup is incomplete', async () => {
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow(
+        'existing',
+        'Existing patient',
+        getClinicDate(new Date(), 'Asia/Kolkata'),
+        'pending_confirmation',
+      ),
+    ]);
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready',
+      data: emptySetup,
+      error: null,
+      refresh: refreshSetup,
+    });
+    render(<AppointmentsPageContent />);
+    expect(await screen.findByText('Existing patient')).toBeInTheDocument();
+    expect(screen.queryByText('Get your clinic ready for appointments')).not.toBeInTheDocument();
+    expect(vi.mocked(useClinicSetupStatus)).toHaveBeenLastCalledWith(false);
   });
 });

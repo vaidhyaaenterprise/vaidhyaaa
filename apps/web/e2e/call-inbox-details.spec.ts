@@ -56,6 +56,9 @@ async function mockCallInbox(page: Page) {
       data = {
         items: Array.from({ length: 30 }, (_, index) => ({
           id: `call-${index}`,
+          call_id: `call-${index}`,
+          source_type: 'call',
+          source_id: `call-${index}`,
           patient_name: `Patient ${index}`,
           patient_phone: '9876543210',
           occurred_at: '2026-10-24T16:00:00Z',

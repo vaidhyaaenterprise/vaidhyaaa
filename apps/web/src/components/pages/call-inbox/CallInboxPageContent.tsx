@@ -1,10 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
+import { WorkspaceEmptyState } from '@/components/clinic/WorkspaceEmptyState';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical';
 
@@ -54,6 +58,11 @@ export function CallInboxPageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [calls, setCalls] = useState<Call[]>([]);
+  const [loadedFeed, setLoadedFeed] = useState<{
+    clinicId: string;
+    rawCount: number | null;
+    outcomes: CallOutcome[];
+  } | null>(null);
   const [selectedCall, setSelectedCall] = useState<Call | null>(null);
   const [filters, setFilters] = useState<CallFilters>({ outcomes: [] });
   const [requestedOutcomes, setRequestedOutcomes] = useState<CallOutcome[]>([]);
@@ -65,6 +74,18 @@ export function CallInboxPageContent() {
   const loadedClinicRef = useRef<string | null>(null);
   const selectedCallTriggerRef = useRef<HTMLButtonElement | null>(null);
   const closeCallDetails = useCallback(() => setSelectedCall(null), []);
+  const isUnfilteredEmpty = Boolean(
+    isAdmin &&
+    clinicId &&
+    !loading &&
+    !error &&
+    loadedFeed?.clinicId === clinicId &&
+    loadedFeed.rawCount === 0 &&
+    loadedFeed.outcomes.length === 0 &&
+    filters.outcomes.length === 0 &&
+    requestedOutcomes.length === 0,
+  );
+  const clinicSetup = useClinicSetupStatus(isUnfilteredEmpty);
 
   const mapCallRows = (rows: unknown): Call[] => {
     if (!Array.isArray(rows)) {
@@ -76,6 +97,8 @@ export function CallInboxPageContent() {
         Boolean(row && typeof row === 'object' && 'id' in row),
       )
       .flatMap((row) => {
+        const summary = row.summary?.trim();
+        if (row.source_type !== 'call' || !summary) return [];
         const outcome = mapOutcome(row.outcome);
         if (!outcome) return [];
         const call: Call = {
@@ -83,7 +106,7 @@ export function CallInboxPageContent() {
           callTime: row.occurred_at ?? row.started_at ?? new Date().toISOString(),
           callerPhone: row.patient_phone ?? 'Unknown',
           duration: row.duration_seconds ?? 0,
-          summary: row.summary ?? '',
+          summary,
           outcome,
           source: 'voice_bot',
         };
@@ -124,6 +147,7 @@ export function CallInboxPageContent() {
     activeLoadControllerRef.current = null;
     if (!isAdmin || !clinicId) {
       setCalls([]);
+      setLoadedFeed(null);
       setSelectedCall(null);
       setError(null);
       setOutcomeMenuOpen(false);
@@ -135,6 +159,7 @@ export function CallInboxPageContent() {
     activeLoadControllerRef.current = controller;
     if (loadedClinicRef.current !== clinicId) {
       setCalls([]);
+      setLoadedFeed(null);
       setSelectedCall(null);
       setLoading(true);
     }
@@ -145,6 +170,11 @@ export function CallInboxPageContent() {
       const mapped = mapCallRows(rows);
       loadedClinicRef.current = clinicId;
       setCalls(mapped);
+      setLoadedFeed({
+        clinicId,
+        rawCount: Array.isArray(rows) ? mapped.length : null,
+        outcomes: [...requestedOutcomes],
+      });
       setSelectedCall((current) =>
         current ? (mapped.find((call) => call.id === current.id) ?? null) : null,
       );
@@ -221,7 +251,7 @@ export function CallInboxPageContent() {
       <>
         <PageHeader
           title="Call inbox"
-          description="Review call outcomes and appointment details."
+          description="Review post-call summaries and appointment details."
         />
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-sm text-slate-500">Access denied. Call inbox is admin-only.</p>
@@ -235,7 +265,7 @@ export function CallInboxPageContent() {
       <>
         <PageHeader
           title="Call inbox"
-          description="Review call outcomes and appointment details."
+          description="Review post-call summaries and appointment details."
         />
         <LoadingState title="Loading calls" description="Fetching call inbox from the API." />
       </>
@@ -247,7 +277,7 @@ export function CallInboxPageContent() {
       <>
         <PageHeader
           title="Call inbox"
-          description="Review call outcomes and appointment details."
+          description="Review post-call summaries and appointment details."
         />
         <ErrorState title="Could not load calls" description={error}>
           <button
@@ -354,7 +384,10 @@ export function CallInboxPageContent() {
 
   return (
     <>
-      <PageHeader title="Call inbox" description="Review call outcomes and appointment details." />
+      <PageHeader
+        title="Call inbox"
+        description="Review post-call summaries and appointment details."
+      />
 
       <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap gap-3">
@@ -424,58 +457,117 @@ export function CallInboxPageContent() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-1 text-lg font-bold text-slate-900">Call list</h3>
-        <p className="mb-4 text-sm text-slate-500">Calls from the last 30 days.</p>
-
-        {filteredCalls.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            No calls in the last 30 days match the current filters.
-          </p>
+      {isUnfilteredEmpty ? (
+        clinicSetup.status === 'ready' && clinicSetup.data && !clinicSetup.data.complete ? (
+          <ClinicGettingStarted
+            data={clinicSetup.data}
+            title="Get your clinic ready for calls"
+            description="Add your doctors and working hours so your voice assistant can offer the right appointments. Post-call summaries will appear here after calls are handled."
+          />
         ) : (
-          <div className="space-y-2">
-            {filteredCalls.map((call) => (
-              <button
-                key={call.id}
-                type="button"
-                aria-haspopup="dialog"
-                aria-label={`View call details for ${call.patientName || call.callerPhone}, ${formatDate(call.callTime)} at ${formatTime(call.callTime)}`}
-                onClick={(event) => {
-                  selectedCallTriggerRef.current = event.currentTarget;
-                  setOutcomeMenuOpen(false);
-                  setSelectedCall(call);
-                }}
-                className={`block w-full rounded-xl border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-teal-600 focus:ring-offset-2 ${
-                  selectedCall?.id === call.id
-                    ? 'border-teal-500 bg-teal-50'
-                    : 'border-slate-200 bg-slate-50 hover:border-slate-300'
-                }`}
+          <WorkspaceEmptyState
+            icon="phone"
+            title="Your next call will appear here"
+            description="Review post-call summaries and call outcomes from the last 30 days after your voice assistant handles a call."
+            features={['Post-call summaries', 'Appointment outcomes', 'Caller details']}
+          >
+            <div className="flex flex-wrap justify-center gap-3">
+              <Link
+                href="/settings"
+                className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
               >
-                <span className="mb-2 flex items-start justify-between gap-3">
-                  <span className="min-w-0 flex-1">
-                    <span className="mb-1 flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-slate-900">
-                        {formatTime(call.callTime)}
+                Review voice assistant settings
+              </Link>
+              <Link
+                href="/knowledge-base"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Add clinic answers
+              </Link>
+            </div>
+            {clinicSetup.status === 'error' ? (
+              <div className="mt-4 text-sm text-slate-600">
+                <p role="alert">We couldn’t check your clinic setup.</p>
+                <button
+                  type="button"
+                  onClick={clinicSetup.refresh}
+                  className="mt-2 font-bold text-teal-700 underline"
+                >
+                  Retry setup check
+                </button>
+              </div>
+            ) : clinicSetup.status === 'loading' || clinicSetup.status === 'idle' ? (
+              <p role="status" className="mt-4 text-sm text-slate-500">
+                Checking your clinic setup…
+              </p>
+            ) : null}
+          </WorkspaceEmptyState>
+        )
+      ) : (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="mb-1 text-lg font-bold text-slate-900">Call list</h3>
+          <p className="mb-4 text-sm text-slate-500">Calls from the last 30 days.</p>
+
+          {filteredCalls.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-6 py-10 text-center">
+              <p className="text-sm font-semibold text-slate-600">
+                No calls in the last 30 days match the current filters.
+              </p>
+              {filters.outcomes.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setFilters({ outcomes: [] })}
+                  className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-teal-700 hover:bg-teal-50"
+                >
+                  Clear outcome filters
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {filteredCalls.map((call) => (
+                <button
+                  key={call.id}
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-label={`View call details for ${call.patientName || call.callerPhone}, ${formatDate(call.callTime)} at ${formatTime(call.callTime)}`}
+                  onClick={(event) => {
+                    selectedCallTriggerRef.current = event.currentTarget;
+                    setOutcomeMenuOpen(false);
+                    setSelectedCall(call);
+                  }}
+                  className={`block w-full rounded-xl border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-teal-600 focus:ring-offset-2 ${
+                    selectedCall?.id === call.id
+                      ? 'border-teal-500 bg-teal-50'
+                      : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                  }`}
+                >
+                  <span className="mb-2 flex items-start justify-between gap-3">
+                    <span className="min-w-0 flex-1">
+                      <span className="mb-1 flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-slate-900">
+                          {formatTime(call.callTime)}
+                        </span>
+                        <span className="text-xs text-slate-500">{formatDate(call.callTime)}</span>
                       </span>
-                      <span className="text-xs text-slate-500">{formatDate(call.callTime)}</span>
+                      <span className="block text-sm text-slate-600">{call.callerPhone}</span>
+                      {call.patientName && (
+                        <span className="block text-sm font-semibold text-slate-900">
+                          {call.patientName}
+                        </span>
+                      )}
                     </span>
-                    <span className="block text-sm text-slate-600">{call.callerPhone}</span>
-                    {call.patientName && (
-                      <span className="block text-sm font-semibold text-slate-900">
-                        {call.patientName}
-                      </span>
-                    )}
+                    <span className="flex shrink-0 flex-col gap-1">
+                      {getOutcomeBadge(call.outcome, call.sourceStatus)}
+                    </span>
                   </span>
-                  <span className="flex shrink-0 flex-col gap-1">
-                    {getOutcomeBadge(call.outcome, call.sourceStatus)}
-                  </span>
-                </span>
-                <span className="block break-words text-xs text-slate-500">{call.summary}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+                  <span className="block break-words text-xs text-slate-500">{call.summary}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {selectedCall && (
         <CallDetailsPanel

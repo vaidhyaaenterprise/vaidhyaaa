@@ -7,6 +7,7 @@ import {
   sendVerificationCode,
   verifyEmail,
 } from '@/lib/api/auth';
+import { ApiRequestError } from '@/lib/api/client';
 import { RegisterClinicForm } from './RegisterClinicForm';
 
 vi.mock('@/lib/api/auth', () => ({
@@ -90,5 +91,35 @@ describe('RegisterClinicForm phone number validation', () => {
 
     fill('Mobile Number', '9876543210');
     expect(submit).toBeEnabled();
+  });
+});
+
+describe('RegisterClinicForm email verification', () => {
+  it('shows the duplicate-email response beside the email field when no code is sent', async () => {
+    vi.mocked(sendVerificationCode).mockRejectedValueOnce(
+      new ApiRequestError({
+        code: 'VALIDATION_ERROR',
+        message: 'Email is already registered.',
+      }),
+    );
+    render(<RegisterClinicForm onRegistered={vi.fn()} />);
+
+    const email = screen.getByLabelText('Email');
+    fireEvent.change(email, { target: { value: 'registered@example.test' } });
+    const sendCode = screen.getByRole('button', { name: 'Send Code' });
+    fireEvent.click(sendCode);
+
+    const error = await screen.findByRole('alert');
+    expect(error).toHaveTextContent('Email is already registered.');
+    expect(error).toHaveAttribute('id', 'reg-admin-email-error');
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+    expect(email).toHaveAttribute('aria-describedby', 'reg-admin-email-error');
+    expect(screen.queryByPlaceholderText('6-digit code')).not.toBeInTheDocument();
+    expect(sendCode).toBeEnabled();
+
+    fireEvent.change(email, { target: { value: 'new@example.test' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(email).toHaveAttribute('aria-invalid', 'false');
+    expect(email).not.toHaveAttribute('aria-describedby');
   });
 });

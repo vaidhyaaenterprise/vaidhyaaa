@@ -20,6 +20,7 @@ import { conflictsFromApiError } from '@/lib/api/conflict-helpers';
 import { dayLabel, dayNumber } from '@/lib/clinic-scheduling';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
+import { notifyClinicSetupUpdated } from './clinicSetupEvents';
 
 type DoctorScheduleSlot = {
   id: string;
@@ -210,6 +211,7 @@ export function DoctorSchedule() {
       setIsEditing(false);
       setConflicts([]);
       setNotice('Working hours saved. Appointment slots are updating in the background.');
+      notifyClinicSetupUpdated(clinicId);
     } catch (err) {
       if (!isActive()) {
         return;

@@ -27,6 +27,32 @@ function formatTime(value: string): string {
   return value.slice(0, 5);
 }
 
+function mapCallbackRequestRow(row: {
+  id: string;
+  clinicId: string;
+  patientName: string | null;
+  patientPhone: string | null;
+  reason: string | null;
+  status: string;
+  sourceSessionId: string | null;
+  sourceCallId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: row.id,
+    clinic_id: row.clinicId,
+    patient_name: row.patientName,
+    patient_phone: row.patientPhone,
+    reason: row.reason,
+    status: row.status,
+    source_session_id: row.sourceSessionId,
+    source_call_id: row.sourceCallId,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
 function mapClinicHoursRow(row: {
   id: string;
   clinicId: string;
@@ -1235,18 +1261,30 @@ export class ClinicClinicalService {
 
   async listCallbackRequests(clinicId: string, status?: string) {
     const rows = await this.repos.clinicalSetup.listCallbackRequests(clinicId, status);
-    return rows.map((row) => ({
-      id: row.id,
-      clinic_id: row.clinicId,
-      patient_name: row.patientName,
-      patient_phone: row.patientPhone,
-      reason: row.reason,
-      status: row.status,
-      source_session_id: row.sourceSessionId,
-      source_call_id: row.sourceCallId,
-      created_at: row.createdAt.toISOString(),
-      updated_at: row.updatedAt.toISOString(),
-    }));
+    return rows.map(mapCallbackRequestRow);
+  }
+
+  async completeCallbackRequest(clinicId: string, callbackRequestId: string) {
+    const [completed] = await this.repos.appointmentLifecycle.completePendingCallbackRequest(
+      clinicId,
+      callbackRequestId,
+    );
+    if (completed) {
+      return mapCallbackRequestRow(completed);
+    }
+
+    const [existing] = await this.repos.appointmentLifecycle.findCallbackRequestById(
+      clinicId,
+      callbackRequestId,
+    );
+    if (!existing) {
+      throw new AppError('NOT_FOUND', 'Callback request not found.');
+    }
+    if (existing.status !== 'completed') {
+      throw new AppError('CONFLICT', 'Only pending callback requests can be completed.');
+    }
+
+    return mapCallbackRequestRow(existing);
   }
 
   async getCall(clinicId: string, callId: string) {
