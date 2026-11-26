@@ -43,14 +43,12 @@ function createEmailService(
 }
 
 function mockBrevo() {
-  const fetchMock = vi
-    .fn()
-    .mockImplementation(
-      async () =>
-        new Response(JSON.stringify({ messageId: '<brevo-message-id@example.test>' }), {
-          status: 201,
-        }),
-    );
+  const fetchMock = vi.fn().mockImplementation(
+    async () =>
+      new Response(JSON.stringify({ messageId: '<brevo-message-id@example.test>' }), {
+        status: 201,
+      }),
+  );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
@@ -152,9 +150,17 @@ describe('EmailService Brevo delivery', () => {
       service.sendVerificationCode('patient@example.test', '123456'),
     ).rejects.toMatchObject({
       code: 'PROVIDER_FAILURE',
-      message: expect.stringContaining('EMAIL_FROM'),
+      details: {
+        channel: 'email',
+        provider: 'brevo',
+        reason: from ? 'sender_invalid' : 'sender_missing',
+      },
     });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(Logger.prototype.error).toHaveBeenCalledWith({
+      provider: 'brevo',
+      reason: from ? 'sender_invalid' : 'sender_missing',
+    });
   });
 
   it('delivers verification and reset templates and escapes values placed in HTML', async () => {
@@ -172,6 +178,140 @@ describe('EmailService Brevo delivery', () => {
 });
 
 describe('EmailService provider reliability', () => {
+  it.each([
+    [401, { code: 'unauthorized', message: 'Private API credential' }, 'authentication_failed'],
+    [403, { message: 'Private account restrictions' }, 'access_denied'],
+    [408, {}, 'timeout'],
+    [429, {}, 'rate_limited'],
+    [500, { message: 'Private provider failure' }, 'provider_unavailable'],
+    [503, { code: 'unauthorized' }, 'provider_unavailable'],
+    [400, { code: 'invalid_parameter', message: 'sender is not valid' }, 'sender_rejected'],
+    [400, { code: 'invalid_parameter', message: 'sender is not verified' }, 'sender_rejected'],
+    [400, { code: 'invalid_parameter', message: 'Invalid sender' }, 'sender_rejected'],
+    [
+      400,
+      { code: 'invalid_parameter', message: 'sender is valid, but recipient is not valid' },
+      'request_rejected',
+    ],
+    [
+      400,
+      { code: 'unrecognized-private-code', message: 'sender is not verified' },
+      'request_rejected',
+    ],
+    [422, { code: 'invalid_parameter', message: 'sender is not verified' }, 'request_rejected'],
+  ])(
+    'classifies Brevo HTTP %s with safe bounded diagnostics (%j)',
+    async (httpStatus, payload, reason) => {
+      mockBrevo().mockResolvedValue(
+        new Response(JSON.stringify(payload), { status: httpStatus as number }),
+      );
+      const service = createEmailService(50, { BREVO_API_KEY: 'test-brevo-key' });
+      await expect(
+        service.sendVerificationCode('patient@example.test', '123456'),
+      ).rejects.toMatchObject({
+        code: 'PROVIDER_FAILURE',
+        details: { channel: 'email', provider: 'brevo', reason, httpStatus },
+      });
+      expect(Logger.prototype.error).toHaveBeenCalledTimes(1);
+      expect(Logger.prototype.error).toHaveBeenCalledWith({
+        provider: 'brevo',
+        reason,
+        httpStatus,
+      });
+      expect(JSON.stringify(vi.mocked(Logger.prototype.error).mock.calls)).not.toMatch(
+        /Private|private|test-brevo-key|123456|patient@/,
+      );
+    },
+  );
+
+  it('classifies a fetch failure without exposing its error message or network details', async () => {
+    mockBrevo().mockRejectedValue(
+      new TypeError('Private network details test-brevo-key 123456 patient@example.test'),
+    );
+    await expect(
+      createEmailService(50, { BREVO_API_KEY: 'test-brevo-key' }).sendVerificationCode(
+        'patient@example.test',
+        '123456',
+      ),
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      message: 'The email service could not be reached. Please try again shortly.',
+      details: { channel: 'email', provider: 'brevo', reason: 'network_error' },
+    });
+    expect(Logger.prototype.error).toHaveBeenCalledWith({
+      provider: 'brevo',
+      reason: 'network_error',
+    });
+  });
+
+  it('reports missing email configuration in production without exposing a dev provider', async () => {
+    const service = createEmailService(50, {
+      RESEND_API_KEY: undefined,
+      NODE_ENV: 'production',
+      DATABASE_URL:
+        'postgresql://postgres.project-ref:password@aws-0-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require',
+    });
+    await expect(
+      service.sendVerificationCode('patient@example.test', '123456'),
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      message: 'Email sending is not configured. Please contact support.',
+      details: { channel: 'email', provider: 'none', reason: 'provider_missing' },
+    });
+    expect(Logger.prototype.error).toHaveBeenCalledWith({
+      provider: 'none',
+      reason: 'provider_missing',
+    });
+  });
+
+  it('classifies SMTP authentication failures without copying SMTP response details', async () => {
+    smtpSend.mockRejectedValue({
+      code: 'EAUTH',
+      responseCode: 535,
+      response: 'Private SMTP credential',
+      command: 'AUTH',
+    });
+    const service = createEmailService(50, {
+      SMTP_HOST: 'smtp.example.test',
+      SMTP_USER: 'user',
+      SMTP_PASS: 'secret',
+    });
+    await expect(
+      service.sendPasswordResetCode('patient@example.test', '123456'),
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'smtp', reason: 'authentication_failed' },
+    });
+    expect(Logger.prototype.error).toHaveBeenCalledWith({
+      provider: 'smtp',
+      reason: 'authentication_failed',
+    });
+  });
+
+  it('classifies Resend HTTP failures and SDK network failures separately', async () => {
+    const service = createEmailService();
+    resendSend.mockResolvedValueOnce({
+      data: null,
+      error: { name: 'restricted_api_key', statusCode: 403, message: 'Private Resend payload' },
+    });
+    await expect(
+      service.sendVerificationCode('patient@example.test', '123456'),
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'resend', reason: 'access_denied', httpStatus: 403 },
+    });
+    resendSend.mockResolvedValueOnce({
+      data: null,
+      error: { name: 'application_error', statusCode: null, message: 'Private network error' },
+    });
+    await expect(
+      service.sendVerificationCode('patient@example.test', '123456'),
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'resend', reason: 'network_error' },
+    });
+    expect(JSON.stringify(vi.mocked(Logger.prototype.error).mock.calls)).not.toContain('Private');
+  });
   it('preserves SMTP precedence over Resend and socket timeout settings', async () => {
     const service = createEmailService(100, {
       SMTP_HOST: 'smtp.example.test',
@@ -278,7 +418,10 @@ describe('EmailService provider reliability', () => {
     const service = createEmailService(5, { BREVO_API_KEY: 'test-brevo-key' });
     await expect(
       service.sendPasswordResetCode('patient@example.test', '123456'),
-    ).rejects.toMatchObject({ code: 'PROVIDER_FAILURE' });
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'brevo', reason: 'timeout' },
+    });
     expect(requestOptions(fetchMock).signal).toBeInstanceOf(AbortSignal);
     expect(requestOptions(fetchMock).signal?.aborted).toBe(true);
   });
@@ -298,7 +441,13 @@ describe('EmailService provider reliability', () => {
       service.sendVerificationCode('patient@example.test', '123456'),
     ).rejects.toMatchObject({
       code: 'PROVIDER_FAILURE',
-      message: 'We could not send the email right now. Please try again later.',
+      message: 'Email service authentication failed. Please contact support.',
+      details: {
+        channel: 'email',
+        provider: 'brevo',
+        reason: 'authentication_failed',
+        httpStatus: 401,
+      },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const logs = JSON.stringify(vi.mocked(Logger.prototype.error).mock.calls);
@@ -328,7 +477,12 @@ describe('EmailService provider reliability', () => {
       }),
     ).rejects.toMatchObject({
       code: 'PROVIDER_FAILURE',
-      details: { provider: 'brevo', reason: 'duplicate_parameter' },
+      details: {
+        channel: 'email',
+        provider: 'brevo',
+        reason: 'delivery_unconfirmed',
+        httpStatus: 400,
+      },
     });
   });
 
@@ -347,7 +501,10 @@ describe('EmailService provider reliability', () => {
         'patient@example.test',
         '123456',
       ),
-    ).rejects.toMatchObject({ code: 'PROVIDER_FAILURE' });
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'brevo', reason: 'invalid_response' },
+    });
   });
   it('uses a stable idempotency key for retries of the same notification event', async () => {
     resendSend.mockResolvedValue({ data: { id: 'email-id' }, error: null });

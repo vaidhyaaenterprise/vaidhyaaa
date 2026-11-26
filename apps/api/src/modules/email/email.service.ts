@@ -5,7 +5,12 @@ import { createTransport, type Transporter } from 'nodemailer';
 import { Resend, type CreateEmailRequestOptions } from 'resend';
 
 import { type ApiEnv } from '@vaidya/config';
-import { AppError } from '@vaidya/shared';
+import {
+  AppError,
+  getSafeEmailProviderError,
+  type EmailErrorProvider,
+  type EmailProviderFailureReason,
+} from '@vaidya/shared';
 
 import { API_ENV } from '../../config/api-config.module';
 
@@ -93,7 +98,97 @@ function buildEmailLayout(input: EmailLayoutInput): string {
 </html>`;
 }
 
-type EmailProvider = 'brevo' | 'smtp' | 'resend' | 'dev';
+type EmailProvider = Exclude<EmailErrorProvider, 'none'> | 'dev';
+
+class EmailProviderTimeoutError extends Error {}
+
+function emailFailure(
+  provider: EmailErrorProvider,
+  reason: EmailProviderFailureReason,
+  httpStatus?: number,
+): AppError {
+  const safe = getSafeEmailProviderError({
+    channel: 'email',
+    provider,
+    reason,
+    ...(httpStatus !== undefined &&
+    Number.isInteger(httpStatus) &&
+    httpStatus >= 400 &&
+    httpStatus <= 599
+      ? { httpStatus }
+      : {}),
+  })!;
+  return new AppError('PROVIDER_FAILURE', safe.message, safe.details);
+}
+
+function errorRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function providerRejection(
+  provider: EmailErrorProvider,
+  status: number | undefined,
+  payload: unknown,
+): AppError {
+  const error = errorRecord(payload);
+  const code = error.code ?? error.name;
+  if (status === 401) {
+    return emailFailure(provider, 'authentication_failed', status);
+  }
+  if (status === 403) return emailFailure(provider, 'access_denied', status);
+  if (status === 408) return emailFailure(provider, 'timeout', status);
+  if (status === 429) return emailFailure(provider, 'rate_limited', status);
+  if (status !== undefined && status >= 500)
+    return emailFailure(provider, 'provider_unavailable', status);
+  if (provider === 'brevo' && status === 400 && code === 'duplicate_parameter') {
+    return emailFailure(provider, 'delivery_unconfirmed', status);
+  }
+  if (code === 'unauthorized' || code === 'invalid_api_key' || code === 'missing_api_key') {
+    return emailFailure(provider, 'authentication_failed', status);
+  }
+  // Brevo reports sender verification failures as invalid_parameter. Inspect
+  // only this narrow phrase; never copy its provider-supplied text into logs.
+  if (
+    provider === 'brevo' &&
+    status === 400 &&
+    code === 'invalid_parameter' &&
+    typeof error.message === 'string' &&
+    (/\bsender(?:\s+email)?(?:\s+address)?\s+(?:is\s+)?(?:not\s+(?:valid|verified|authorized|allowed)|invalid|unverified)\b/i.test(
+      error.message,
+    ) ||
+      /\b(?:invalid|unverified)\s+sender\b/i.test(error.message))
+  )
+    return emailFailure(provider, 'sender_rejected', status);
+  return emailFailure(
+    provider,
+    status === undefined ? 'network_error' : 'request_rejected',
+    status,
+  );
+}
+
+function classifyEmailFailure(error: unknown, provider: EmailErrorProvider): AppError {
+  if (error instanceof AppError && error.code === 'PROVIDER_FAILURE') {
+    const safe = getSafeEmailProviderError(error.details);
+    if (safe && safe.details.provider === provider) {
+      return new AppError('PROVIDER_FAILURE', safe.message, safe.details);
+    }
+  }
+  const record = errorRecord(error);
+  if (
+    error instanceof EmailProviderTimeoutError ||
+    record.name === 'AbortError' ||
+    record.code === 'ETIMEDOUT'
+  ) {
+    return emailFailure(provider, 'timeout');
+  }
+  if (provider === 'smtp') {
+    if (record.code === 'EAUTH') return emailFailure(provider, 'authentication_failed');
+    if (record.code === 'EENVELOPE' || record.code === 'EMESSAGE') {
+      return emailFailure(provider, 'request_rejected');
+    }
+  }
+  return emailFailure(provider, 'network_error');
+}
 
 async function withAbortableProviderTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
@@ -104,7 +199,7 @@ async function withAbortableProviderTimeout<T>(
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(() => {
       controller.abort();
-      reject(new Error('email_provider_timeout'));
+      reject(new EmailProviderTimeoutError());
     }, timeoutMs);
   });
 
@@ -133,7 +228,10 @@ function emailIdempotencyKey(input: NotificationEmailInput): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function parseSender(sender: string): { email: string; name?: string } {
+function parseSender(
+  sender: string,
+  provider: EmailErrorProvider,
+): { email: string; name?: string } {
   const match = sender.match(/^(.*?)\s*<([^<>]+)>$/);
   const email = (match?.[2] ?? sender).trim();
   const name = match?.[1]?.trim().replace(/^"(.*)"$/, '$1');
@@ -142,10 +240,7 @@ function parseSender(sender: string): { email: string; name?: string } {
     !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email) ||
     email.toLowerCase().endsWith('.local')
   ) {
-    throw new AppError(
-      'PROVIDER_FAILURE',
-      'Email sender is not configured correctly. Set EMAIL_FROM to a verified sender address.',
-    );
+    throw emailFailure(provider, 'sender_invalid');
   }
   return { email, ...(name ? { name } : {}) };
 }
@@ -187,14 +282,11 @@ export class EmailService {
 
   private get from(): string {
     const configured = this.env.EMAIL_FROM?.trim();
-    if (!configured && this.providerConfigured) {
-      throw new AppError(
-        'PROVIDER_FAILURE',
-        'Email sender is not configured. Set EMAIL_FROM to a verified sender address.',
-      );
+    if (!configured && this.provider !== 'dev') {
+      throw emailFailure(this.provider, 'sender_missing');
     }
     const sender = (configured || DEFAULT_EMAIL_FROM).replace(/^Vaidya(?=\s*<)/, 'Vaidhyaa');
-    if (this.providerConfigured) parseSender(sender);
+    if (this.provider !== 'dev') parseSender(sender, this.provider);
     return sender;
   }
 
@@ -231,7 +323,9 @@ export class EmailService {
 
   async sendNotificationEmail(input: NotificationEmailInput): Promise<{ messageId: string }> {
     if (!this.providerConfigured) {
-      throw new AppError('PROVIDER_FAILURE', 'No email provider is configured for notifications.');
+      const failure = emailFailure('none', 'provider_missing');
+      this.logFailure(failure);
+      throw failure;
     }
     return this.send(input);
   }
@@ -244,11 +338,9 @@ export class EmailService {
         );
         return { messageId: 'dev-console' };
       }
-      this.logger.error('No email provider is configured so the email could not be sent.');
-      throw new AppError(
-        'PROVIDER_FAILURE',
-        'We could not send the email right now. Please try again later.',
-      );
+      const failure = emailFailure('none', 'provider_missing');
+      this.logFailure(failure);
+      throw failure;
     }
 
     try {
@@ -257,19 +349,20 @@ export class EmailService {
         idempotencyKey: emailIdempotencyKey(input),
       });
       if (typeof messageId !== 'string' || !messageId.trim()) {
-        throw new Error('email_provider_missing_message_id');
+        throw emailFailure(this.provider, 'invalid_response');
       }
       return { messageId };
     } catch (error) {
-      if (error instanceof AppError) {
-        throw error;
-      }
-      this.logger.error(`Email send failed (provider=${this.provider}).`);
-      throw new AppError(
-        'PROVIDER_FAILURE',
-        'We could not send the email right now. Please try again later.',
-      );
+      const failure = classifyEmailFailure(error, this.provider);
+      this.logFailure(failure);
+      throw failure;
     }
+  }
+
+  private logFailure(failure: AppError): void {
+    const safe = getSafeEmailProviderError(failure.details)!;
+    const { provider, reason, httpStatus } = safe.details;
+    this.logger.error({ provider, reason, ...(httpStatus !== undefined ? { httpStatus } : {}) });
   }
 
   private async sendViaProvider(
@@ -287,7 +380,7 @@ export class EmailService {
           },
           signal,
           body: JSON.stringify({
-            sender: parseSender(from),
+            sender: parseSender(from, 'brevo'),
             to: [{ email: input.to }],
             subject: input.subject,
             htmlContent: input.html,
@@ -297,26 +390,14 @@ export class EmailService {
         });
         const payload: unknown = await response.json().catch(() => null);
         if (!response.ok) {
-          if (
-            payload &&
-            typeof payload === 'object' &&
-            'code' in payload &&
-            payload.code === 'duplicate_parameter'
-          ) {
-            throw new AppError(
-              'PROVIDER_FAILURE',
-              'Email delivery could not be confirmed. Check delivery status before retrying.',
-              { provider: 'brevo', reason: 'duplicate_parameter' },
-            );
-          }
-          throw new Error('email_provider_rejected');
+          throw providerRejection('brevo', response.status, payload);
         }
         const messageId =
           payload && typeof payload === 'object' && 'messageId' in payload
             ? payload.messageId
             : undefined;
         if (typeof messageId !== 'string' || !messageId.trim()) {
-          throw new Error('email_provider_missing_message_id');
+          throw emailFailure('brevo', 'invalid_response');
         }
         return { messageId };
       }, this.env.EMAIL_PROVIDER_TIMEOUT_MS);
@@ -357,19 +438,15 @@ export class EmailService {
       }, this.env.EMAIL_PROVIDER_TIMEOUT_MS);
 
       if (error) {
-        this.logger.error('Email send failed (provider=resend).');
-        throw new AppError(
-          'PROVIDER_FAILURE',
-          'We could not send the email right now. Please try again later.',
-        );
+        const status = errorRecord(error).statusCode;
+        throw providerRejection('resend', typeof status === 'number' ? status : undefined, error);
       }
 
       return { messageId: data?.id };
     }
 
-    throw new AppError(
-      'PROVIDER_FAILURE',
-      'We could not send the email right now. Please try again later.',
-    );
+    throw this.provider === 'dev'
+      ? emailFailure('none', 'provider_missing')
+      : emailFailure(this.provider, 'provider_unavailable');
   }
 }

@@ -10,28 +10,31 @@ import { NotificationDeliveryService } from '../src/modules/notification/notific
 import { PortalMajorUpdateService } from '../src/modules/notification/portal-major-update.service';
 
 describe('application email module wiring', () => {
-  it('resolves verification and notification email services with the exact Vercel key alias', async () => {
-    const env = parseApiEnv({
-      NODE_ENV: 'test',
-      APP_ENV: 'local',
-      AUTH_MODE: 'dev',
-      DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/vaidya_test',
-      JWT_SECRET: 'email-wiring-test-secret',
-      Brevo_apikey: 'fake-api-key',
-      EMAIL_FROM: 'Vaidhyaa <sender@example.test>',
-    });
-    const app = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(API_ENV)
-      .useValue(env)
-      .overrideProvider(DATABASE_CONNECTION)
-      .useValue({ db: {}, client: { end: async () => undefined } })
-      .compile();
-    try {
-      expect(app.get(EmailService).providerConfigured).toBe(true);
-      expect(app.get(NotificationDeliveryService)).toBeInstanceOf(NotificationDeliveryService);
-      expect(app.get(PortalMajorUpdateService)).toBeInstanceOf(PortalMajorUpdateService);
-    } finally {
-      await app.close();
-    }
-  });
+  it.each(['BREVO_API_KEY', 'Brevo_apikey'])(
+    'resolves verification and notification email services with %s',
+    async (keyName) => {
+      const env = parseApiEnv({
+        NODE_ENV: 'test',
+        APP_ENV: 'local',
+        AUTH_MODE: 'dev',
+        DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/vaidya_test',
+        JWT_SECRET: 'email-wiring-test-secret',
+        [keyName]: 'fake-api-key',
+        EMAIL_FROM: 'Vaidhyaa <sender@example.test>',
+      });
+      const app = await Test.createTestingModule({ imports: [AppModule] })
+        .overrideProvider(API_ENV)
+        .useValue(env)
+        .overrideProvider(DATABASE_CONNECTION)
+        .useValue({ db: {}, client: { end: async () => undefined } })
+        .compile();
+      try {
+        expect(app.get(EmailService).providerConfigured).toBe(true);
+        expect(app.get(NotificationDeliveryService)).toBeInstanceOf(NotificationDeliveryService);
+        expect(app.get(PortalMajorUpdateService)).toBeInstanceOf(PortalMajorUpdateService);
+      } finally {
+        await app.close();
+      }
+    },
+  );
 });

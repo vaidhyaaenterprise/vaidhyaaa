@@ -5,7 +5,14 @@ import { FastifyRequest } from 'fastify';
 
 import { type ApiEnv } from '@vaidya/config';
 import { createRepositories, DatabaseService, type Repositories } from '@vaidya/db';
-import { AppError, type AuthContext, type ClinicRole, type PlatformRole } from '@vaidya/shared';
+import {
+  AppError,
+  getSafeEmailProviderError,
+  type AuthContext,
+  type ClinicRole,
+  type EmailProviderFailureReason,
+  type PlatformRole,
+} from '@vaidya/shared';
 
 import { hashPassword, verifyPassword } from '../../common/crypto/password';
 import { generateOtp, hashOtp, verifyOtp } from '../../common/crypto/otp';
@@ -27,6 +34,15 @@ const DEV_STUB_OTP = '000000';
 const OTP_TTL_MS = 10 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const RESEND_COOLDOWN_MS = 60 * 1000;
+const REJECTED_EMAIL_REASONS = new Set<EmailProviderFailureReason>([
+  'provider_missing',
+  'sender_missing',
+  'sender_invalid',
+  'authentication_failed',
+  'access_denied',
+  'sender_rejected',
+  'request_rejected',
+]);
 
 export type MeResponse = {
   user: {
@@ -65,6 +81,7 @@ export class AuthService {
   private readonly repos: Repositories;
   private readonly passwordResetCooldowns = new Map<string, number>();
   private readonly activityLogger = new Logger('AuthActivity');
+  private readonly emailLogger = new Logger('AuthEmail');
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
@@ -294,7 +311,10 @@ export class AuthService {
   }
 
   async loginWithUsernamePassword(
-    username: string, password: string, requestedRole?: ClinicRole, activityRequestId?: string,
+    username: string,
+    password: string,
+    requestedRole?: ClinicRole,
+    activityRequestId?: string,
   ) {
     const normalized = username.trim().toLowerCase();
     const invalidCredentialsMessage = requestedRole
@@ -344,8 +364,12 @@ export class AuthService {
       }
 
       loginScope = { clinicId: membership.clinicId, clinicRole };
-      activityAuth = { userId: user.id, ...loginScope,
-        ...(clinicRole === 'doctor' && membership.doctorId ? { doctorId: membership.doctorId } : {}),
+      activityAuth = {
+        userId: user.id,
+        ...loginScope,
+        ...(clinicRole === 'doctor' && membership.doctorId
+          ? { doctorId: membership.doctorId }
+          : {}),
       };
 
       clinics = memberships.map((row) => ({
@@ -477,7 +501,12 @@ export class AuthService {
       throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
     }
 
-    await send(otp);
+    try {
+      await send(otp);
+    } catch (error) {
+      await this.invalidateRejectedEmailOtp(token.id, error);
+      throw error;
+    }
   }
 
   private async issuePasswordResetCode(email: string): Promise<void> {
@@ -511,7 +540,31 @@ export class AuthService {
       throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
     }
 
-    await this.emailService.sendPasswordResetCode(email, otp);
+    try {
+      await this.emailService.sendPasswordResetCode(email, otp);
+    } catch (error) {
+      const invalidated = await this.invalidateRejectedEmailOtp(token.id, error);
+      if (invalidated && this.passwordResetCooldowns.get(email) === now) {
+        this.passwordResetCooldowns.delete(email);
+      }
+      throw error;
+    }
+  }
+
+  private async invalidateRejectedEmailOtp(tokenId: string, error: unknown): Promise<boolean> {
+    if (!(error instanceof AppError) || error.code !== 'PROVIDER_FAILURE') return false;
+    const failure = getSafeEmailProviderError(error.details);
+    if (!failure || !REJECTED_EMAIL_REASONS.has(failure.details.reason)) return false;
+
+    try {
+      // Scope cleanup to this attempt. A concurrent request may have issued a
+      // newer token while the email provider was responding.
+      await this.repos.otp.markUsed(tokenId);
+      return true;
+    } catch {
+      this.emailLogger.warn('A rejected email verification code could not be invalidated.');
+      return false;
+    }
   }
 
   private async verifyOtpToken(
@@ -557,12 +610,23 @@ export class AuthService {
   /** Called only after a new password/OTP sign-in succeeds, never for token restoration. */
   private async recordSuccessfulSignIn(auth: AuthContext, requestId?: string): Promise<void> {
     if (!auth.clinicId) return;
-    const attribution = { clinicId: auth.clinicId, actorUserId: auth.userId, requestId: requestId || randomUUID() };
+    const attribution = {
+      clinicId: auth.clinicId,
+      actorUserId: auth.userId,
+      requestId: requestId || randomUUID(),
+    };
     try {
       if (auth.clinicRole === 'doctor' && auth.doctorId) {
-        await this.repos.portalActivity.insertAuthEvent({ ...attribution, actorRole: 'doctor', doctorId: auth.doctorId });
+        await this.repos.portalActivity.insertAuthEvent({
+          ...attribution,
+          actorRole: 'doctor',
+          doctorId: auth.doctorId,
+        });
       } else if (auth.clinicRole === 'clinic_admin') {
-        await this.repos.portalActivity.insertAuthEvent({ ...attribution, actorRole: 'clinic_admin' });
+        await this.repos.portalActivity.insertAuthEvent({
+          ...attribution,
+          actorRole: 'clinic_admin',
+        });
       }
     } catch {
       // A telemetry outage must not change valid credential verification or leak credentials.

@@ -2,6 +2,7 @@ import {
   apiErrorBodySchema,
   apiSuccessBodySchema,
   createRequestId,
+  getSafeEmailProviderError,
   REQUEST_ID_HEADER,
 } from '@vaidya/shared';
 
@@ -259,10 +260,16 @@ async function parseResponse<T>(response: Response): Promise<T> {
           }
         : readServerErrorMetadata(payload, response);
 
+      // Only known email failure tags may select a public 5xx message. The
+      // upstream message and any extra provider details remain untrusted.
+      const emailFailure =
+        parsed.success && parsed.data.error.code === 'PROVIDER_FAILURE'
+          ? getSafeEmailProviderError(parsed.data.error.details)
+          : null;
       throw new ApiRequestError({
         ...metadata,
-        message: SERVICE_UNAVAILABLE_MESSAGE,
-        details: {},
+        message: emailFailure?.message ?? SERVICE_UNAVAILABLE_MESSAGE,
+        details: emailFailure ? { ...emailFailure.details } : {},
       });
     }
 

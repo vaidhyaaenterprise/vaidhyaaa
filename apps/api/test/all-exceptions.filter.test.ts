@@ -185,6 +185,107 @@ describe('AllExceptionsFilter', () => {
     );
   });
 
+  it.each([
+    {
+      reason: 'sender_missing',
+      message: 'Email sender is not configured. Please contact support.',
+    },
+    {
+      reason: 'authentication_failed',
+      message: 'Email service authentication failed. Please contact support.',
+    },
+  ])(
+    'reconstructs an actionable email failure for $reason without forwarding provider content',
+    ({ reason, message }) => {
+      const { filter, logError } = createFilter();
+      const { host, reply } = createHost('req_safe_email');
+      filter.catch(
+        new AppError('PROVIDER_FAILURE', 'Unsafe upstream secret', {
+          channel: 'email',
+          provider: 'brevo',
+          reason,
+          provider_response: 'private provider response',
+          api_key: 'private-key',
+        }),
+        host,
+      );
+      expect(reply.status).toHaveBeenCalledWith(HttpStatus.BAD_GATEWAY);
+      expect(reply.header).toHaveBeenCalledWith(REQUEST_ID_HEADER, 'req_safe_email');
+      expect(getSentBody(reply)).toEqual({
+        error: {
+          code: 'PROVIDER_FAILURE',
+          message,
+          details: { channel: 'email', provider: 'brevo', reason },
+          request_id: 'req_safe_email',
+        },
+      });
+      expect(JSON.stringify(getSentBody(reply))).not.toContain('Unsafe upstream secret');
+      expect(JSON.stringify(getSentBody(reply))).not.toContain('private');
+      expect(logError).toHaveBeenCalledWith(
+        `[req_safe_email] ${message} ${JSON.stringify({ channel: 'email', provider: 'brevo', reason })}`,
+        undefined,
+        'AllExceptionsFilter',
+      );
+      expect(JSON.stringify(logError.mock.calls)).not.toContain('Unsafe upstream secret');
+      expect(JSON.stringify(logError.mock.calls)).not.toContain('private');
+    },
+  );
+
+  it('preserves only a valid provider HTTP status in safe email diagnostics', () => {
+    const { filter } = createFilter();
+    const { host, reply } = createHost();
+    filter.catch(
+      new AppError('PROVIDER_FAILURE', 'secret', {
+        channel: 'email',
+        provider: 'brevo',
+        reason: 'authentication_failed',
+        httpStatus: 401,
+        credential: 'private',
+      }),
+      host,
+    );
+    expect(getSentBody(reply).error.details).toEqual({
+      channel: 'email',
+      provider: 'brevo',
+      reason: 'authentication_failed',
+      httpStatus: 401,
+    });
+  });
+
+  it.each([
+    { channel: 'email', provider: 'brevo', reason: 'unknown_provider_diagnostic' },
+    { channel: 'database', provider: 'brevo', reason: 'sender_missing' },
+    { channel: 'email', provider: 'unknown_provider', reason: 'sender_missing' },
+    { public: true, message: 'Secret provider output' },
+  ])('keeps unsupported 5xx provider diagnostics masked: %j', (details) => {
+    const { filter } = createFilter();
+    const { host, reply } = createHost();
+    filter.catch(new AppError('PROVIDER_FAILURE', 'Secret provider output', details), host);
+    expect(getSentBody(reply).error).toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      message: SAFE_INTERNAL_ERROR_MESSAGE,
+      details: {},
+    });
+  });
+
+  it('does not allow email-looking details to unmask a different error code', () => {
+    const { filter } = createFilter();
+    const { host, reply } = createHost();
+    filter.catch(
+      new AppError('INTERNAL_ERROR', 'Database password', {
+        channel: 'email',
+        provider: 'brevo',
+        reason: 'sender_missing',
+      }),
+      host,
+    );
+    expect(getSentBody(reply).error).toMatchObject({
+      code: 'INTERNAL_ERROR',
+      message: SAFE_INTERNAL_ERROR_MESSAGE,
+      details: {},
+    });
+  });
+
   it('preserves AppError messages and details for 4xx responses', () => {
     const { filter, logError } = createFilter();
     const { host, reply } = createHost('req_slot_full');

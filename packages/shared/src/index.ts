@@ -10,6 +10,14 @@ export {
   type ApiErrorBody,
   type ApiErrorCode,
 } from './errors/index';
+export {
+  EMAIL_ERROR_PROVIDERS,
+  EMAIL_PROVIDER_FAILURE_REASONS,
+  getSafeEmailProviderError,
+  type EmailErrorProvider,
+  type EmailProviderFailureReason,
+  type SafeEmailProviderErrorDetails,
+} from './errors/email-provider-error';
 
 export {
   apiSuccessBodySchema,

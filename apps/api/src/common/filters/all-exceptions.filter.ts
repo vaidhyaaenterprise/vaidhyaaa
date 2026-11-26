@@ -8,7 +8,13 @@ import {
 } from '@nestjs/common';
 import { FastifyReply, FastifyRequest } from 'fastify';
 
-import { AppError, type ApiErrorCode, REQUEST_ID_HEADER, toApiErrorBody } from '@vaidya/shared';
+import {
+  AppError,
+  type ApiErrorCode,
+  getSafeEmailProviderError,
+  REQUEST_ID_HEADER,
+  toApiErrorBody,
+} from '@vaidya/shared';
 
 import { REQUEST_ID_CONTEXT_KEY } from '../constants';
 import { isTransientDatabaseError } from '../database/transient-database-error';
@@ -92,13 +98,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
-      const logMessage = getExceptionLogMessage(exception, message);
-      const trace = exception instanceof Error ? exception.stack : undefined;
+      // Reconstruct the narrow email contract before logging or responding.
+      // Provider exception messages and stacks may contain private diagnostics.
+      const emailFailure =
+        exception instanceof AppError && code === 'PROVIDER_FAILURE'
+          ? getSafeEmailProviderError(details)
+          : null;
+      const logMessage = emailFailure
+        ? `${emailFailure.message} ${JSON.stringify(emailFailure.details)}`
+        : getExceptionLogMessage(exception, message);
+      const trace = !emailFailure && exception instanceof Error ? exception.stack : undefined;
 
       this.logger.error(`[${requestId}] ${logMessage}`, trace, 'AllExceptionsFilter');
 
-      message = SAFE_INTERNAL_ERROR_MESSAGE;
-      details = {};
+      message = emailFailure?.message ?? SAFE_INTERNAL_ERROR_MESSAGE;
+      details = emailFailure ? { ...emailFailure.details } : {};
     }
 
     const body = toApiErrorBody(code, message, requestId, details);

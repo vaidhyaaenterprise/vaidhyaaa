@@ -618,6 +618,145 @@ describe('api client', () => {
     });
   });
 
+  it.each([
+    {
+      reason: 'sender_missing',
+      message: 'Email sender is not configured. Please contact support.',
+    },
+    {
+      reason: 'authentication_failed',
+      message: 'Email service authentication failed. Please contact support.',
+    },
+  ])(
+    'keeps the allowlisted email $reason actionable without trusting the upstream message',
+    async ({ reason, message }) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: {
+                  code: 'PROVIDER_FAILURE',
+                  message: 'Unsafe upstream secret',
+                  details: {
+                    channel: 'email',
+                    provider: 'brevo',
+                    reason,
+                    api_key: 'private-key',
+                    provider_response: 'private diagnostic',
+                  },
+                  request_id: 'req_email_failure',
+                },
+              }),
+              { status: 502 },
+            ),
+        ),
+      );
+      const failure = await apiPost('/v1/auth/send-verification-code', {}).catch(
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(ApiRequestError);
+      expect((failure as ApiRequestError).apiError).toEqual({
+        code: 'PROVIDER_FAILURE',
+        message,
+        requestId: 'req_email_failure',
+        details: { channel: 'email', provider: 'brevo', reason },
+      });
+      expect(JSON.stringify(failure)).not.toContain('Unsafe upstream secret');
+      expect(JSON.stringify(failure)).not.toContain('private-key');
+      expect(JSON.stringify(failure)).not.toContain('private diagnostic');
+    },
+  );
+
+  it('retains an allowlisted email provider status while stripping unrelated fields', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: 'PROVIDER_FAILURE',
+                message: 'Unsafe provider response',
+                details: {
+                  channel: 'email',
+                  provider: 'brevo',
+                  reason: 'authentication_failed',
+                  httpStatus: 401,
+                  url: 'private-url',
+                },
+                request_id: 'req_email_status',
+              },
+            }),
+            { status: 502 },
+          ),
+      ),
+    );
+    await expect(apiPost('/v1/auth/send-verification-code', {})).rejects.toMatchObject({
+      apiError: {
+        code: 'PROVIDER_FAILURE',
+        message: 'Email service authentication failed. Please contact support.',
+        details: {
+          channel: 'email',
+          provider: 'brevo',
+          reason: 'authentication_failed',
+          httpStatus: 401,
+        },
+        requestId: 'req_email_status',
+      },
+    });
+  });
+
+  it.each([
+    {
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'brevo', reason: 'unknown_reason' },
+    },
+    {
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'database', provider: 'brevo', reason: 'sender_missing' },
+    },
+    {
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'unknown', reason: 'sender_missing' },
+    },
+    { code: 'PROVIDER_FAILURE', details: { public: true, message: 'Unsafe secret' } },
+    {
+      code: 'INTERNAL_ERROR',
+      details: { channel: 'email', provider: 'brevo', reason: 'sender_missing' },
+    },
+  ])(
+    'continues masking unsupported or unrelated server failures: %j',
+    async ({ code, details }) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: {
+                  code,
+                  message: 'Unsafe upstream secret',
+                  details,
+                  request_id: 'req_masked_email',
+                },
+              }),
+              { status: 502 },
+            ),
+        ),
+      );
+      await expect(apiPost('/v1/auth/send-verification-code', {})).rejects.toMatchObject({
+        apiError: {
+          code,
+          message: 'The service is temporarily unavailable. Please try again shortly.',
+          details: {},
+          requestId: 'req_masked_email',
+        },
+      });
+    },
+  );
+
   it('sanitizes malformed server errors while retaining available diagnostics', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: false,
