@@ -1,0 +1,238 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DatabaseConnection } from '@vaidya/db';
+import type { MessagingProvider } from '@vaidya/shared';
+import { EmailService } from '../src/modules/email/email.service';
+import { NotificationDeliveryService } from '../src/modules/notification/notification-delivery.service';
+
+const { repository } = vi.hoisted(() => ({
+  repository: {
+    findById: vi.fn(),
+    findSentByDeduplicationKey: vi.fn(),
+    claimForProcessing: vi.fn(),
+    markSent: vi.fn(),
+    markFailed: vi.fn(),
+    markCancelled: vi.fn(),
+  },
+}));
+vi.mock('@vaidya/db', () => ({ createRepositories: () => ({ notification: repository }) }));
+vi.mock('../src/modules/database/database.module', () => ({
+  DATABASE_CONNECTION: Symbol('test-db'),
+}));
+
+const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
+const EVENT_ID = '00000000-0000-0000-0000-000000000201';
+const event = {
+  id: EVENT_ID,
+  clinicId: CLINIC_ID,
+  status: 'pending',
+  channel: 'email',
+  recipientType: 'clinic_admin',
+  recipientPhone: '9876543210',
+  recipientEmail: ' admin@example.test ',
+  templateKey: 'staff.pending_appointment',
+  deduplicationKey: 'pending-appointment:1',
+  payloadJson: {
+    clinic_name: 'Example Clinic',
+    appointment_date: '2026-11-26',
+    appointment_time: '10:30',
+  },
+};
+const email = { sendNotificationEmail: vi.fn() };
+const messaging = { sendSms: vi.fn(), sendWhatsApp: vi.fn() };
+const service = new NotificationDeliveryService(
+  { db: {} } as DatabaseConnection,
+  messaging as unknown as MessagingProvider,
+  email as unknown as EmailService,
+);
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  repository.findById.mockResolvedValue([event]);
+  repository.findSentByDeduplicationKey.mockResolvedValue([]);
+  repository.claimForProcessing.mockResolvedValue(event);
+  repository.markSent.mockImplementation(async (_clinic, _id, providerResponse) => ({
+    ...event,
+    status: 'sent',
+    providerResponseJson: providerResponse,
+  }));
+  repository.markFailed.mockResolvedValue({ ...event, status: 'pending', attemptCount: 1 });
+  email.sendNotificationEmail.mockResolvedValue({ messageId: '<real-email-provider-id>' });
+});
+
+describe('notification delivery retries and existing channels', () => {
+  it('keeps provider failures in the normal retry flow and reuses the same email idempotency key', async () => {
+    email.sendNotificationEmail.mockRejectedValueOnce(new Error('Email provider unavailable'));
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(repository.markFailed).toHaveBeenCalledWith({
+      clinicId: CLINIC_ID,
+      notificationEventId: EVENT_ID,
+      error: 'Email provider unavailable',
+    });
+    expect(repository.markSent).not.toHaveBeenCalled();
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(email.sendNotificationEmail).toHaveBeenCalledTimes(2);
+    const [first, retry] = email.sendNotificationEmail.mock.calls.map((call) => call[0]);
+    expect(retry).toEqual(first);
+    expect(repository.markSent).toHaveBeenCalledOnce();
+  });
+
+  it('does not mark email as sent when the provider has no message identifier', async () => {
+    email.sendNotificationEmail.mockResolvedValueOnce({ messageId: '' });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(repository.markFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: 'The email provider did not confirm delivery.',
+      }),
+    );
+    expect(repository.markSent).not.toHaveBeenCalled();
+  });
+
+  it('does not resend completed notifications or claim a duplicate business event', async () => {
+    repository.findById.mockResolvedValueOnce([{ ...event, status: 'sent' }]);
+    const result = await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(result?.status).toBe('sent');
+    expect(repository.claimForProcessing).not.toHaveBeenCalled();
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+    repository.findSentByDeduplicationKey.mockResolvedValueOnce([
+      { ...event, id: 'earlier-event' },
+    ]);
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(repository.markCancelled).toHaveBeenCalledWith(
+      CLINIC_ID,
+      EVENT_ID,
+      'deduplication_key_already_sent',
+    );
+    expect(repository.claimForProcessing).not.toHaveBeenCalled();
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not send when a different worker already claimed the notification', async () => {
+    repository.claimForProcessing.mockResolvedValueOnce(null);
+    repository.findById
+      .mockResolvedValueOnce([event])
+      .mockResolvedValueOnce([{ ...event, status: 'processing' }]);
+    expect((await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID))?.status).toBe(
+      'processing',
+    );
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+    expect(repository.markSent).not.toHaveBeenCalled();
+  });
+
+  it.each(['sms', 'whatsapp'])('preserves existing %s delivery', async (channel) => {
+    repository.claimForProcessing.mockResolvedValueOnce({ ...event, channel });
+    const provider = channel === 'sms' ? messaging.sendSms : messaging.sendWhatsApp;
+    provider.mockResolvedValueOnce({ providerMessageId: 'existing-messaging-id' });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(provider).toHaveBeenCalledWith({
+      recipient: event.recipientPhone,
+      templateKey: event.templateKey,
+      payload: event.payloadJson,
+    });
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+    expect(repository.markSent).toHaveBeenCalledWith(CLINIC_ID, EVENT_ID, {
+      provider_message_id: 'existing-messaging-id',
+      channel,
+    });
+  });
+
+  it('preserves dashboard delivery without calling an external email or messaging provider', async () => {
+    repository.claimForProcessing.mockResolvedValueOnce({ ...event, channel: 'dashboard' });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(repository.markSent).toHaveBeenCalledWith(CLINIC_ID, EVENT_ID, {
+      provider_message_id: `dashboard_${EVENT_ID}`,
+      channel: 'dashboard',
+    });
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+    expect(messaging.sendSms).not.toHaveBeenCalled();
+    expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('notification email delivery', () => {
+  it('uses safe generic copy for unknown template names without serializing arbitrary payload', async () => {
+    repository.claimForProcessing.mockResolvedValue({
+      ...event,
+      templateKey: 'constructor',
+      payloadJson: { diagnosis: 'PRIVATE_DIAGNOSIS' },
+    });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(email.sendNotificationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: 'Clinic notification',
+        html: expect.not.stringContaining('PRIVATE_DIAGNOSIS'),
+      }),
+    );
+    expect(repository.markSent).toHaveBeenCalledOnce();
+  });
+
+  it('uses the saved email address and real provider receipt, with a stable retry key', async () => {
+    const result = await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(email.sendNotificationEmail).toHaveBeenCalledOnce();
+    expect(email.sendNotificationEmail).toHaveBeenCalledWith({
+      to: 'admin@example.test',
+      subject: 'Appointment needs confirmation',
+      html: expect.stringContaining('Example Clinic'),
+      text: expect.stringContaining('An appointment request is awaiting clinic confirmation.'),
+      idempotencyKey: `notification:${CLINIC_ID}:${EVENT_ID}`,
+    });
+    expect(repository.markSent).toHaveBeenCalledWith(CLINIC_ID, EVENT_ID, {
+      provider_message_id: '<real-email-provider-id>',
+      channel: 'email',
+    });
+    expect(result?.status).toBe('sent');
+    expect(repository.markFailed).not.toHaveBeenCalled();
+    expect(messaging.sendSms).not.toHaveBeenCalled();
+    expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
+  });
+
+  it('escapes major-update fields and excludes unrelated patient and clinical data', async () => {
+    repository.claimForProcessing.mockResolvedValue({
+      ...event,
+      templateKey: 'portal.major_update',
+      payloadJson: {
+        clinicName: 'Clinic <script>bad()</script>',
+        actorName: 'A & B "Doctors"',
+        actorRole: 'doctor',
+        summary: "Changed <hours> & doctor's settings",
+        occurredAt: '2026-11-26T11:30:00Z',
+        patient_name: 'PRIVATE_PATIENT',
+        diagnosis: 'PRIVATE_DIAGNOSIS',
+        examination_notes: 'PRIVATE_NOTES',
+        nested: { secret: 'PRIVATE_NESTED' },
+      },
+    });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    const sent = email.sendNotificationEmail.mock.calls[0]![0] as {
+      html: string;
+      text: string;
+      subject: string;
+    };
+    expect(sent.subject).toBe('Clinic portal update');
+    expect(sent.html).toContain('Clinic &lt;script&gt;bad()&lt;/script&gt;');
+    expect(sent.html).toContain('A &amp; B &quot;Doctors&quot;');
+    expect(sent.html).toContain('Changed &lt;hours&gt; &amp; doctor&#39;s settings');
+    expect(sent.html).toContain('Doctor');
+    expect(sent.text).toContain("Changed <hours> & doctor's settings");
+    expect(sent.text).toContain('2026-11-26T11:30:00Z');
+    for (const content of [sent.html, sent.text]) {
+      expect(content).not.toMatch(/PRIVATE_|diagnosis|examination_notes|\[object Object\]/);
+    }
+    expect(sent.html).not.toContain('<script>');
+  });
+
+  it.each([null, '', '9876543210', 'not-an-email', 'a@example.test,b@example.test'])(
+    'fails a missing or invalid recipient (%s) without falling back to phone or role',
+    async (recipientEmail) => {
+      repository.claimForProcessing.mockResolvedValue({ ...event, recipientEmail });
+      const result = await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+      expect(result?.status).toBe('pending');
+      expect(repository.markFailed).toHaveBeenCalledWith({
+        clinicId: CLINIC_ID,
+        notificationEventId: EVENT_ID,
+        error: 'A valid recipient email address is required.',
+      });
+      expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+      expect(repository.markSent).not.toHaveBeenCalled();
+    },
+  );
+});

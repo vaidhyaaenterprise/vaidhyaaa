@@ -113,7 +113,7 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
       }),
     ).rejects.toMatchObject({
       code: 'SLOT_FULL',
-      message: 'Slot is full for that time.',
+      message: 'No slots are available at that time. Please choose another time.',
     });
 
     expect(harness.slots.updateAppointmentSlotAndTime).not.toHaveBeenCalled();

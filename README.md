@@ -79,6 +79,26 @@ The doctor appointment dashboard reads confirmed/visited appointments for its se
 
 Tests are the only supported local-database workflow. Set `NODE_ENV=test`/`APP_ENV=local` and use `TEST_DATABASE_URL` for the test Postgres container.
 
+## Verification, password-reset, and clinic update email
+
+Email delivery selects the Brevo transactional HTTP API when `BREVO_API_KEY` is configured, then a complete SMTP configuration, then Resend. Provider selection happens at startup. Brevo uses the existing `EMAIL_PROVIDER_TIMEOUT_MS` setting (default 10 seconds).
+
+Configure these server-only variables on the **API Vercel project**, for each deployment environment that sends email:
+
+```dotenv
+BREVO_API_KEY=<your-brevo-api-key>
+EMAIL_FROM="Vaidhyaa <noreply@your-verified-domain.com>"
+EMAIL_PROVIDER_TIMEOUT_MS=10000
+```
+
+The existing case-sensitive Vercel variable **`Brevo_apikey`** is supported as an alias for `BREVO_API_KEY`. A nonblank canonical `BREVO_API_KEY` takes precedence when both exist; blank values are treated as unset. Keep credentials in Vercel's environment settings or ignored local `.env` files. Redeploy the API after changing its environment variables; existing deployments retain their previous configuration. Keep these variables on the server and never add a `NEXT_PUBLIC_` prefix.
+
+Use a Brevo **API key** for HTTP delivery. Brevo SMTP uses its own SMTP key in `SMTP_PASS`; the two credentials are separate. Register and verify the address in `EMAIL_FROM` with Brevo and authenticate its sending domain before production use. Replace example addresses with the actual verified sender; the local `noreply@vaidya.local` fallback cannot deliver production email. See Brevo's [transactional email setup](https://developers.brevo.com/docs/send-a-transactional-email), [sender/domain verification](https://developers.brevo.com/docs/getting-started-with-senders-and-domains), and [SMTP credential documentation](https://developers.brevo.com/docs/smtp-integration).
+
+Successful changes to clinic details/settings, doctor details, user access, schedules, holidays, booking rules, and doctor service assignments/fees enqueue a transactional update email **only to active clinic administrators with a saved email address in that clinic**, including changes made by a doctor. Reads, previews, sign-ins, and clinical notes do not generate these emails. Messages contain the clinic, actor, change category, and time; passwords, verification codes, and clinical payloads are excluded. An email failure does not turn a completed save into a failed save.
+
+Update emails use the existing durable notification outbox and record the real provider message ID. Retries reuse the notification event's provider identity; separate updates remain separate messages. Inline jobs register with Vercel's request-lifetime hook so delivery can finish after the response. A later enqueue also recovers pending events. Keep the persistent worker running for continuous recovery after process restarts: it polls pending notifications every five seconds and releases abandoned processing leases after two minutes. Provider/queue failures remain available for retry; they are never replaced with a mock email delivery receipt. No additional database migration is required for the email integration.
+
 ## Quick start
 
 ```bash

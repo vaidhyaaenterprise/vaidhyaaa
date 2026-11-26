@@ -203,6 +203,20 @@ export class NotificationRepository {
       .limit(limit);
   }
 
+  releaseStaleProcessing(olderThan: Date) {
+    return this.db
+      .update(notificationEvents)
+      .set({ status: 'pending', updatedAt: new Date() })
+      .where(
+        and(
+          eq(notificationEvents.status, 'processing'),
+          lte(notificationEvents.updatedAt, olderThan),
+          sql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
+        ),
+      )
+      .returning({ id: notificationEvents.id });
+  }
+
   listByClinicAndTypes(clinicId: string, eventTypes: string[]) {
     return this.db
       .select()

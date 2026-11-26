@@ -244,9 +244,13 @@ export class AppointmentLifecycleService {
           tx,
         );
         if (load.activeAppointments + load.activeHolds >= slot.capacityTotal) {
-          throw new AppError('SLOT_FULL', 'Slot is full for that time.', {
-            slot_id: slot.id,
-          });
+          throw new AppError(
+            'SLOT_FULL',
+            'No slots are available at that time. Please choose another time.',
+            {
+              slot_id: slot.id,
+            },
+          );
         }
 
         if (appointment.slotHoldId && appointment.slotHoldId !== reservationHold?.id) {

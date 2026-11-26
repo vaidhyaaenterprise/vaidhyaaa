@@ -714,7 +714,7 @@ describe('AppointmentsPageContent', () => {
     });
   });
 
-  it('shows a slot-full conflict and keeps the time editor open', async () => {
+  it('shows an unavailable-slot response and keeps the time editor open', async () => {
     const clinicToday = getClinicDate(new Date(), 'Asia/Kolkata');
     mockedFetchAppointments.mockResolvedValue([
       appointmentRow('confirmed-1', 'Confirmed patient', clinicToday, 'confirmed'),
@@ -729,10 +729,43 @@ describe('AppointmentsPageContent', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(
-      await screen.findByText('Slot is full for that time. Choose another available time.'),
+      await screen.findByText('No slots are available at that time. Please choose another time.'),
     ).toHaveAttribute('role', 'alert');
     expect(screen.getByDisplayValue('10:00')).toBeInTheDocument();
     expect(mockedRescheduleAppointment).not.toHaveBeenCalled();
+  });
+
+  it('keeps the time editor open when the selected slot becomes unavailable while saving', async () => {
+    const clinicToday = getClinicDate(new Date(), 'Asia/Kolkata');
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('confirmed-1', 'Concurrent booking patient', clinicToday, 'confirmed'),
+    ]);
+    mockedFetchAvailableAppointmentSlots.mockResolvedValue([
+      {
+        slot_id: 'slot-10am',
+        doctor_id: '00000000-0000-0000-0000-000000000201',
+        clinic_service_id: '00000000-0000-0000-0000-000000000301',
+        appointment_start: `${clinicToday} 10:00:00`,
+        appointment_end: `${clinicToday} 10:30:00`,
+        available_count: 1,
+      },
+    ]);
+    mockedRescheduleAppointment.mockRejectedValue(
+      new Error('No slots are available at that time. Please choose another time.'),
+    );
+
+    render(<AppointmentsPageContent />);
+
+    expect(await screen.findByText('Concurrent booking patient')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Time' }));
+    fireEvent.change(screen.getByDisplayValue('09:00'), { target: { value: '10:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      await screen.findByText('No slots are available at that time. Please choose another time.'),
+    ).toHaveAttribute('role', 'alert');
+    expect(mockedRescheduleAppointment).toHaveBeenCalledWith(CLINIC_ID, 'confirmed-1', 'slot-10am');
+    expect(screen.getByDisplayValue('10:00')).toBeInTheDocument();
   });
 
   it('looks up availability on the edited date before rescheduling', async () => {

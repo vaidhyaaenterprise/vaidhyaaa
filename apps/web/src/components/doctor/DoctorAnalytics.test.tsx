@@ -41,6 +41,7 @@ function analyticsData(): DoctorAnalyticsData {
       confirmed_this_month: 42,
       new_confirmed_this_month: 17,
       follow_up_confirmed_this_month: 25,
+      visited_this_month: 11,
       average_confirmed_per_day: 3,
     },
     trends: {
@@ -91,6 +92,7 @@ function emptyAnalytics(): DoctorAnalyticsData {
       confirmed_this_month: 0,
       new_confirmed_this_month: 0,
       follow_up_confirmed_this_month: 0,
+      visited_this_month: 0,
       average_confirmed_per_day: 0,
     },
     trends: {
@@ -132,11 +134,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('DoctorAnalytics', () => {
-  it('renders database analytics, limits conditions to five and monthly summary to six months', async () => {
+  it('renders visit completion, five KPIs, and up to six months of appointment history', async () => {
     render(<DoctorAnalytics />);
 
     expect(
-      screen.getByText('Visualise patient visits, conditions, and trends for Dr. Dynamic'),
+      screen.getByText(
+        'Visualise confirmed appointments, completed visits, age groups, and trends for Dr. Dynamic',
+      ),
     ).toBeInTheDocument();
 
     const totalCard = (await screen.findByText('Confirmed This Month')).parentElement!;
@@ -147,6 +151,13 @@ describe('DoctorAnalytics', () => {
       ),
     ).toBeInTheDocument();
     expect(within(totalCard).queryByText(/currently confirmed/i)).not.toBeInTheDocument();
+    const newlyConfirmedCard = screen.getAllByText('Newly Confirmed')[0]!.parentElement!;
+    expect(within(newlyConfirmedCard).getByText('17')).toBeInTheDocument();
+    const followUpCard = screen.getAllByText('Follow-up Appointments')[0]!.parentElement!;
+    expect(within(followUpCard).getByText('25')).toBeInTheDocument();
+    const visitedKpi = screen.getByText('Visited This Month').parentElement!;
+    expect(within(visitedKpi).getByText('11')).toBeInTheDocument();
+    expect(screen.getAllByText('Avg Confirmed / Day')[0]).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'Confirmed Appointment Trend' }),
     ).toBeInTheDocument();
@@ -158,10 +169,12 @@ describe('DoctorAnalytics', () => {
     expect(screen.getByRole('heading', { name: 'Visited Appointment Trend' })).toBeInTheDocument();
 
     const confirmedCard = screen.getByTestId('confirmed-trend-card');
+    expect(within(confirmedCard).queryByRole('button', { name: 'Area' })).not.toBeInTheDocument();
+    expect(within(confirmedCard).getByRole('button', { name: 'Bar' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(within(confirmedCard).getByText('17 Nov')).toBeInTheDocument();
-    expect(within(confirmedCard).getByText('17 Nov: New 4')).toBeInTheDocument();
-    expect(within(confirmedCard).getByText('17 Nov: Follow-up 4')).toBeInTheDocument();
-    fireEvent.click(within(confirmedCard).getByRole('button', { name: 'Bar' }));
     expect(within(confirmedCard).getByTitle('17 Nov: Total 8')).toBeInTheDocument();
     expect(within(confirmedCard).getByTitle('17 Nov: New 4')).toBeInTheDocument();
     expect(within(confirmedCard).getByTitle('17 Nov: Follow-up 4')).toBeInTheDocument();
@@ -169,34 +182,43 @@ describe('DoctorAnalytics', () => {
     expect(within(confirmedCard).getByText('16–22 Nov')).toBeInTheDocument();
 
     const visitedCard = screen.getByTestId('visited-trend-card');
-    expect(within(visitedCard).getByText('17 Nov: Total 3')).toBeInTheDocument();
+    expect(within(visitedCard).queryByRole('button', { name: 'Area' })).not.toBeInTheDocument();
+    expect(within(visitedCard).getByRole('button', { name: 'Bar' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(within(visitedCard).getByTitle('17 Nov: Total 3')).toBeInTheDocument();
     expect(within(visitedCard).getByRole('button', { name: 'Daily' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
 
-    for (const condition of [
-      'Condition One',
-      'Condition Two',
-      'Condition Three',
-      'Condition Four',
-      'Condition Five',
-    ]) {
-      expect(screen.getByText(condition)).toBeInTheDocument();
-    }
+    const breakdown = screen.getByTestId('doctor-analytics-breakdown');
+    expect(within(breakdown).getByText(/Visit Completion/)).toBeInTheDocument();
+    expect(
+      within(breakdown).getByText(
+        'Visited versus not visited among confirmed appointments this month.',
+      ),
+    ).toBeInTheDocument();
+    const visitedOutcome = within(breakdown).getByText('Visited').closest('div')!;
+    expect(within(visitedOutcome).getByText('11')).toBeInTheDocument();
+    const notVisitedOutcome = within(breakdown).getByText('Not visited').closest('div')!;
+    expect(within(notVisitedOutcome).getByText('31')).toBeInTheDocument();
+    expect(screen.queryByText(/Top Conditions/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Condition One')).not.toBeInTheDocument();
     expect(screen.queryByText('Condition Six')).not.toBeInTheDocument();
     expect(screen.queryByText('Visit Type')).not.toBeInTheDocument();
-    expect(
-      screen.getByText('Based on reasons for appointments currently confirmed.'),
-    ).toBeInTheDocument();
 
     const summary = screen.getByRole('table');
+    expect(screen.getByText('Monthly Appointment History')).toBeInTheDocument();
     expect(within(summary).getAllByRole('row')).toHaveLength(7);
     expect(within(summary).queryByText('May 2026')).not.toBeInTheDocument();
     for (const month of ['Jun 2026', 'Jul 2026', 'Aug 2026', 'Sep 2026', 'Oct 2026', 'Nov 2026']) {
       expect(within(summary).getByText(month)).toBeInTheDocument();
     }
     expect(within(summary).getByText('Confirmed Appointments')).toBeInTheDocument();
+    expect(within(summary).getByText('Newly Confirmed')).toBeInTheDocument();
+    expect(within(summary).getByText('Follow-up Appointments')).toBeInTheDocument();
     const currentMonthRow = within(summary).getByText('Nov 2026').closest('tr')!;
     expect(within(currentMonthRow).getByText('42')).toBeInTheDocument();
     expect(within(currentMonthRow).getByText('17')).toBeInTheDocument();
@@ -314,12 +336,9 @@ describe('DoctorAnalytics', () => {
     expect(confirmedFollowUp).toHaveAttribute('aria-pressed', 'true');
 
     const confirmedChart = within(confirmedCard).getByTestId('confirmed-trend-chart');
-    const renderedSeriesTitles = Array.from(confirmedChart.querySelectorAll('svg title')).map(
-      (element) => element.textContent,
-    );
-    expect(renderedSeriesTitles).not.toContain('17 Nov: Total 8');
-    expect(renderedSeriesTitles).toContain('17 Nov: New 4');
-    expect(renderedSeriesTitles).toContain('17 Nov: Follow-up 4');
+    expect(within(confirmedChart).queryByTitle('17 Nov: Total 8')).not.toBeInTheDocument();
+    expect(within(confirmedChart).getByTitle('17 Nov: New 4')).toBeInTheDocument();
+    expect(within(confirmedChart).getByTitle('17 Nov: Follow-up 4')).toBeInTheDocument();
     expect(
       Array.from(confirmedChart.querySelectorAll('[data-axis-value]')).map(
         (element) => element.textContent,
@@ -387,12 +406,12 @@ describe('DoctorAnalytics', () => {
       screen.getByText('No selected visited appointment trend data is available yet.'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('No appointment reasons are recorded for confirmed appointments yet.'),
+      screen.getByText('No confirmed appointment outcomes are available for this period.'),
     ).toBeInTheDocument();
     expect(screen.getByText('No patient age data is available yet.')).toBeInTheDocument();
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(7);
     expect(
-      screen.queryByText('No confirmed appointment data is available for the last six months.'),
+      screen.queryByText('No confirmed appointment data is available since activation.'),
     ).not.toBeInTheDocument();
   });
 

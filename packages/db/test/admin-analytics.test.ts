@@ -8,6 +8,8 @@ const clinicId = '00000000-0000-4000-8000-000000000301';
 const doctorId = '00000000-0000-4000-8000-000000000401';
 const fromDate = '2026-02-01';
 const toDate = '2026-02-28';
+const monthlyFromDate = '2025-09-01';
+const monthlyToDate = toDate;
 
 function repositoryHarness() {
   const execute = vi.fn().mockResolvedValue([]);
@@ -30,7 +32,13 @@ describe('clinic administrator analytics aggregation queries', () => {
   it('scopes all six all-doctor queries to the clinic and inclusive date range', async () => {
     const { execute, transaction, repository } = repositoryHarness();
 
-    await repository.getClinicAnalytics({ clinicId, fromDate, toDate });
+    await repository.getClinicAnalytics({
+      clinicId,
+      fromDate,
+      toDate,
+      monthlyFromDate,
+      monthlyToDate,
+    });
 
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
       isolationLevel: 'repeatable read',
@@ -40,8 +48,13 @@ describe('clinic administrator analytics aggregation queries', () => {
     const queries = compiledQueries(execute);
     for (const query of queries) {
       expect(query.params).toContain(clinicId);
-      expect(query.params).toContain(fromDate);
-      expect(query.params).toContain(toDate);
+      if (query === queries[3]) {
+        expect(query.params).toContain(monthlyFromDate);
+        expect(query.params).toContain(monthlyToDate);
+      } else {
+        expect(query.params).toContain(fromDate);
+        expect(query.params).toContain(toDate);
+      }
       expect(query.params).not.toContain(doctorId);
       expect(query.sql).toContain('a.clinic_id =');
       expect(query.sql).not.toContain('a.doctor_id =');
@@ -51,6 +64,7 @@ describe('clinic administrator analytics aggregation queries', () => {
     }
 
     expect(queries[0]!.sql).toContain("a.status IN ('confirmed', 'visited', 'no_show')");
+    expect(queries[0]!.sql).toContain("count(*) FILTER (WHERE status = 'visited')");
     expect(queries[0]!.sql).toContain('count(DISTINCT appointment_date)');
     expect(queries[1]!.sql).toContain(
       "generate_series(b.range_start, b.range_end, interval '1 day')",
@@ -65,6 +79,11 @@ describe('clinic administrator analytics aggregation queries', () => {
       expect(query.sql).toContain("WHERE a.status = 'visited'");
       expect(query.sql).toContain('reporting.status');
     }
+    expect(queries[3]!.sql).toContain('FROM account AS a');
+    expect(queries[3]!.sql).toContain('c.created_at');
+    expect(queries[3]!.sql).toContain('coalesce(d.created_at, c.created_at)');
+    expect(queries[3]!.sql).toContain('a.activation_month');
+    expect(queries[3]!.sql).toContain('b.first_month');
     expect(queries[4]!.sql).toContain("a.status = 'confirmed'");
     expect(queries[4]!.sql).toContain('LIMIT 5');
     expect(queries[5]!.sql).toContain("a.status IN ('confirmed', 'visited')");
@@ -74,19 +93,33 @@ describe('clinic administrator analytics aggregation queries', () => {
   it('adds the selected doctor predicate to every aggregate query', async () => {
     const { execute, repository } = repositoryHarness();
 
-    await repository.getClinicAnalytics({ clinicId, doctorId, fromDate, toDate });
+    await repository.getClinicAnalytics({
+      clinicId,
+      doctorId,
+      fromDate,
+      toDate,
+      monthlyFromDate,
+      monthlyToDate,
+    });
 
     expect(execute).toHaveBeenCalledTimes(6);
     const queries = compiledQueries(execute);
     for (const query of queries) {
       expect(query.params).toContain(clinicId);
       expect(query.params).toContain(doctorId);
-      expect(query.params).toContain(fromDate);
-      expect(query.params).toContain(toDate);
+      if (query === queries[3]) {
+        expect(query.params).toContain(monthlyFromDate);
+        expect(query.params).toContain(monthlyToDate);
+      } else {
+        expect(query.params).toContain(fromDate);
+        expect(query.params).toContain(toDate);
+      }
       expect(query.sql).toContain('a.clinic_id =');
       expect(query.sql).toContain('a.doctor_id =');
       expect(query.sql).toContain('a.appointment_start >= b.range_start');
       expect(query.sql).toContain("a.appointment_start < b.range_end + interval '1 day'");
     }
+    expect(queries[3]!.params).toContain(doctorId);
+    expect(queries[3]!.sql).toContain('d.id =');
   });
 });

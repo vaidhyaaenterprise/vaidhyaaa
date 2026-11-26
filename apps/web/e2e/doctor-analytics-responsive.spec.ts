@@ -76,6 +76,7 @@ async function mockDoctorPortalApi(page: Page) {
             confirmed_this_month: 34,
             new_confirmed_this_month: 14,
             follow_up_confirmed_this_month: 20,
+            visited_this_month: 11,
             average_confirmed_per_day: 2,
           },
           trends: {
@@ -187,7 +188,8 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
   await expect(totalCard).toContainText('34');
   await expect(page.getByRole('heading', { name: 'Confirmed Appointment Trend' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Visited Appointment Trend' })).toBeVisible();
-  await expect(page.getByText('Back pain', { exact: true })).toBeVisible();
+  await expect(page.getByText('Visit Completion', { exact: false })).toBeVisible();
+  await expect(page.getByText('Back pain', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Visit Type', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(7);
 

@@ -14,9 +14,8 @@ import {
 } from '@/lib/api/doctor-analytics';
 
 type GroupBy = 'daily' | 'weekly' | 'monthly';
-type ChartType = 'area' | 'bar' | 'line';
+type ChartType = 'bar' | 'line';
 
-const CONDITION_COLORS = ['#0f766e', '#2563eb', '#d97706', '#dc2626', '#7c3aed'];
 type TrendValueKey = 'total' | 'new_patients' | 'follow_ups';
 type TrendSeries = ReadonlyArray<{
   key: TrendValueKey;
@@ -84,7 +83,7 @@ export function DoctorAnalytics() {
       <div className="mb-5">
         <h1 className="text-[26px] font-black tracking-tight text-slate-900">Patient Analytics</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Visualise patient visits, conditions, and trends for{' '}
+          Visualise confirmed appointments, completed visits, age groups, and trends for{' '}
           {formatDoctorName(me?.user.name, 'the signed-in doctor')}
         </p>
       </div>
@@ -134,22 +133,6 @@ export function AnalyticsDashboard({
   chartIdPrefix?: string;
   testIdPrefix?: string;
 }) {
-  const topConditions = useMemo(
-    () =>
-      analytics.top_conditions
-        .filter((item) => item.condition.trim() && item.count > 0)
-        .sort(
-          (left, right) =>
-            right.count - left.count || left.condition.localeCompare(right.condition),
-        )
-        .slice(0, 5),
-    [analytics],
-  );
-  const conditionSegments: [string, number, string][] = topConditions.map((item, index) => [
-    item.condition,
-    item.count,
-    CONDITION_COLORS[index]!,
-  ]);
   const monthlySummary = useMemo(
     () =>
       [...analytics.monthly_summary]
@@ -162,8 +145,13 @@ export function AnalyticsDashboard({
   const totalNew = analytics.stats.new_confirmed_this_month;
   const avgPerDay = analytics.stats.average_confirmed_per_day;
   const followUps = analytics.stats.follow_up_confirmed_this_month;
+  const visited = analytics.stats.visited_this_month;
+  const notVisited = Math.max(totalThisMonth - visited, 0);
+  const completionSegments: [string, number, string][] = [
+    ['Visited', visited, '#7c3aed'],
+    ['Not visited', notVisited, '#cbd5e1'],
+  ];
   const customRange = scope === 'custom-range';
-  const adminCurrentMonth = scope === 'current-month';
 
   return (
     <>
@@ -177,9 +165,18 @@ export function AnalyticsDashboard({
               : 'confirmed appointments, including completed and no-show outcomes'
           }
         />
-        <StatCard label="New Confirmed" value={totalNew} sub="new-patient appointments" />
+        <StatCard label="Newly Confirmed" value={totalNew} sub="new-patient appointments" />
+        <StatCard
+          label="Follow-up Appointments"
+          value={followUps}
+          sub="confirmed follow-up appointments"
+        />
+        <StatCard
+          label={customRange ? 'Visited in Range' : 'Visited This Month'}
+          value={visited}
+          sub="confirmed appointments completed as visits"
+        />
         <StatCard label="Avg Confirmed / Day" value={avgPerDay} sub="active appointment days" />
-        <StatCard label="Confirmed Follow-ups" value={followUps} sub="follow-up appointments" />
       </div>
 
       <div className="mb-5 space-y-5">
@@ -210,28 +207,26 @@ export function AnalyticsDashboard({
         <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4">
             <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
-              ◉ Top Conditions
+              ◉ Visit Completion
             </p>
             <p className="mt-1 text-xs text-slate-500">
               {customRange
-                ? 'Based on reasons for confirmed appointments in the selected range.'
-                : adminCurrentMonth
-                  ? 'Based on reasons for confirmed appointments in the current month.'
-                  : 'Based on reasons for appointments currently confirmed.'}
+                ? 'Visited versus not visited among confirmed appointments in the selected range.'
+                : 'Visited versus not visited among confirmed appointments this month.'}
             </p>
           </div>
           <div className="grid min-w-0 gap-4 sm:grid-cols-[150px_minmax(0,1fr)] sm:items-center">
             <div
               className="mx-auto h-[150px] w-[150px] rounded-full"
-              style={{ background: `conic-gradient(${buildConicGradient(conditionSegments)})` }}
+              style={{ background: `conic-gradient(${buildConicGradient(completionSegments)})` }}
             >
               <div className="flex h-full items-center justify-center">
                 <div className="h-[74px] w-[74px] rounded-full bg-white" />
               </div>
             </div>
             <div className="flex flex-col gap-1.5">
-              {conditionSegments.length ? (
-                conditionSegments.map(([name, value, color]) => (
+              {totalThisMonth > 0 ? (
+                completionSegments.map(([name, value, color]) => (
                   <div key={name} className="flex items-center justify-between gap-2 text-xs">
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span
@@ -245,7 +240,7 @@ export function AnalyticsDashboard({
                 ))
               ) : (
                 <p className="text-sm text-slate-500">
-                  No appointment reasons are recorded for confirmed appointments yet.
+                  No confirmed appointment outcomes are available for this period.
                 </p>
               )}
             </div>
@@ -263,12 +258,12 @@ export function AnalyticsDashboard({
       <div className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-4">
           <p className="flex items-center gap-[7px] text-[15px] font-extrabold text-slate-900">
-            Confirmed Monthly Summary
+            Monthly Appointment History
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {customRange
-              ? 'Confirmed totals, including visited and no-show outcomes, matching the selected range above.'
-              : 'Confirmed totals, including visited and no-show outcomes, matching the current-month cards above.'}
+              ? 'Monthly confirmed appointment totals within the selected range, showing up to six months.'
+              : 'Confirmed appointment totals by month, showing up to six months since activation.'}
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -282,10 +277,10 @@ export function AnalyticsDashboard({
                   Confirmed Appointments
                 </th>
                 <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                  New Confirmed
+                  Newly Confirmed
                 </th>
                 <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
-                  Confirmed Follow-ups
+                  Follow-up Appointments
                 </th>
                 <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
                   Avg Confirmed / Day
@@ -316,9 +311,7 @@ export function AnalyticsDashboard({
                   <td colSpan={5} className="px-3 py-8 text-center text-sm text-slate-500">
                     {customRange
                       ? 'No confirmed appointment data is available for the selected range.'
-                      : adminCurrentMonth
-                        ? 'No confirmed appointment data is available for the current month.'
-                        : 'No confirmed appointment data is available for the last six months.'}
+                      : 'No confirmed appointment data is available since activation.'}
                   </td>
                 </tr>
               )}
@@ -350,7 +343,7 @@ function TrendCard({
   accentClass: string;
 }) {
   const [groupBy, setGroupBy] = useState<GroupBy>('daily');
-  const [chartType, setChartType] = useState<ChartType>('area');
+  const [chartType, setChartType] = useState<ChartType>('bar');
   const [visibleSeriesKeys, setVisibleSeriesKeys] = useState<TrendValueKey[]>(() =>
     series.map((item) => item.key),
   );
@@ -401,7 +394,7 @@ function TrendCard({
           />
           <FilterBox
             ariaLabel={`${statusLabel} chart type`}
-            options={['area', 'bar', 'line'] as const}
+            options={['bar', 'line'] as const}
             value={chartType}
             onChange={setChartType}
           />
@@ -417,11 +410,10 @@ function TrendCard({
               series={visibleSeries}
             />
           ) : (
-            <LineAreaChart
+            <LineChart
               chartId={chartId}
               statusLabel={statusLabel}
               data={data}
-              filled={chartType === 'area'}
               series={visibleSeries}
             />
           )
@@ -801,17 +793,15 @@ function BarChart({
   );
 }
 
-function LineAreaChart({
+function LineChart({
   chartId,
   statusLabel,
   data,
-  filled,
   series,
 }: {
   chartId: string;
   statusLabel: string;
   data: DoctorAnalyticsPoint[];
-  filled: boolean;
   series: TrendSeries;
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -826,10 +816,7 @@ function LineAreaChart({
       return { x, y, value, point };
     }),
   }));
-  const totalPoints = seriesPoints[0]?.points ?? [];
-  const totalLine = totalPoints.map((point) => `${point.x},${point.y}`).join(' ');
-
-  useEffect(() => setActiveIndex(null), [data, filled, series]);
+  useEffect(() => setActiveIndex(null), [data, series]);
 
   return (
     <>
@@ -846,12 +833,6 @@ function LineAreaChart({
           preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
         >
-          {filled && totalPoints.length ? (
-            <polygon
-              points={`${totalPoints[0]!.x},214 ${totalLine} ${totalPoints.at(-1)!.x},214`}
-              fill={`${accentColor}1f`}
-            />
-          ) : null}
           {seriesPoints.map((series) => (
             <polyline
               key={series.key}

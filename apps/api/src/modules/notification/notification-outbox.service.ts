@@ -1,6 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 
-import { createRepositories, type Repositories } from '@vaidya/db';
+import { createRepositories, type NotificationEventRow, type Repositories } from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
   JOB_QUEUE_MAP,
@@ -14,6 +14,7 @@ import {
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { scheduleBackgroundWork } from '../../common/jobs/background-work';
 
 export type OutboxNotificationInput = {
   clinicId: string;
@@ -31,8 +32,11 @@ export type OutboxNotificationInput = {
 };
 
 @Injectable()
-export class NotificationOutboxService {
+export class NotificationOutboxService implements OnModuleDestroy {
   private readonly repos: Repositories;
+  private readonly logger = new Logger(NotificationOutboxService.name);
+  private recoveryTimer: ReturnType<typeof setInterval> | undefined;
+  private recovering = false;
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
@@ -63,31 +67,81 @@ export class NotificationOutboxService {
       return null;
     }
 
+    try {
+      await this.queueEvent(event, input.templateKey);
+    } finally {
+      // Recover durable events left by earlier requests without delaying this save.
+      scheduleBackgroundWork(() =>
+        this.recoverPending().catch(() => {
+          this.logger.warn(
+            'Notification recovery failed; persisted events remain available for retry.',
+          );
+        }),
+      );
+    }
+    return event;
+  }
+
+  private async queueEvent(event: NotificationEventRow, fallbackTemplate = 'notification.generic') {
     if (event.status === 'sent' || event.status === 'cancelled') {
-      return event;
+      return;
     }
 
     const recipient =
-      event.recipientPhone ??
-      event.recipientEmail ??
+      (event.channel === 'email' ? event.recipientEmail : event.recipientPhone) ??
       (event.recipientType === 'clinic_admin' ? 'clinic_admin' : 'unknown');
 
     await this.queueService.enqueue({
       queue: JOB_QUEUE_MAP[JOB_TYPES.SEND_NOTIFICATION],
       jobType: JOB_TYPES.SEND_NOTIFICATION,
-      jobId: `notification:${event.id}`,
-      clinicId: input.clinicId,
+      // BullMQ rejects colons. The revision also permits a failed event to be
+      // retried while a previous completed queue job is retained for inspection.
+      jobId: `notification-${event.id}-${event.attemptCount}-${event.updatedAt.getTime()}`,
+      clinicId: event.clinicId,
       payload: {
-        clinic_id: input.clinicId,
+        clinic_id: event.clinicId,
         notification_event_id: event.id,
         channel: event.channel,
         recipient,
-        template_key: event.templateKey ?? input.templateKey,
+        template_key: event.templateKey ?? fallbackTemplate,
         payload: (event.payloadJson ?? {}) as Record<string, unknown>,
       },
     });
+  }
 
-    return event;
+  async recoverPending(limit = 25): Promise<{ queued: number; failed: number }> {
+    if (this.recovering) return { queued: 0, failed: 0 };
+    this.recovering = true;
+    try {
+      await this.repos.notification.releaseStaleProcessing(new Date(Date.now() - 120_000));
+      const events = await this.repos.notification.listPendingDue(
+        Math.min(100, Math.max(1, limit)),
+      );
+      const results = await Promise.allSettled(events.map((event) => this.queueEvent(event)));
+      return {
+        queued: results.filter((result) => result.status === 'fulfilled').length,
+        failed: results.filter((result) => result.status === 'rejected').length,
+      };
+    } finally {
+      this.recovering = false;
+    }
+  }
+
+  startWorker(): void {
+    if (this.recoveryTimer) return;
+    const recover = () => {
+      void this.recoverPending().catch(() => {
+        this.logger.warn('Pending notification recovery failed; the worker will retry.');
+      });
+    };
+    recover();
+    this.recoveryTimer = setInterval(recover, 5_000);
+    this.recoveryTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.recoveryTimer) clearInterval(this.recoveryTimer);
+    this.recoveryTimer = undefined;
   }
 
   async notifyPatientAppointmentConfirmed(input: {
@@ -181,7 +235,11 @@ export class NotificationOutboxService {
 
   async notifyStaffActionRequest(input: {
     clinicId: string;
-    eventType: 'staff.action_request' | 'staff.callback_request' | 'staff.emergency_alert' | 'appointment.cancelled';
+    eventType:
+      | 'staff.action_request'
+      | 'staff.callback_request'
+      | 'staff.emergency_alert'
+      | 'appointment.cancelled';
     templateKey: string;
     deduplicationKey: string;
     fallbackPhone: string | null;

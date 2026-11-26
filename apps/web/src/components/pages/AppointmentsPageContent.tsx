@@ -67,6 +67,8 @@ const VISIBLE_APPOINTMENT_STATUSES = [
   'no_show',
 ] as const;
 
+const SLOT_UNAVAILABLE_MESSAGE = 'No slots are available at that time. Please choose another time.';
+
 type PageDataSelection = {
   showLoading?: boolean;
   includeAppointments?: boolean;
@@ -570,7 +572,7 @@ export function AppointmentsPageContent() {
     });
 
     if (!targetSlot) {
-      throw new Error('Slot is full for that time. Choose another available time.');
+      throw new Error(SLOT_UNAVAILABLE_MESSAGE);
     }
 
     await rescheduleAppointment(targetClinicId, appointment.id, targetSlot.slot_id);
@@ -688,7 +690,7 @@ export function AppointmentsPageContent() {
     }
 
     if (!newSlotId) {
-      throw new Error('Slot is full for that time. Choose another available time.');
+      throw new Error(SLOT_UNAVAILABLE_MESSAGE);
     }
 
     await resolveAppointmentActionRequest(targetClinicId, requestId, {

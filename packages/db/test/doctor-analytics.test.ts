@@ -27,6 +27,7 @@ describe('doctor analytics aggregation query', () => {
           confirmed_this_month: '9',
           new_confirmed_this_month: '4',
           follow_up_confirmed_this_month: '5',
+          visited_this_month: '3',
           average_confirmed_per_day: '3',
         },
       ])
@@ -88,6 +89,7 @@ describe('doctor analytics aggregation query', () => {
       confirmedThisMonth: 9,
       newConfirmedThisMonth: 4,
       followUpConfirmedThisMonth: 5,
+      visitedThisMonth: 3,
       averageConfirmedPerDay: 3,
     });
     expect(result.trends.confirmed.daily).toEqual([
@@ -135,6 +137,7 @@ describe('doctor analytics aggregation query', () => {
     }
 
     expect(queries[0]!.sql).toContain("a.status IN ('confirmed', 'visited', 'no_show')");
+    expect(queries[0]!.sql).toContain("count(*) FILTER (WHERE status = 'visited')");
     expect(queries[0]!.sql).toContain('now() AT TIME ZONE c.timezone');
     expect(queries[0]!.sql).toContain('count(DISTINCT appointment_date)');
 
@@ -164,6 +167,9 @@ describe('doctor analytics aggregation query', () => {
     expect(queries[2]!.sql).toContain("interval '5 weeks'");
     expect(queries[3]!.sql).toContain("interval '5 months'");
     expect(queries[3]!.sql).toContain("interval '1 month'");
+    expect(queries[3]!.sql).toContain('greatest(c.created_at, d.created_at)');
+    expect(queries[3]!.sql).toContain('AT TIME ZONE c.timezone');
+    expect(queries[3]!.sql).toContain('b.first_month');
 
     expect(queries[4]!.sql).toContain('FROM appointment_requests AS a');
     expect(queries[4]!.sql).toContain(

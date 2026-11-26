@@ -197,6 +197,7 @@ export const apiEnvSchema = z
     NVIDIA_API_KEY: z.string().optional(),
     NVIDIA_API_BASE_URL: z.string().url().optional(),
     CORS_ORIGINS: z.string().default('http://localhost:3001'),
+    BREVO_API_KEY: z.string().optional(),
     RESEND_API_KEY: z.string().optional(),
     EMAIL_FROM: z.string().optional(),
     EMAIL_PROVIDER_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
@@ -390,8 +391,20 @@ function normalizeReceptionistAgentEnv(
   return normalized;
 }
 
+function normalizeApiEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const normalized = normalizeReceptionistAgentEnv(env);
+  // Preserve the exact Vercel name already used by existing deployments.
+  // Blank canonical values are unset above, so a configured alias still works.
+  if (!normalized.BREVO_API_KEY && normalized.Brevo_apikey) {
+    normalized.BREVO_API_KEY = normalized.Brevo_apikey;
+  }
+  return normalized;
+}
+
 export function parseApiEnv(env: Record<string, string | undefined> = process.env): ApiEnv {
-  const result = apiEnvSchema.safeParse(normalizeReceptionistAgentEnv(env));
+  const result = apiEnvSchema.safeParse(normalizeApiEnv(env));
   if (!result.success) {
     throw new EnvValidationError(
       `Invalid API environment: ${formatZodIssues(result.error.issues)}`,

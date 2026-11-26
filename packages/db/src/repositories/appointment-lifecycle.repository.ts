@@ -65,6 +65,7 @@ export type DoctorAnalyticsResult = {
     confirmedThisMonth: number;
     newConfirmedThisMonth: number;
     followUpConfirmedThisMonth: number;
+    visitedThisMonth: number;
     averageConfirmedPerDay: number;
   };
   trends: {
@@ -380,6 +381,7 @@ export class AppointmentLifecycleRepository {
           confirmed_this_month: number;
           new_confirmed_this_month: number;
           follow_up_confirmed_this_month: number;
+          visited_this_month: number;
           average_confirmed_per_day: number;
         }>(sql`
           WITH bounds AS (
@@ -389,7 +391,7 @@ export class AppointmentLifecycleRepository {
             FROM clinics AS c
             WHERE c.id = ${clinicId}::uuid
           ), confirmed AS (
-            SELECT a.is_followup, a.appointment_start::date AS appointment_date
+            SELECT a.status, a.is_followup, a.appointment_start::date AS appointment_date
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
             WHERE a.clinic_id = ${clinicId}::uuid
@@ -402,6 +404,7 @@ export class AppointmentLifecycleRepository {
             count(*)::int AS confirmed_this_month,
             count(*) FILTER (WHERE NOT is_followup)::int AS new_confirmed_this_month,
             count(*) FILTER (WHERE is_followup)::int AS follow_up_confirmed_this_month,
+            count(*) FILTER (WHERE status = 'visited')::int AS visited_this_month,
             coalesce(
               round(count(*)::numeric / nullif(count(DISTINCT appointment_date), 0)),
               0
@@ -510,12 +513,22 @@ export class AppointmentLifecycleRepository {
         `),
         this.db.execute<MonthlyAnalyticsPeriodRow>(sql`
           WITH bounds AS (
-            SELECT date_trunc('month', now() AT TIME ZONE c.timezone)::date AS current_month
+            SELECT
+              date_trunc('month', now() AT TIME ZONE c.timezone)::date AS current_month,
+              greatest(
+                date_trunc('month', now() AT TIME ZONE c.timezone)::date - interval '5 months',
+                date_trunc(
+                  'month',
+                  greatest(c.created_at, d.created_at) AT TIME ZONE c.timezone
+                )::date
+              )::date AS first_month
             FROM clinics AS c
+            INNER JOIN doctors AS d
+              ON d.clinic_id = c.id AND d.id = ${doctorId}::uuid
             WHERE c.id = ${clinicId}::uuid
           ), periods AS (
             SELECT generate_series(
-              b.current_month - interval '5 months',
+              b.first_month,
               b.current_month,
               interval '1 month'
             )::date AS period_start
@@ -548,7 +561,7 @@ export class AppointmentLifecycleRepository {
             WHERE a.clinic_id = ${clinicId}::uuid
               AND a.doctor_id = ${doctorId}::uuid
               AND a.status IN ('confirmed', 'visited', 'no_show')
-              AND a.appointment_start >= b.current_month - interval '5 months'
+              AND a.appointment_start >= b.first_month
               AND a.appointment_start < b.current_month + interval '1 month'
             GROUP BY date_trunc('month', a.appointment_start)::date, reporting.status
           )
@@ -648,6 +661,7 @@ export class AppointmentLifecycleRepository {
         confirmedThisMonth: Number(stats?.confirmed_this_month ?? 0),
         newConfirmedThisMonth: Number(stats?.new_confirmed_this_month ?? 0),
         followUpConfirmedThisMonth: Number(stats?.follow_up_confirmed_this_month ?? 0),
+        visitedThisMonth: Number(stats?.visited_this_month ?? 0),
         averageConfirmedPerDay: Number(stats?.average_confirmed_per_day ?? 0),
       },
       trends: {
@@ -676,6 +690,8 @@ export class AppointmentLifecycleRepository {
     doctorId?: string;
     fromDate: string;
     toDate: string;
+    monthlyFromDate: string;
+    monthlyToDate: string;
   }): Promise<DoctorAnalyticsResult> {
     // Keep every card and chart on one snapshot so concurrent appointment updates
     // cannot make totals disagree with the trend and summary rows.
@@ -690,12 +706,13 @@ export class AppointmentLifecycleRepository {
               confirmed_this_month: number;
               new_confirmed_this_month: number;
               follow_up_confirmed_this_month: number;
+              visited_this_month: number;
               average_confirmed_per_day: number;
             }>(sql`
           WITH bounds AS (
             SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
           ), confirmed AS (
-            SELECT a.is_followup, a.appointment_start::date AS appointment_date
+            SELECT a.status, a.is_followup, a.appointment_start::date AS appointment_date
             FROM appointment_requests AS a
             CROSS JOIN bounds AS b
             WHERE a.clinic_id = ${input.clinicId}::uuid
@@ -708,6 +725,7 @@ export class AppointmentLifecycleRepository {
             count(*)::int AS confirmed_this_month,
             count(*) FILTER (WHERE NOT is_followup)::int AS new_confirmed_this_month,
             count(*) FILTER (WHERE is_followup)::int AS follow_up_confirmed_this_month,
+            count(*) FILTER (WHERE status = 'visited')::int AS visited_this_month,
             coalesce(
               round(count(*)::numeric / nullif(count(DISTINCT appointment_date), 0)),
               0
@@ -807,12 +825,32 @@ export class AppointmentLifecycleRepository {
           ORDER BY p.period_start, s.status
         `),
             transaction.execute<MonthlyAnalyticsPeriodRow>(sql`
-          WITH bounds AS (
-            SELECT ${input.fromDate}::date AS range_start, ${input.toDate}::date AS range_end
+          WITH account AS (
+            SELECT
+              c.timezone,
+              date_trunc(
+                'month',
+                greatest(c.created_at, coalesce(d.created_at, c.created_at))
+                  AT TIME ZONE c.timezone
+              )::date AS activation_month
+            FROM clinics AS c
+            LEFT JOIN doctors AS d
+              ON d.clinic_id = c.id AND d.id = ${input.doctorId ?? null}::uuid
+            WHERE c.id = ${input.clinicId}::uuid
+          ), bounds AS (
+            SELECT
+              ${input.monthlyFromDate}::date AS range_start,
+              ${input.monthlyToDate}::date AS range_end,
+              greatest(
+                date_trunc('month', ${input.monthlyFromDate}::date)::date,
+                a.activation_month
+              )::date AS first_month,
+              date_trunc('month', ${input.monthlyToDate}::date)::date AS last_month
+            FROM account AS a
           ), periods AS (
             SELECT generate_series(
-              date_trunc('month', b.range_start)::date,
-              date_trunc('month', b.range_end)::date,
+              b.first_month,
+              b.last_month,
               interval '1 month'
             )::date AS period_start
             FROM bounds AS b
@@ -944,6 +982,7 @@ export class AppointmentLifecycleRepository {
             confirmedThisMonth: Number(stats?.confirmed_this_month ?? 0),
             newConfirmedThisMonth: Number(stats?.new_confirmed_this_month ?? 0),
             followUpConfirmedThisMonth: Number(stats?.follow_up_confirmed_this_month ?? 0),
+            visitedThisMonth: Number(stats?.visited_this_month ?? 0),
             averageConfirmedPerDay: Number(stats?.average_confirmed_per_day ?? 0),
           },
           trends: {

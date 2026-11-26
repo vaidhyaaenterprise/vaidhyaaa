@@ -14,6 +14,7 @@ import { AppLogger } from './common/logger/logger.service';
 import { DatabaseModule } from './modules/database/database.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { SlotReconciliationService } from './modules/slots/slot-reconciliation.service';
+import { NotificationOutboxService } from './modules/notification/notification-outbox.service';
 
 loadLocalEnv();
 
@@ -41,6 +42,7 @@ async function bootstrapWorker(): Promise<void> {
   const worker = app.get<WorkerBootstrap>(ADAPTER_TOKENS.WorkerBootstrap);
   await worker.start();
   app.get(SlotReconciliationService).startWorker();
+  app.get(NotificationOutboxService).startWorker();
 
   logger.log(
     JSON.stringify({

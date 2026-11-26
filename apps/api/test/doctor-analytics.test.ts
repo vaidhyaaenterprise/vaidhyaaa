@@ -26,6 +26,7 @@ const repositoryResult = {
     confirmedThisMonth: 9,
     newConfirmedThisMonth: 4,
     followUpConfirmedThisMonth: 5,
+    visitedThisMonth: 3,
     averageConfirmedPerDay: 3,
   },
   trends: {
@@ -75,6 +76,7 @@ const expectedContract: DoctorAnalyticsItem = {
     confirmed_this_month: 9,
     new_confirmed_this_month: 4,
     follow_up_confirmed_this_month: 5,
+    visited_this_month: 3,
     average_confirmed_per_day: 3,
   },
   trends: {

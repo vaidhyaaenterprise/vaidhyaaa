@@ -87,6 +87,7 @@ export type DoctorAnalyticsItem = {
     confirmed_this_month: number;
     new_confirmed_this_month: number;
     follow_up_confirmed_this_month: number;
+    visited_this_month: number;
     average_confirmed_per_day: number;
   };
   trends: {
@@ -142,6 +143,7 @@ function presentAnalytics(analytics: AnalyticsRepositoryResult): DoctorAnalytics
       confirmed_this_month: analytics.stats.confirmedThisMonth,
       new_confirmed_this_month: analytics.stats.newConfirmedThisMonth,
       follow_up_confirmed_this_month: analytics.stats.followUpConfirmedThisMonth,
+      visited_this_month: analytics.stats.visitedThisMonth,
       average_confirmed_per_day: analytics.stats.averageConfirmedPerDay,
     },
     trends: {
@@ -181,6 +183,22 @@ function currentMonthRange(today: string): { from: string; to: string } {
   return {
     from: `${today.slice(0, 7)}-01`,
     to: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+  };
+}
+
+function monthlyHistoryRange(
+  from: string,
+  to: string,
+  defaultedToCurrentMonth: boolean,
+): { from: string; to: string } {
+  const toYear = Number(to.slice(0, 4));
+  const toMonthIndex = Number(to.slice(5, 7)) - 1;
+  const sixMonthStart = new Date(Date.UTC(toYear, toMonthIndex - 5, 1)).toISOString().slice(0, 10);
+  const requestedStart = defaultedToCurrentMonth ? sixMonthStart : from;
+
+  return {
+    from: requestedStart < sixMonthStart ? sixMonthStart : requestedStart,
+    to,
   };
 }
 
@@ -363,6 +381,7 @@ export class AppointmentsService {
     const defaultRange = currentMonthRange(formatDateInTimezone(new Date(), clinic.timezone));
     const fromDate = input.from ?? defaultRange.from;
     const toDate = input.to ?? defaultRange.to;
+    const monthlyRange = monthlyHistoryRange(fromDate, toDate, defaultedToCurrentMonth);
 
     await this.repos.appointmentLifecycle.markPastConfirmedNoShows(input.clinicId);
     const analytics = await this.repos.appointmentLifecycle.getClinicAnalytics({
@@ -370,6 +389,8 @@ export class AppointmentsService {
       ...(input.doctorId ? { doctorId: input.doctorId } : {}),
       fromDate,
       toDate,
+      monthlyFromDate: monthlyRange.from,
+      monthlyToDate: monthlyRange.to,
     });
 
     return {

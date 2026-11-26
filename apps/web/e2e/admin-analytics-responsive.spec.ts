@@ -37,6 +37,7 @@ function analytics(total: number, reason: string, periodStart: string, label: st
       confirmed_this_month: total,
       new_confirmed_this_month: confirmed.new_patients,
       follow_up_confirmed_this_month: confirmed.follow_ups,
+      visited_this_month: visited.total,
       average_confirmed_per_day: Math.max(1, Math.ceil(total / 3)),
     },
     trends: {
@@ -226,7 +227,9 @@ test('clinic admin analytics changes from all doctors to a doctor and custom dat
     page.getByText('Showing All doctors · Current month', { exact: true }),
   ).toBeVisible();
   await expectStat(page, 'Confirmed This Month', 34);
-  await expect(page.getByText('Clinic-wide consultation', { exact: true })).toBeVisible();
+  await expectStat(page, 'Visited This Month', 32);
+  await expect(page.getByText('Visit Completion', { exact: false })).toBeVisible();
+  await expect(page.getByText('Clinic-wide consultation', { exact: true })).toHaveCount(0);
   await expect.poll(() => api.analyticsRequests[0]?.searchParams).toEqual({});
 
   await page.getByRole('combobox', { name: 'Doctor', exact: true }).selectOption(DOCTOR_ID);
@@ -234,7 +237,8 @@ test('clinic admin analytics changes from all doctors to a doctor and custom dat
 
   await expect(page.getByText('Showing Dr. Asha · Current month', { exact: true })).toBeVisible();
   await expectStat(page, 'Confirmed This Month', 12);
-  await expect(page.getByText('Doctor current-month care', { exact: true })).toBeVisible();
+  await expectStat(page, 'Visited This Month', 10);
+  await expect(page.getByText('Doctor current-month care', { exact: true })).toHaveCount(0);
   await expect
     .poll(() => api.analyticsRequests.at(-1)?.searchParams)
     .toEqual({
@@ -249,7 +253,8 @@ test('clinic admin analytics changes from all doctors to a doctor and custom dat
     page.getByText('Showing Dr. Asha · 2026-10-01 to 2026-10-15', { exact: true }),
   ).toBeVisible();
   await expectStat(page, 'Confirmed in Range', 7);
-  await expect(page.getByText('Custom range consultation', { exact: true })).toBeVisible();
+  await expectStat(page, 'Visited in Range', 5);
+  await expect(page.getByText('Custom range consultation', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Clinic-wide consultation', { exact: true })).toHaveCount(0);
   await expect
     .poll(() => api.analyticsRequests.at(-1)?.searchParams)

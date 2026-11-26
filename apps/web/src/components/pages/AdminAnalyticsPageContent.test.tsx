@@ -41,6 +41,7 @@ function analytics(total = 5): DoctorAnalyticsData {
       confirmed_this_month: total,
       new_confirmed_this_month: total,
       follow_up_confirmed_this_month: 0,
+      visited_this_month: Math.floor(total / 2),
       average_confirmed_per_day: total,
     },
     trends: {
@@ -91,10 +92,20 @@ describe('AdminAnalyticsPageContent', () => {
 
     const totalLabel = await screen.findByText('Confirmed This Month');
     expect(within(totalLabel.parentElement!).getByText('5')).toBeInTheDocument();
+    expect(screen.getAllByText('Newly Confirmed')[0]).toBeInTheDocument();
+    expect(screen.getAllByText('Follow-up Appointments')[0]).toBeInTheDocument();
+    const visitedLabel = screen.getByText('Visited This Month');
+    expect(within(visitedLabel.parentElement!).getByText('2')).toBeInTheDocument();
     expect(screen.getByText('Showing All doctors · Current month')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Dr. Archived (Inactive)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Dr. Asha' })).toBeInTheDocument();
-    expect(screen.getByTestId('admin-analytics-breakdown')).toBeInTheDocument();
+    const breakdown = screen.getByTestId('admin-analytics-breakdown');
+    expect(within(breakdown).getByText(/Visit Completion/)).toBeInTheDocument();
+    expect(within(breakdown).getByText('Visited')).toBeInTheDocument();
+    expect(within(breakdown).getByText('Not visited')).toBeInTheDocument();
+    expect(screen.queryByText(/Top Conditions/)).not.toBeInTheDocument();
+    expect(screen.queryByText('General consultation')).not.toBeInTheDocument();
+    expect(screen.getByText('Monthly Appointment History')).toBeInTheDocument();
     expect(fetchAdminAnalytics).toHaveBeenCalledWith('clinic-1', {}, expect.any(AbortSignal));
   });
 
@@ -102,6 +113,17 @@ describe('AdminAnalyticsPageContent', () => {
     render(<AdminAnalyticsPageContent />);
 
     const confirmedCard = await screen.findByTestId('confirmed-trend-card');
+    expect(within(confirmedCard).queryByRole('button', { name: 'Area' })).not.toBeInTheDocument();
+    expect(within(confirmedCard).getByRole('button', { name: 'Bar' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    const visitedCard = screen.getByTestId('visited-trend-card');
+    expect(within(visitedCard).queryByRole('button', { name: 'Area' })).not.toBeInTheDocument();
+    expect(within(visitedCard).getByRole('button', { name: 'Bar' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     const seriesSelector = within(confirmedCard).getByRole('group', {
       name: 'Confirmed trend series',
     });
@@ -161,9 +183,13 @@ describe('AdminAnalyticsPageContent', () => {
     );
     const rangeLabel = await screen.findByText('Confirmed in Range');
     expect(within(rangeLabel.parentElement!).getByText('9')).toBeInTheDocument();
+    const visitedLabel = screen.getByText('Visited in Range');
+    expect(within(visitedLabel.parentElement!).getByText('4')).toBeInTheDocument();
     expect(screen.getByText('Showing Dr. Asha · 2027-01-01 to 2027-01-31')).toBeInTheDocument();
     expect(
-      screen.getByText('Based on reasons for confirmed appointments in the selected range.'),
+      screen.getByText(
+        'Visited versus not visited among confirmed appointments in the selected range.',
+      ),
     ).toBeInTheDocument();
   });
 

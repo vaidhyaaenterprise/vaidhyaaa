@@ -347,15 +347,19 @@ describe('@vaidya/db integration', () => {
         await tx.execute(query`
           INSERT INTO clinics (
             id, name, primary_phone, address_line1, city, state, country,
-            timezone, default_language_code
+            timezone, default_language_code, created_at
           ) VALUES (
             ${clinicId}, 'Analytics integration clinic', '+914400009999', 'Test road',
-            'Chennai', 'Tamil Nadu', 'India', 'Pacific/Kiritimati', 'english'
+            'Chennai', 'Tamil Nadu', 'India', 'Pacific/Kiritimati', 'english',
+            now() - interval '5 months'
           )
         `);
         await tx.execute(query`
-          INSERT INTO doctors (id, clinic_id, name, qualification, active)
-          VALUES (${doctorId}, ${clinicId}, 'Dr Analytics', 'MD', true)
+          INSERT INTO doctors (id, clinic_id, name, qualification, active, created_at)
+          VALUES (
+            ${doctorId}, ${clinicId}, 'Dr Analytics', 'MD', true,
+            now() - interval '5 months'
+          )
         `);
         await tx.execute(query`
           INSERT INTO clinic_services (id, clinic_id, service_name, service_key, active)
@@ -436,6 +440,7 @@ describe('@vaidya/db integration', () => {
           confirmedThisMonth: 3,
           newConfirmedThisMonth: 2,
           followUpConfirmedThisMonth: 1,
+          visitedThisMonth: 1,
           averageConfirmedPerDay: 1,
         });
         expect(analytics.monthlySummary).toHaveLength(6);
@@ -514,25 +519,25 @@ describe('@vaidya/db integration', () => {
             reason_for_visit, appointment_start, appointment_end, status, is_followup
           )
           SELECT ${clinicId}::uuid, 'Confirmed Patient', ${doctorId}::uuid, ${serviceId}::uuid,
-            'Confirmed appointment', today - interval '1 day' + interval '9 hours',
-            today - interval '1 day' + interval '9 hours 30 minutes', 'confirmed', false FROM bounds
+            'Confirmed appointment', today + interval '9 hours',
+            today + interval '9 hours 30 minutes', 'confirmed', false FROM bounds
           UNION ALL
           SELECT ${clinicId}, 'Visited Patient', ${doctorId}, ${serviceId},
-            'Completed visit', today - interval '1 day' + interval '10 hours',
-            today - interval '1 day' + interval '10 hours 30 minutes', 'visited', true FROM bounds
+            'Completed visit', today + interval '10 hours',
+            today + interval '10 hours 30 minutes', 'visited', true FROM bounds
           UNION ALL
           SELECT ${clinicId}, 'No-show Patient', ${doctorId}, ${serviceId},
-            'Missed confirmed appointment', today - interval '1 day' + interval '11 hours',
-            today - interval '1 day' + interval '11 hours 30 minutes', 'no_show', false FROM bounds
+            'Missed confirmed appointment', today + interval '11 hours',
+            today + interval '11 hours 30 minutes', 'no_show', false FROM bounds
           UNION ALL
           SELECT ${clinicId}, 'Pending Patient', ${doctorId}, ${serviceId},
-            'Pending appointment', today - interval '1 day' + interval '12 hours',
-            today - interval '1 day' + interval '12 hours 30 minutes',
+            'Pending appointment', today + interval '12 hours',
+            today + interval '12 hours 30 minutes',
             'pending_confirmation', false FROM bounds
           UNION ALL
           SELECT ${clinicId}, 'Cancelled Patient', ${doctorId}, ${serviceId},
-            'Cancelled appointment', today - interval '1 day' + interval '13 hours',
-            today - interval '1 day' + interval '13 hours 30 minutes', 'cancelled', true FROM bounds
+            'Cancelled appointment', today + interval '13 hours',
+            today + interval '13 hours 30 minutes', 'cancelled', true FROM bounds
         `);
 
         const repository = createRepositories(
@@ -540,8 +545,9 @@ describe('@vaidya/db integration', () => {
         ).appointmentLifecycle;
         const analytics = await repository.getDoctorAnalytics(clinicId, doctorId);
 
+        expect(analytics.monthlySummary).toHaveLength(1);
         expect(analytics.trends.confirmed.daily).toHaveLength(7);
-        expect(analytics.trends.confirmed.daily.at(-2)).toMatchObject({
+        expect(analytics.trends.confirmed.daily.at(-1)).toMatchObject({
           total: 3,
           newPatients: 2,
           followUps: 1,
@@ -550,7 +556,7 @@ describe('@vaidya/db integration', () => {
           3,
         );
         expect(analytics.trends.visited.daily).toHaveLength(7);
-        expect(analytics.trends.visited.daily.at(-2)).toMatchObject({
+        expect(analytics.trends.visited.daily.at(-1)).toMatchObject({
           total: 1,
           newPatients: 0,
           followUps: 1,
@@ -558,20 +564,24 @@ describe('@vaidya/db integration', () => {
         expect(analytics.trends.visited.daily.reduce((sum, point) => sum + point.total, 0)).toBe(1);
 
         const [dateRow] = await tx.execute<{ scheduled_date: string }>(query`
-          SELECT ((now() AT TIME ZONE 'Pacific/Kiritimati')::date - 1)::text AS scheduled_date
+          SELECT (now() AT TIME ZONE 'Pacific/Kiritimati')::date::text AS scheduled_date
         `);
         expect(dateRow?.scheduled_date).toBeTruthy();
         const clinicAnalytics = await repository.getClinicAnalytics({
           clinicId,
           fromDate: dateRow!.scheduled_date,
           toDate: dateRow!.scheduled_date,
+          monthlyFromDate: dateRow!.scheduled_date,
+          monthlyToDate: dateRow!.scheduled_date,
         });
         expect(clinicAnalytics.stats).toMatchObject({
           confirmedThisMonth: 3,
           newConfirmedThisMonth: 2,
           followUpConfirmedThisMonth: 1,
+          visitedThisMonth: 1,
           averageConfirmedPerDay: 3,
         });
+        expect(clinicAnalytics.monthlySummary).toHaveLength(1);
         expect(clinicAnalytics.trends.confirmed.daily).toEqual([
           expect.objectContaining({ total: 3, newPatients: 2, followUps: 1 }),
         ]);

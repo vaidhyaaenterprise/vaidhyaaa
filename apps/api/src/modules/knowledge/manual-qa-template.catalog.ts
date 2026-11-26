@@ -4,12 +4,18 @@ export type ManualQaTemplateQuestion = {
   sectionKey: string;
   sectionTitle: string;
   question: string;
+  templateKey?: string;
   category: string;
   sourceNotes?: string;
   serviceNameRequired?: boolean;
 };
 
-/** Exactly five high-value starter questions per built-in section. */
+/** Preserve saved answers when a built-in question is reworded. */
+export function getManualQaTemplateKey(preset: ManualQaTemplateQuestion): string {
+  return preset.templateKey ?? `${preset.sectionKey}::${preset.question}`;
+}
+
+/** Starter questions for each built-in clinic knowledge section. */
 export const VAIDYA_MANUAL_QA_TEMPLATE: ManualQaTemplateQuestion[] = [
   {
     sectionKey: 'visit_appointments',
@@ -26,19 +32,7 @@ export const VAIDYA_MANUAL_QA_TEMPLATE: ManualQaTemplateQuestion[] = [
   {
     sectionKey: 'visit_appointments',
     sectionTitle: 'Visit & Appointments',
-    question: 'What should I do if I am late for my appointment?',
-    category: 'visit_policy',
-  },
-  {
-    sectionKey: 'visit_appointments',
-    sectionTitle: 'Visit & Appointments',
     question: 'Can I come for follow-up directly, or should I book an appointment?',
-    category: 'visit_policy',
-  },
-  {
-    sectionKey: 'visit_appointments',
-    sectionTitle: 'Visit & Appointments',
-    question: 'Can I get a same-day appointment if slots are available?',
     category: 'visit_policy',
   },
 
@@ -51,25 +45,15 @@ export const VAIDYA_MANUAL_QA_TEMPLATE: ManualQaTemplateQuestion[] = [
   {
     sectionKey: 'first_visit_documents',
     sectionTitle: 'First Visit & Documents',
-    question: 'Should I bring previous reports?',
+    question: 'Should I need to bring previous reports for followup?',
+    templateKey: 'first_visit_documents::Should I bring previous reports?',
     category: 'first_visit_documents',
   },
   {
     sectionKey: 'first_visit_documents',
     sectionTitle: 'First Visit & Documents',
-    question: 'Should I bring my current medicines list?',
-    category: 'first_visit_documents',
-  },
-  {
-    sectionKey: 'first_visit_documents',
-    sectionTitle: 'First Visit & Documents',
-    question: 'Is ID proof required?',
-    category: 'first_visit_documents',
-  },
-  {
-    sectionKey: 'first_visit_documents',
-    sectionTitle: 'First Visit & Documents',
-    question: 'Should I bring insurance card or policy details?',
+    question: 'Should I need to bring insurance card or only a number is enough?',
+    templateKey: 'first_visit_documents::Should I bring insurance card or policy details?',
     category: 'insurance_documents',
   },
 
@@ -134,11 +118,18 @@ export const VAIDYA_MANUAL_QA_TEMPLATE: ManualQaTemplateQuestion[] = [
     question: 'Will I get a bill or receipt?',
     category: 'billing',
   },
+  {
+    sectionKey: 'payments_insurance',
+    sectionTitle: 'Payments & Insurance',
+    question: 'Is anyother charges will be there apart from consultation fees?',
+    category: 'billing',
+  },
 
   {
     sectionKey: 'facilities',
     sectionTitle: 'Facilities',
-    question: 'Is parking available?',
+    question: 'Is car parking available?',
+    templateKey: 'facilities::Is parking available?',
     category: 'facility',
   },
   {
@@ -150,7 +141,8 @@ export const VAIDYA_MANUAL_QA_TEMPLATE: ManualQaTemplateQuestion[] = [
   {
     sectionKey: 'facilities',
     sectionTitle: 'Facilities',
-    question: 'Is lift available?',
+    question: 'Is lift service available?',
+    templateKey: 'facilities::Is lift available?',
     category: 'facility',
   },
   {
@@ -169,13 +161,20 @@ export const VAIDYA_MANUAL_QA_TEMPLATE: ManualQaTemplateQuestion[] = [
   {
     sectionKey: 'communication',
     sectionTitle: 'Communication',
-    question: 'Can I get reports by WhatsApp?',
+    question: 'Can I get reports by WhatsApp or Email?',
+    templateKey: 'communication::Can I get reports by WhatsApp?',
     category: 'communication',
   },
   {
     sectionKey: 'communication',
     sectionTitle: 'Communication',
     question: 'Can I get reports by email?',
+    category: 'communication',
+  },
+  {
+    sectionKey: 'communication',
+    sectionTitle: 'Communication',
+    question: 'How and when will I get reports?',
     category: 'communication',
   },
   {
@@ -188,12 +187,6 @@ export const VAIDYA_MANUAL_QA_TEMPLATE: ManualQaTemplateQuestion[] = [
     sectionKey: 'communication',
     sectionTitle: 'Communication',
     question: 'Can I send reports before visiting?',
-    category: 'communication',
-  },
-  {
-    sectionKey: 'communication',
-    sectionTitle: 'Communication',
-    question: 'Can I share photos or documents before visit?',
     category: 'communication',
   },
 

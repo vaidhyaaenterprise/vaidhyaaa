@@ -23,6 +23,7 @@ export type DoctorAnalyticsData = {
     confirmed_this_month: number;
     new_confirmed_this_month: number;
     follow_up_confirmed_this_month: number;
+    visited_this_month: number;
     average_confirmed_per_day: number;
   };
   trends: {

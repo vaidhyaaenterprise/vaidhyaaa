@@ -26,6 +26,43 @@ describe('parseApiEnv', () => {
     expect(env.EMBEDDING_DIMENSIONS).toBe(1024);
   });
 
+  it('accepts the canonical Brevo API key without changing the secret', () => {
+    const key = ' test-brevo-api-key ';
+    const env = parseApiEnv({ ...validApiEnv, BREVO_API_KEY: key });
+    expect(env.BREVO_API_KEY).toBe(key);
+  });
+
+  it('maps the exact existing Vercel Brevo_apikey name to the canonical key', () => {
+    const input = { ...validApiEnv, Brevo_apikey: 'test-brevo-alias-key' };
+    const env = parseApiEnv(input);
+    expect(env.BREVO_API_KEY).toBe('test-brevo-alias-key');
+    expect(env).not.toHaveProperty('Brevo_apikey');
+    expect(input).not.toHaveProperty('BREVO_API_KEY');
+  });
+
+  it('prefers a configured canonical Brevo key when both names are present', () => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      BREVO_API_KEY: 'test-canonical-key',
+      Brevo_apikey: 'test-alias-key',
+    });
+    expect(env.BREVO_API_KEY).toBe('test-canonical-key');
+  });
+
+  it.each(['', '   '])('uses the Brevo alias when the canonical key is blank (%j)', (blank) => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      BREVO_API_KEY: blank,
+      Brevo_apikey: 'test-alias-key',
+    });
+    expect(env.BREVO_API_KEY).toBe('test-alias-key');
+  });
+
+  it('treats blank Brevo keys as an unconfigured provider', () => {
+    const env = parseApiEnv({ ...validApiEnv, BREVO_API_KEY: ' ', Brevo_apikey: '' });
+    expect(env.BREVO_API_KEY).toBeUndefined();
+  });
+
   it('requires a Gemini API key when Gemini embeddings are enabled', () => {
     expect(() =>
       parseApiEnv({

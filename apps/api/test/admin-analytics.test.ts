@@ -29,6 +29,7 @@ const repositoryResult = {
     confirmedThisMonth: 3,
     newConfirmedThisMonth: 2,
     followUpConfirmedThisMonth: 1,
+    visitedThisMonth: 1,
     averageConfirmedPerDay: 2,
   },
   trends: {
@@ -45,6 +46,7 @@ const presentedAnalytics = {
     confirmed_this_month: 3,
     new_confirmed_this_month: 2,
     follow_up_confirmed_this_month: 1,
+    visited_this_month: 1,
     average_confirmed_per_day: 2,
   },
   trends: {
@@ -113,6 +115,8 @@ describe('clinic administrator analytics service', () => {
       clinicId,
       fromDate: '2026-11-01',
       toDate: '2026-11-30',
+      monthlyFromDate: '2026-06-01',
+      monthlyToDate: '2026-11-30',
     });
     expect(markPastConfirmedNoShows.mock.invocationCallOrder[0]).toBeLessThan(
       getClinicAnalytics.mock.invocationCallOrder[0]!,
@@ -134,6 +138,8 @@ describe('clinic administrator analytics service', () => {
       doctorId,
       fromDate: '2026-02-01',
       toDate: '2026-02-28',
+      monthlyFromDate: '2026-02-01',
+      monthlyToDate: '2026-02-28',
     });
     expect(result.filters).toEqual({
       doctor_id: doctorId,
@@ -141,6 +147,24 @@ describe('clinic administrator analytics service', () => {
       to: '2026-02-28',
       timezone: 'Pacific/Kiritimati',
       defaulted_to_current_month: false,
+    });
+  });
+
+  it('caps a custom monthly history at the latest six calendar months', async () => {
+    const { service, getClinicAnalytics } = serviceHarness();
+
+    await service.getClinicAnalytics({
+      clinicId,
+      from: '2025-01-01',
+      to: '2025-12-31',
+    });
+
+    expect(getClinicAnalytics).toHaveBeenCalledWith({
+      clinicId,
+      fromDate: '2025-01-01',
+      toDate: '2025-12-31',
+      monthlyFromDate: '2025-07-01',
+      monthlyToDate: '2025-12-31',
     });
   });
 
