@@ -1,5 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
+import {
+  createRepositories,
+  type AppointmentNotificationPatch,
+  type DatabaseConnection,
+  type Repositories,
+} from '@vaidya/db';
 import { AppError, type AuthContext } from '@vaidya/shared';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
@@ -60,5 +65,39 @@ export class NotificationPreferencesService {
     );
     if (!preferences) throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
     return { major_updates_opt_in: preferences.majorUpdatesOptIn, whatsapp_phone: user.phone };
+  }
+
+  private async assertAppointmentPolicyAdmin(clinicId: string, auth: AuthContext) {
+    if (auth.clinicRole !== 'clinic_admin') {
+      throw new AppError(
+        'FORBIDDEN',
+        'Only clinic administrators can manage appointment notification settings.',
+      );
+    }
+    await this.assertMember(clinicId, auth);
+  }
+
+  async getAppointmentPreferences(clinicId: string, auth: AuthContext) {
+    await this.assertAppointmentPolicyAdmin(clinicId, auth);
+    return {
+      appointment_notifications:
+        await this.repos.whatsappNotifications.getAppointmentNotificationPolicies(clinicId),
+    };
+  }
+
+  async updateAppointmentPreferences(
+    clinicId: string,
+    auth: AuthContext,
+    patch: AppointmentNotificationPatch,
+  ) {
+    await this.assertAppointmentPolicyAdmin(clinicId, auth);
+    return {
+      appointment_notifications:
+        await this.repos.whatsappNotifications.setAppointmentNotificationPolicies(
+          clinicId,
+          auth.userId,
+          patch,
+        ),
+    };
   }
 }

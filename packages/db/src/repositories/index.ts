@@ -84,7 +84,21 @@ export { ClinicalSetupRepository } from './clinical-setup.repository';
 export { SlotsRepository } from './slots.repository';
 export { AppointmentLifecycleRepository } from './appointment-lifecycle.repository';
 export { NotificationRepository, type NotificationEventRow } from './notification.repository';
-export { WhatsAppNotificationRepository, type WhatsAppAppointment, type WhatsAppDailyDigest, type WhatsAppAdminContact, type WhatsAppAnnouncement, type WhatsAppAnnouncementCategory } from './whatsapp-notification.repository';
+export {
+  APPOINTMENT_NOTIFICATION_EVENT_KEYS,
+  APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES,
+  DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX,
+  WhatsAppNotificationRepository,
+  type AppointmentNotificationEventKey,
+  type AppointmentNotificationMatrix,
+  type AppointmentNotificationPatch,
+  type AppointmentNotificationRecipientRole,
+  type WhatsAppAppointment,
+  type WhatsAppDailyDigest,
+  type WhatsAppAdminContact,
+  type WhatsAppAnnouncement,
+  type WhatsAppAnnouncementCategory,
+} from './whatsapp-notification.repository';
 export { PlatformOpsRepository } from './platform-ops.repository';
 export {
   KnowledgeRepository,

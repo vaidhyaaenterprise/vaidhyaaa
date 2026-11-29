@@ -177,7 +177,12 @@ function correctionHarness() {
     value: { appointmentLifecycle: lifecycle, slots, doctorActivity },
   });
   Object.defineProperty(service, 'dbService', { value: { withTransaction, withSlotForUpdate } });
-  const whatsapp = { changed: vi.fn().mockResolvedValue(undefined), kick: vi.fn() };
+  const whatsapp = {
+    changed: vi.fn().mockResolvedValue(undefined),
+    confirmed: vi.fn().mockResolvedValue(undefined),
+    visited: vi.fn().mockResolvedValue(undefined),
+    kick: vi.fn(),
+  };
   Object.defineProperty(service, 'whatsapp', { value: whatsapp });
   return {
     service,
@@ -228,11 +233,17 @@ describe('status correction transaction', () => {
       expect(h.withSlotForUpdate).not.toHaveBeenCalled();
       expect(h.lifecycle.insertAppointmentEvent).toHaveBeenCalledOnce();
       expect(h.whatsapp.changed).toHaveBeenCalledTimes(status === 'cancelled' ? 1 : 0);
-      expect(h.whatsapp.kick).toHaveBeenCalledTimes(status === 'cancelled' ? 1 : 0);
+      expect(h.whatsapp.confirmed).toHaveBeenCalledTimes(status === 'confirmed' ? 1 : 0);
+      expect(h.whatsapp.visited).toHaveBeenCalledTimes(status === 'visited' ? 1 : 0);
+      expect(h.whatsapp.kick).toHaveBeenCalledTimes(status === 'no_show' ? 0 : 1);
       if (status === 'cancelled')
         expect(h.whatsapp.changed).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'cancel', {
           tx: h.tx,
         });
+      if (status === 'confirmed')
+        expect(h.whatsapp.confirmed).toHaveBeenCalledWith('clinic-1', 'appointment-1', h.tx);
+      if (status === 'visited')
+        expect(h.whatsapp.visited).toHaveBeenCalledWith('clinic-1', 'appointment-1', h.tx);
     },
   );
   it('locks a future slot before the appointment, and refuses held/full capacity', async () => {

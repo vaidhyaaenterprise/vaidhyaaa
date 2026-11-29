@@ -3,6 +3,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { type ApiEnv } from '@vaidya/config';
 import {
   createRepositories,
+  type AppointmentNotificationEventKey,
+  type AppointmentNotificationRecipientRole,
   type Database,
   type DatabaseConnection,
   type Repositories,
@@ -15,12 +17,38 @@ import { DATABASE_CONNECTION } from '../database/database.module';
 import { NotificationOutboxService } from './notification-outbox.service';
 
 type ChangeOptions = { reason?: string; previousStart?: string; tx?: Database };
-type AppointmentAction = 'booking' | 'reschedule' | 'cancel';
+type RequestOptions = {
+  requestId: string;
+  requestType: 'reschedule' | 'cancel';
+  tx?: Database;
+};
+type AppointmentAction =
+  | 'created'
+  | 'pending'
+  | 'confirmed'
+  | 'reschedule'
+  | 'cancel'
+  | 'visited'
+  | 'missed_action'
+  | 'action_request';
 type Recipient = {
   type: NotificationRecipientType;
-  role: 'patient' | 'doctor' | 'admin';
+  role: 'patient' | AppointmentNotificationRecipientRole;
   phone: string | null;
   userId?: string | null;
+};
+
+const STAFF_POLICY: Record<
+  Exclude<AppointmentAction, 'created'>,
+  AppointmentNotificationEventKey
+> = {
+  pending: 'pending_appointment',
+  confirmed: 'confirmed_appointment',
+  reschedule: 'reschedule_cancel_requests',
+  cancel: 'cancelled_appointment',
+  visited: 'visited_appointment',
+  missed_action: 'missed_appointment_actions',
+  action_request: 'reschedule_cancel_requests',
 };
 
 /** Persist fan-out inside the appointment transaction; delivery starts after commit. */
@@ -39,7 +67,31 @@ export class AppointmentWhatsAppService {
 
   async created(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
     if (!this.env.EVOLUTION_ENABLED) return;
-    await this.prepare(clinicId, appointmentId, 'booking', tx ? { tx } : {});
+    await this.prepare(clinicId, appointmentId, 'created', tx ? { tx } : {});
+  }
+
+  async confirmed(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
+    if (!this.env.EVOLUTION_ENABLED) return;
+    await this.prepare(clinicId, appointmentId, 'confirmed', tx ? { tx } : {});
+  }
+
+  async visited(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
+    if (!this.env.EVOLUTION_ENABLED) return;
+    await this.prepare(clinicId, appointmentId, 'visited', tx ? { tx } : {});
+  }
+
+  async missedAction(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
+    if (!this.env.EVOLUTION_ENABLED) return;
+    await this.prepare(clinicId, appointmentId, 'missed_action', tx ? { tx } : {});
+  }
+
+  async actionRequested(
+    clinicId: string,
+    appointmentId: string,
+    options: RequestOptions,
+  ): Promise<void> {
+    if (!this.env.EVOLUTION_ENABLED) return;
+    await this.prepare(clinicId, appointmentId, 'action_request', options);
   }
 
   async changed(
@@ -61,7 +113,7 @@ export class AppointmentWhatsAppService {
     clinicId: string,
     appointmentId: string,
     action: AppointmentAction,
-    options: ChangeOptions,
+    options: ChangeOptions | RequestOptions,
   ): Promise<void> {
     const appointment = await this.repos.whatsappNotifications.findAppointment(
       clinicId,
@@ -70,32 +122,64 @@ export class AppointmentWhatsAppService {
     );
     if (!appointment)
       throw new AppError('INTERNAL_ERROR', 'Appointment notifications could not be prepared.');
-    const admins = await this.repos.whatsappNotifications.listActiveClinicAdmins(
-      clinicId,
-      options.tx,
+    const resolvedAction =
+      action === 'created'
+        ? appointment.status === 'confirmed'
+          ? 'confirmed'
+          : 'pending'
+        : action;
+    const policyKey = STAFF_POLICY[resolvedAction];
+    const [policies, staff] = await Promise.all([
+      this.repos.whatsappNotifications.getAppointmentNotificationPolicies(clinicId, options.tx),
+      this.repos.whatsappNotifications.listAppointmentStaffRecipients(
+        clinicId,
+        appointment.doctorUserId,
+        options.tx,
+      ),
+    ]);
+    const includesPatient = ['pending', 'confirmed', 'reschedule', 'cancel'].includes(
+      resolvedAction,
     );
     const recipients: Recipient[] = [
-      { type: 'patient', role: 'patient', phone: appointment.patientPhone },
-      {
-        type: 'doctor',
-        role: 'doctor',
-        phone: appointment.doctorPhone,
-        userId: appointment.doctorUserId,
-      },
-      ...admins.map((admin) => ({
-        type: 'clinic_admin' as const,
-        role: 'admin' as const,
-        phone: admin.phone,
-        userId: admin.userId,
-      })),
+      ...(includesPatient
+        ? [{ type: 'patient' as const, role: 'patient' as const, phone: appointment.patientPhone }]
+        : []),
+      ...staff.flatMap((recipient): Recipient[] => {
+        if (recipient.role !== 'clinic_admin' && recipient.role !== 'doctor') return [];
+        if (!policies[policyKey][recipient.role]) return [];
+        return [
+          {
+            type: recipient.role,
+            role: recipient.role,
+            phone: recipient.phone,
+            userId: recipient.userId,
+          },
+        ];
+      }),
     ];
     const eventType =
-      action === 'booking'
-        ? 'appointment.created'
-        : action === 'cancel'
-          ? 'appointment.cancelled'
-          : 'appointment.rescheduled';
-    const eventKey = action === 'booking' ? appointmentId : `${appointmentId}:${randomUUID()}`;
+      resolvedAction === 'pending'
+        ? 'appointment.pending_confirmation'
+        : resolvedAction === 'confirmed'
+          ? 'appointment.confirmed'
+          : resolvedAction === 'cancel'
+            ? 'appointment.cancelled'
+            : resolvedAction === 'reschedule'
+              ? 'appointment.rescheduled'
+              : resolvedAction === 'visited'
+                ? 'appointment.visited'
+                : resolvedAction === 'missed_action'
+                  ? 'appointment.missed_action'
+                  : 'staff.action_request';
+    const eventKey =
+      resolvedAction === 'pending' ||
+      resolvedAction === 'confirmed' ||
+      resolvedAction === 'visited' ||
+      resolvedAction === 'missed_action'
+        ? appointmentId
+        : resolvedAction === 'action_request'
+          ? `${appointmentId}:${'requestId' in options ? options.requestId : randomUUID()}`
+          : `${appointmentId}:${randomUUID()}`;
     const payload = {
       appointment_id: appointmentId,
       appointment_start: appointment.appointmentStart,
@@ -111,12 +195,17 @@ export class AppointmentWhatsAppService {
       booking_status: appointment.status,
       schedule_version: appointment.scheduleVersion,
       reason:
-        options.reason
+        ('reason' in options ? options.reason : undefined)
           ?.replace(/\p{Cc}/gu, ' ')
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 1000) || 'Not provided',
-      ...(options.previousStart ? { previous_appointment_start: options.previousStart } : {}),
+      ...('previousStart' in options && options.previousStart
+        ? { previous_appointment_start: options.previousStart }
+        : {}),
+      ...('requestType' in options
+        ? { request_type: options.requestType, action_request_id: options.requestId }
+        : {}),
     };
     const seen = new Set<string>();
     for (const recipient of recipients) {
@@ -140,7 +229,7 @@ export class AppointmentWhatsAppService {
           recipientType: recipient.type,
           recipientPhone: phone,
           channel: 'whatsapp',
-          templateKey: `whatsapp.${action}.${recipient.role}`,
+          templateKey: this.templateKey(resolvedAction, recipient.role),
           payload: {
             ...payload,
             ...(recipient.role === 'patient'
@@ -153,6 +242,15 @@ export class AppointmentWhatsAppService {
         { ...(options.tx ? { db: options.tx } : {}), deferQueue: Boolean(options.tx) },
       );
     }
+  }
+
+  private templateKey(
+    action: Exclude<AppointmentAction, 'created'>,
+    role: Recipient['role'],
+  ): string {
+    const suffix = role === 'clinic_admin' ? 'admin' : role;
+    if (action === 'pending' && role === 'patient') return 'whatsapp.booking.patient';
+    return `whatsapp.${action}.${suffix}`;
   }
 
   kick(): void {

@@ -183,15 +183,22 @@ describe('appointment WhatsApp transaction hooks', () => {
     expect(h.whatsapp.kick).not.toHaveBeenCalled();
   });
 
-  it('retains automatic confirmation after hold creation without creating another notification', async () => {
+  it('persists and dispatches automatic confirmation after the pending booking transaction', async () => {
     const booking = Object.create(BookingAppointmentService.prototype) as BookingAppointmentService;
     const appointment = { id: 'appointment-1', status: 'pending_confirmation' };
     const hold = { id: 'hold-1' };
+    const confirmTx = { transaction: 'confirm' };
     const holdSlotAndCreateAppointment = vi.fn().mockResolvedValue({ appointment, hold });
     const updateAppointmentStatus = vi
       .fn()
       .mockResolvedValue([{ ...appointment, status: 'confirmed' }]);
     dependency(booking, 'slotHoldService', { holdSlotAndCreateAppointment });
+    dependency(booking, 'dbService', {
+      withTransaction: (work: (tx: typeof confirmTx) => Promise<unknown>) => work(confirmTx),
+    });
+    const confirmedNotification = vi.fn().mockResolvedValue(undefined);
+    const kick = vi.fn();
+    dependency(booking, 'whatsapp', { confirmed: confirmedNotification, kick });
     dependency(booking, 'repos', {
       clinics: { findClinicSettings: vi.fn().mockResolvedValue([{ bookingMode: 'auto_confirm' }]) },
       platform: {
@@ -211,6 +218,13 @@ describe('appointment WhatsApp transaction hooks', () => {
     ).resolves.toEqual({ appointment: { ...appointment, status: 'confirmed' }, hold });
     expect(holdSlotAndCreateAppointment).toHaveBeenCalledOnce();
     expect(updateAppointmentStatus).toHaveBeenCalledOnce();
-    expect(updateAppointmentStatus).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'confirmed');
+    expect(updateAppointmentStatus).toHaveBeenCalledWith(
+      'clinic-1',
+      'appointment-1',
+      'confirmed',
+      confirmTx,
+    );
+    expect(confirmedNotification).toHaveBeenCalledWith('clinic-1', 'appointment-1', confirmTx);
+    expect(kick).toHaveBeenCalledOnce();
   });
 });

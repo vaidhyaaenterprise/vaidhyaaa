@@ -1,12 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { createRepositories, type Repositories } from '@vaidya/db';
-import type { ActionValidationContext } from '@vaidya/shared';
+import { createRepositories, DatabaseService, type Repositories } from '@vaidya/db';
+import { AppError, type ActionValidationContext } from '@vaidya/shared';
 
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { SlotHoldService } from '../slots/slot-hold.service';
+import { AppointmentWhatsAppService } from '../notification/appointment-whatsapp.service';
 
 import { BookingActionValidator } from './booking-action-validator';
 
@@ -41,8 +42,10 @@ export class BookingAppointmentService {
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
+    @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(SlotHoldService) private readonly slotHoldService: SlotHoldService,
     @Inject(BookingActionValidator) private readonly actionValidator: BookingActionValidator,
+    @Inject(AppointmentWhatsAppService) private readonly whatsapp: AppointmentWhatsAppService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -133,12 +136,19 @@ export class BookingAppointmentService {
 
     const bookingMode = settings?.bookingMode ?? 'pending_confirmation';
     if (bookingMode === 'auto_confirm' && planAllowsAutoConfirm) {
-      const [confirmed] = await this.repos.slots.updateAppointmentStatus(
-        input.clinicId,
-        appointment.id,
-        'confirmed',
-      );
-      return confirmed ?? appointment;
+      const confirmed = await this.dbService.withTransaction(async (tx) => {
+        const [updated] = await this.repos.slots.updateAppointmentStatus(
+          input.clinicId,
+          appointment.id,
+          'confirmed',
+          tx,
+        );
+        if (!updated) throw new AppError('INTERNAL_ERROR', 'Failed to confirm appointment.');
+        await this.whatsapp.confirmed(input.clinicId, appointment.id, tx);
+        return updated;
+      });
+      this.whatsapp.kick();
+      return confirmed;
     }
 
     return appointment;

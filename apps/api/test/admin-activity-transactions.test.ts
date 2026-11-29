@@ -90,7 +90,7 @@ describe('administrator booking and confirmation activity transactions', () => {
   );
 
   it.each([false, true])(
-    'confirms with its audit and does not send another booking message; activity failure=%s',
+    'confirms with its audit and durable confirmation notification; activity failure=%s',
     async (fail) => {
       const h = transactionHarness();
       if (fail) h.insertAppointmentEvent.mockRejectedValueOnce(new Error('Activity write failed'));
@@ -107,7 +107,12 @@ describe('administrator booking and confirmation activity transactions', () => {
       const updateAppointmentStatus = vi
         .fn()
         .mockResolvedValue([{ ...appointment, status: 'confirmed' }]);
-      const whatsapp = { created: vi.fn(), changed: vi.fn(), kick: vi.fn() };
+      const whatsapp = {
+        created: vi.fn(),
+        confirmed: vi.fn(),
+        changed: vi.fn(),
+        kick: vi.fn(),
+      };
       dependency(service, 'dbService', { withTransaction: h.withTransaction });
       dependency(service, 'repos', {
         slots: { updateAppointmentStatus },
@@ -133,8 +138,10 @@ describe('administrator booking and confirmation activity transactions', () => {
       );
       expect(h.state.committed).toBe(!fail);
       expect(whatsapp.created).not.toHaveBeenCalled();
+      expect(whatsapp.confirmed).toHaveBeenCalledTimes(fail ? 0 : 1);
+      if (!fail) expect(whatsapp.confirmed).toHaveBeenCalledWith('clinic-1', 'appointment-1', h.tx);
       expect(whatsapp.changed).not.toHaveBeenCalled();
-      expect(whatsapp.kick).not.toHaveBeenCalled();
+      expect(whatsapp.kick).toHaveBeenCalledTimes(fail ? 0 : 1);
     },
   );
 });

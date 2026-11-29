@@ -537,10 +537,18 @@ export class AppointmentAdminService {
           tx,
         );
       }
+      let notificationPrepared = false;
       if (input.status === 'cancelled') {
         await this.whatsapp.changed(input.clinicId, appointment.id, 'cancel', { tx });
+        notificationPrepared = true;
+      } else if (input.status === 'confirmed') {
+        await this.whatsapp.confirmed(input.clinicId, appointment.id, tx);
+        notificationPrepared = true;
+      } else if (input.status === 'visited') {
+        await this.whatsapp.visited(input.clinicId, appointment.id, tx);
+        notificationPrepared = true;
       }
-      return { appointment: updated, changed: true };
+      return { appointment: updated, changed: true, notificationPrepared };
     };
     if (restoresCapacity) {
       if (!snapshot.slotId)
@@ -554,10 +562,11 @@ export class AppointmentAdminService {
         snapshot.slotId,
         (slot, tx) => applyCorrection(tx, slot),
       );
+      if ('notificationPrepared' in result && result.notificationPrepared) this.whatsapp.kick();
       return { appointment: result.appointment };
     }
     const result = await this.dbService.withTransaction((tx) => applyCorrection(tx));
-    if ('changed' in result && result.changed && input.status === 'cancelled') this.whatsapp.kick();
+    if ('notificationPrepared' in result && result.notificationPrepared) this.whatsapp.kick();
     return { appointment: result.appointment };
   }
 
@@ -572,7 +581,7 @@ export class AppointmentAdminService {
     actorClinicRole?: 'clinic_admin' | 'doctor';
     actorDoctorId?: string;
   }) {
-    return this.dbService.withTransaction(async (tx) => {
+    const result = await this.dbService.withTransaction(async (tx) => {
       const [appointment] = await this.repos.appointmentLifecycle.findAppointmentByIdForUpdate(
         input.clinicId,
         input.appointmentId,
@@ -713,8 +722,12 @@ export class AppointmentAdminService {
         );
       }
 
+      await this.whatsapp.visited(input.clinicId, appointment.id, tx);
+
       return { appointment: updated, patient_visit: visit };
     });
+    this.whatsapp.kick();
+    return result;
   }
 
   async resolveActionRequest(input: {

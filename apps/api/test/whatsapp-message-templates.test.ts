@@ -52,18 +52,29 @@ describe('WhatsApp individual recipient normalization', () => {
 });
 
 describe('fixed WhatsApp notification templates', () => {
-  it('allows exactly the requested thirteen message types', () => {
+  it('allows exactly the approved transactional message types', () => {
     expect(WHATSAPP_TEMPLATE_KEYS).toEqual([
       'whatsapp.otp',
       'whatsapp.booking.patient',
       'whatsapp.booking.doctor',
       'whatsapp.booking.admin',
+      'whatsapp.pending.doctor',
+      'whatsapp.pending.admin',
+      'whatsapp.confirmed.patient',
+      'whatsapp.confirmed.doctor',
+      'whatsapp.confirmed.admin',
       'whatsapp.reschedule.patient',
       'whatsapp.reschedule.doctor',
       'whatsapp.reschedule.admin',
       'whatsapp.cancel.patient',
       'whatsapp.cancel.doctor',
       'whatsapp.cancel.admin',
+      'whatsapp.visited.doctor',
+      'whatsapp.visited.admin',
+      'whatsapp.missed_action.doctor',
+      'whatsapp.missed_action.admin',
+      'whatsapp.action_request.doctor',
+      'whatsapp.action_request.admin',
       'whatsapp.reminder.patient',
       'whatsapp.digest.admin',
       'whatsapp.major_update',
@@ -95,6 +106,42 @@ describe('fixed WhatsApp notification templates', () => {
       expect(result.toLowerCase()).not.toContain('confirmed');
     },
   );
+
+  it.each([
+    ['whatsapp.pending.admin', 'Appointment awaiting confirmation'],
+    ['whatsapp.confirmed.doctor', 'Appointment confirmed'],
+    ['whatsapp.visited.admin', 'Patient marked visited'],
+    ['whatsapp.missed_action.doctor', 'Missed appointment action'],
+  ])('renders the fixed staff appointment copy for %s', (templateKey, heading) => {
+    const result = renderWhatsAppMessage(templateKey, {
+      ...appointment,
+      reason_for_visit: 'Private visit concern',
+      diagnosis: 'Private diagnosis',
+    });
+    expect(result).toContain(heading);
+    expect(result).toContain('Patient: Rajan');
+    expect(result).not.toContain('Private');
+  });
+
+  it.each(['reschedule', 'cancel'])('renders a safe %s request notification', (requestType) => {
+    const result = renderWhatsAppMessage('whatsapp.action_request.admin', {
+      ...appointment,
+      request_type: requestType,
+      reason: 'Private request detail',
+    });
+    expect(result).toContain(`Appointment ${requestType} request`);
+    expect(result).toContain('Review this request in the clinic portal.');
+    expect(result).not.toContain('Private');
+  });
+
+  it('rejects an unsupported appointment request type', () => {
+    expect(() =>
+      renderWhatsAppMessage('whatsapp.action_request.admin', {
+        ...appointment,
+        request_type: 'change_doctor',
+      }),
+    ).toThrow();
+  });
 
   it.each(['reschedule', 'cancel'])(
     'includes the actual action reason for %s and never substitutes a clinical visit reason',

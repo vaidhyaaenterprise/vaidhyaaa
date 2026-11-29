@@ -5,12 +5,23 @@ export const WHATSAPP_TEMPLATE_KEYS = [
   'whatsapp.booking.patient',
   'whatsapp.booking.doctor',
   'whatsapp.booking.admin',
+  'whatsapp.pending.doctor',
+  'whatsapp.pending.admin',
+  'whatsapp.confirmed.patient',
+  'whatsapp.confirmed.doctor',
+  'whatsapp.confirmed.admin',
   'whatsapp.reschedule.patient',
   'whatsapp.reschedule.doctor',
   'whatsapp.reschedule.admin',
   'whatsapp.cancel.patient',
   'whatsapp.cancel.doctor',
   'whatsapp.cancel.admin',
+  'whatsapp.visited.doctor',
+  'whatsapp.visited.admin',
+  'whatsapp.missed_action.doctor',
+  'whatsapp.missed_action.admin',
+  'whatsapp.action_request.doctor',
+  'whatsapp.action_request.admin',
   'whatsapp.reminder.patient',
   'whatsapp.digest.admin',
   'whatsapp.major_update',
@@ -160,6 +171,20 @@ export function renderWhatsAppMessage(
   }
   if (templateKey.startsWith('whatsapp.cancel.'))
     return `${clinic}\nAppointment cancelled\n${details}\nReason: ${typeof payload.reason === 'string' && payload.reason.trim() ? text(payload, 'reason', 1000) : 'Not provided'}`;
+  if (templateKey.startsWith('whatsapp.confirmed.'))
+    return `${clinic}\nAppointment confirmed\n${details}`;
+  if (templateKey.startsWith('whatsapp.pending.'))
+    return `${clinic}\nAppointment awaiting confirmation\n${details}`;
+  if (templateKey.startsWith('whatsapp.visited.'))
+    return `${clinic}\nPatient marked visited\n${details}`;
+  if (templateKey.startsWith('whatsapp.missed_action.'))
+    return `${clinic}\nMissed appointment action\n${details}\nThis appointment still needs review in the clinic portal.`;
+  if (templateKey.startsWith('whatsapp.action_request.')) {
+    const requestType = text(payload, 'request_type', 20);
+    if (requestType !== 'reschedule' && requestType !== 'cancel')
+      invalid('A valid appointment request type is required.');
+    return `${clinic}\nAppointment ${requestType} request\n${details}\nReview this request in the clinic portal.`;
+  }
   if (templateKey === 'whatsapp.booking.admin')
     return `${clinic}\nNew booking: ${patient} with ${doctor} on ${when}\n${details}`;
   return `${clinic}\n${templateKey === 'whatsapp.booking.patient' ? 'Appointment booking received' : 'New appointment booking'}\n${details}`;

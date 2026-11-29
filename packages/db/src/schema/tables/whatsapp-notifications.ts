@@ -28,6 +28,36 @@ export const whatsappNotificationPreferences = pgTable(
   }),
 ).enableRLS();
 
+/** Clinic-wide staff delivery policy, managed by clinic administrators. */
+export const whatsappAppointmentNotificationPolicies = pgTable(
+  'whatsapp_appointment_notification_policies',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clinicId: uuid('clinic_id').notNull(),
+    recipientRole: text('recipient_role').$type<'clinic_admin' | 'doctor'>().notNull(),
+    eventKey: text('event_key')
+      .$type<
+        | 'pending_appointment'
+        | 'confirmed_appointment'
+        | 'cancelled_appointment'
+        | 'missed_appointment_actions'
+        | 'visited_appointment'
+        | 'reschedule_cancel_requests'
+      >()
+      .notNull(),
+    enabled: boolean('enabled').notNull(),
+    updatedByUserId: uuid('updated_by_user_id').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    policyUnique: uniqueIndex('whatsapp_appointment_policy_unique_idx').on(
+      table.clinicId,
+      table.recipientRole,
+      table.eventKey,
+    ),
+  }),
+).enableRLS();
+
 /** A null clinic means a platform announcement; publication snapshots recipients. */
 export const whatsappAnnouncements = pgTable('whatsapp_announcements', {
   id: uuid('id').primaryKey().defaultRandom(),

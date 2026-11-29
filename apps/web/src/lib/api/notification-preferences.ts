@@ -5,6 +5,28 @@ export type PersonalNotificationPreferences = {
   whatsapp_phone: string | null;
 };
 
+export const APPOINTMENT_NOTIFICATION_EVENTS = [
+  'pending_appointment',
+  'confirmed_appointment',
+  'cancelled_appointment',
+  'missed_appointment_actions',
+  'visited_appointment',
+  'reschedule_cancel_requests',
+] as const;
+
+export type AppointmentNotificationEvent = (typeof APPOINTMENT_NOTIFICATION_EVENTS)[number];
+export type AppointmentNotificationRecipients = {
+  clinic_admin: boolean;
+  doctor: boolean;
+};
+export type AppointmentNotificationMatrix = Record<
+  AppointmentNotificationEvent,
+  AppointmentNotificationRecipients
+>;
+export type AppointmentNotificationSettings = {
+  appointment_notifications: AppointmentNotificationMatrix;
+};
+
 export function fetchPersonalNotificationPreferences(clinicId: string, signal?: AbortSignal) {
   return apiGet<PersonalNotificationPreferences>(
     `/clinics/${clinicId}/notification-preferences`,
@@ -16,6 +38,23 @@ export function updatePersonalNotificationPreferences(clinicId: string, optIn: b
   return apiPatch<PersonalNotificationPreferences>(
     `/clinics/${clinicId}/notification-preferences`,
     { major_updates_opt_in: optIn },
+  );
+}
+
+export function fetchAppointmentNotificationSettings(clinicId: string, signal?: AbortSignal) {
+  return apiGet<AppointmentNotificationSettings>(
+    `/clinics/${clinicId}/notification-preferences/appointments`,
+    signal,
+  );
+}
+
+export function updateAppointmentNotificationSettings(
+  clinicId: string,
+  appointmentNotifications: AppointmentNotificationMatrix,
+) {
+  return apiPatch<AppointmentNotificationSettings>(
+    `/clinics/${clinicId}/notification-preferences/appointments`,
+    { appointment_notifications: appointmentNotifications },
   );
 }
 

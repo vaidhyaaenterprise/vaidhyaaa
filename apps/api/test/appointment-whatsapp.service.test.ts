@@ -7,7 +7,8 @@ import { type NotificationOutboxService } from '../src/modules/notification/noti
 
 const mocks = vi.hoisted(() => ({
   findAppointment: vi.fn(),
-  listActiveClinicAdmins: vi.fn(),
+  getAppointmentNotificationPolicies: vi.fn(),
+  listAppointmentStaffRecipients: vi.fn(),
   cancelPendingAppointmentReminders: vi.fn(),
   scheduleBackgroundWork: vi.fn(),
 }));
@@ -69,9 +70,18 @@ function service(enabled = true) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.findAppointment.mockResolvedValue({ ...appointment });
-  mocks.listActiveClinicAdmins.mockResolvedValue([
-    { userId: 'admin-1', name: 'Admin One', phone: '9876543212' },
-    { userId: 'admin-2', name: 'Admin Two', phone: '+919876543213' },
+  mocks.getAppointmentNotificationPolicies.mockResolvedValue({
+    pending_appointment: { clinic_admin: false, doctor: false },
+    confirmed_appointment: { clinic_admin: true, doctor: true },
+    cancelled_appointment: { clinic_admin: true, doctor: true },
+    missed_appointment_actions: { clinic_admin: false, doctor: false },
+    visited_appointment: { clinic_admin: false, doctor: false },
+    reschedule_cancel_requests: { clinic_admin: true, doctor: true },
+  });
+  mocks.listAppointmentStaffRecipients.mockResolvedValue([
+    { userId: 'doctor-user-1', role: 'doctor', phone: '+91 98765 43211' },
+    { userId: 'admin-1', role: 'clinic_admin', phone: '9876543212' },
+    { userId: 'admin-2', role: 'clinic_admin', phone: '+919876543213' },
   ]);
   mocks.cancelPendingAppointmentReminders.mockResolvedValue([]);
   enqueue = vi.fn().mockResolvedValue({ id: 'event-1', status: 'pending' });
@@ -80,21 +90,26 @@ beforeEach(() => {
 });
 
 describe('appointment WhatsApp fan-out', () => {
-  it('persists patient, doctor and every active admin notification in the booking transaction', async () => {
+  it('classifies a confirmed creation and persists patient, doctor and every enabled admin notification in the transaction', async () => {
     await service().created('clinic-1', 'appointment-1', tx);
     expect(mocks.findAppointment).toHaveBeenCalledWith('clinic-1', 'appointment-1', tx);
-    expect(mocks.listActiveClinicAdmins).toHaveBeenCalledWith('clinic-1', tx);
+    expect(mocks.getAppointmentNotificationPolicies).toHaveBeenCalledWith('clinic-1', tx);
+    expect(mocks.listAppointmentStaffRecipients).toHaveBeenCalledWith(
+      'clinic-1',
+      'doctor-user-1',
+      tx,
+    );
     expect(enqueue).toHaveBeenCalledTimes(4);
     expect(enqueue.mock.calls.map(([input]) => input.templateKey)).toEqual([
-      'whatsapp.booking.patient',
-      'whatsapp.booking.doctor',
-      'whatsapp.booking.admin',
-      'whatsapp.booking.admin',
+      'whatsapp.confirmed.patient',
+      'whatsapp.confirmed.doctor',
+      'whatsapp.confirmed.admin',
+      'whatsapp.confirmed.admin',
     ]);
     for (const [input, options] of enqueue.mock.calls) {
       expect(input).toMatchObject({
         clinicId: 'clinic-1',
-        eventType: 'appointment.created',
+        eventType: 'appointment.confirmed',
         channel: 'whatsapp',
         payload: {
           appointment_id: 'appointment-1',
@@ -137,17 +152,18 @@ describe('appointment WhatsApp fan-out', () => {
     await notifications.changed('clinic-1', 'appointment-1', 'cancel', { tx });
     notifications.kick();
     expect(mocks.findAppointment).not.toHaveBeenCalled();
-    expect(mocks.listActiveClinicAdmins).not.toHaveBeenCalled();
+    expect(mocks.getAppointmentNotificationPolicies).not.toHaveBeenCalled();
+    expect(mocks.listAppointmentStaffRecipients).not.toHaveBeenCalled();
     expect(mocks.cancelPendingAppointmentReminders).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
     expect(mocks.scheduleBackgroundWork).not.toHaveBeenCalled();
   });
 
   it('deduplicates normalized numbers once per role while retaining distinct audiences', async () => {
-    mocks.findAppointment.mockResolvedValue({ ...appointment, doctorPhone: '+919876543210' });
-    mocks.listActiveClinicAdmins.mockResolvedValue([
-      { userId: 'admin-1', phone: '9876543210' },
-      { userId: 'admin-duplicate', phone: '+91 98765 43210' },
+    mocks.listAppointmentStaffRecipients.mockResolvedValue([
+      { userId: 'doctor-user-1', role: 'doctor', phone: '+919876543210' },
+      { userId: 'admin-1', role: 'clinic_admin', phone: '9876543210' },
+      { userId: 'admin-duplicate', role: 'clinic_admin', phone: '+91 98765 43210' },
     ]);
     await service().created('clinic-1', 'appointment-1', tx);
     expect(enqueue).toHaveBeenCalledTimes(3);
@@ -160,17 +176,93 @@ describe('appointment WhatsApp fan-out', () => {
   });
 
   it('skips missing or invalid phones without logging names, numbers or clinical data', async () => {
-    mocks.findAppointment.mockResolvedValue({ ...appointment, doctorPhone: null });
-    mocks.listActiveClinicAdmins.mockResolvedValue([
-      { userId: 'admin-1', phone: null },
-      { userId: 'admin-2', phone: '120363012345@g.us' },
-      { userId: 'admin-3', phone: '9876543213' },
+    mocks.listAppointmentStaffRecipients.mockResolvedValue([
+      { userId: 'doctor-user-1', role: 'doctor', phone: null },
+      { userId: 'admin-1', role: 'clinic_admin', phone: null },
+      { userId: 'admin-2', role: 'clinic_admin', phone: '120363012345@g.us' },
+      { userId: 'admin-3', role: 'clinic_admin', phone: '9876543213' },
     ]);
     await service().created('clinic-1', 'appointment-1', tx);
     expect(enqueue).toHaveBeenCalledTimes(2);
     expect(warning).toHaveBeenCalledTimes(3);
     expect(JSON.stringify(warning.mock.calls)).not.toMatch(/98765|120363|Private|CLINICAL/);
   });
+
+  it('keeps patient booking delivery independent while pending staff notifications default off', async () => {
+    mocks.findAppointment.mockResolvedValue({ ...appointment, status: 'pending_confirmation' });
+    await service().created('clinic-1', 'appointment-1', tx);
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(enqueue.mock.calls[0]![0]).toMatchObject({
+      eventType: 'appointment.pending_confirmation',
+      recipientType: 'patient',
+      templateKey: 'whatsapp.booking.patient',
+    });
+  });
+
+  it('applies each role policy without changing patient cancellation delivery', async () => {
+    mocks.getAppointmentNotificationPolicies.mockResolvedValue({
+      pending_appointment: { clinic_admin: false, doctor: false },
+      confirmed_appointment: { clinic_admin: true, doctor: true },
+      cancelled_appointment: { clinic_admin: false, doctor: true },
+      missed_appointment_actions: { clinic_admin: false, doctor: false },
+      visited_appointment: { clinic_admin: false, doctor: false },
+      reschedule_cancel_requests: { clinic_admin: true, doctor: true },
+    });
+    await service().changed('clinic-1', 'appointment-1', 'cancel', { tx });
+    expect(enqueue.mock.calls.map(([input]) => input.templateKey)).toEqual([
+      'whatsapp.cancel.patient',
+      'whatsapp.cancel.doctor',
+    ]);
+  });
+
+  it('sends visited and missed-action events only to staff roles enabled for that event', async () => {
+    mocks.getAppointmentNotificationPolicies.mockResolvedValue({
+      pending_appointment: { clinic_admin: false, doctor: false },
+      confirmed_appointment: { clinic_admin: true, doctor: true },
+      cancelled_appointment: { clinic_admin: true, doctor: true },
+      missed_appointment_actions: { clinic_admin: true, doctor: false },
+      visited_appointment: { clinic_admin: false, doctor: true },
+      reschedule_cancel_requests: { clinic_admin: true, doctor: true },
+    });
+    const notifications = service();
+    await notifications.visited('clinic-1', 'appointment-1', tx);
+    expect(enqueue.mock.calls.map(([input]) => input.templateKey)).toEqual([
+      'whatsapp.visited.doctor',
+    ]);
+    enqueue.mockClear();
+    await notifications.missedAction('clinic-1', 'appointment-1', tx);
+    expect(enqueue.mock.calls.map(([input]) => input.templateKey)).toEqual([
+      'whatsapp.missed_action.admin',
+      'whatsapp.missed_action.admin',
+    ]);
+    expect(enqueue.mock.calls[0]![0].deduplicationKey).toContain(
+      'appointment.missed_action:appointment-1:clinic_admin:',
+    );
+  });
+
+  it.each(['reschedule', 'cancel'] as const)(
+    'fans out a %s request to enabled staff with a stable request identity',
+    async (requestType) => {
+      await service().actionRequested('clinic-1', 'appointment-1', {
+        requestId: 'request-1',
+        requestType,
+        tx,
+      });
+      expect(enqueue).toHaveBeenCalledTimes(3);
+      expect(enqueue.mock.calls.map(([input]) => input.templateKey)).toEqual([
+        'whatsapp.action_request.doctor',
+        'whatsapp.action_request.admin',
+        'whatsapp.action_request.admin',
+      ]);
+      for (const [input] of enqueue.mock.calls) {
+        expect(input).toMatchObject({
+          eventType: 'staff.action_request',
+          payload: { action_request_id: 'request-1', request_type: requestType },
+        });
+        expect(input.deduplicationKey).toContain('appointment-1:request-1');
+      }
+    },
+  );
 
   it.each(['reschedule', 'cancel'] as const)(
     'invalidates reminders before preparing %s events with the actual action reason',

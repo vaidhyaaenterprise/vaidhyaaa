@@ -4,6 +4,7 @@ import type { ApiEnv } from '@vaidya/config';
 import { API_ENV } from '../../config/api-config.module';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { AppointmentWhatsAppService } from './appointment-whatsapp.service';
 import { NotificationOutboxService } from './notification-outbox.service';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -26,6 +27,8 @@ export class NotificationSchedulerService implements OnModuleDestroy {
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(NotificationOutboxService) private readonly outbox: NotificationOutboxService,
+    @Inject(AppointmentWhatsAppService)
+    private readonly appointmentWhatsApp: AppointmentWhatsAppService,
     @Inject(API_ENV) private readonly env: ApiEnv,
   ) {
     this.repos = createRepositories(connection.db);
@@ -48,6 +51,7 @@ export class NotificationSchedulerService implements OnModuleDestroy {
         this.queueReminders(now),
         this.queueDailyDigests(now),
         this.queueAnnouncements(),
+        this.queueMissedAppointmentActions(now),
         this.outbox.recoverPending(100),
       ]);
       if (results.some((result) => result.status === 'rejected')) {
@@ -58,12 +62,27 @@ export class NotificationSchedulerService implements OnModuleDestroy {
       const remindersQueued = (results[0] as PromiseFulfilledResult<number>).value;
       const digestsQueued = (results[1] as PromiseFulfilledResult<number>).value;
       const announcementsQueued = (results[2] as PromiseFulfilledResult<number>).value;
-      const outbox = (results[3] as PromiseFulfilledResult<{ queued: number; failed: number }>)
+      const outbox = (results[4] as PromiseFulfilledResult<{ queued: number; failed: number }>)
         .value;
       return { skipped: false, remindersQueued, digestsQueued, announcementsQueued, outbox };
     } finally {
       this.running = false;
     }
+  }
+
+  private async queueMissedAppointmentActions(now: Date) {
+    const appointments =
+      await this.repos.whatsappNotifications.listMissedAppointmentActionCandidates(now);
+    let failed = false;
+    for (const appointment of appointments) {
+      await this.appointmentWhatsApp
+        .missedAction(appointment.clinicId, appointment.appointmentId)
+        .catch(() => {
+          failed = true;
+        });
+    }
+    if (appointments.length > 0) this.appointmentWhatsApp.kick();
+    if (failed) throw new Error('Some missed appointment action notifications could not be saved.');
   }
 
   private async queueReminders(now: Date) {

@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import type { Database } from '../client';
@@ -13,8 +13,50 @@ import {
   notificationEvents,
   whatsappAnnouncementRecipients,
   whatsappAnnouncements,
+  whatsappAppointmentNotificationPolicies,
   whatsappNotificationPreferences,
 } from '../schema';
+
+export const APPOINTMENT_NOTIFICATION_EVENT_KEYS = [
+  'pending_appointment',
+  'confirmed_appointment',
+  'cancelled_appointment',
+  'missed_appointment_actions',
+  'visited_appointment',
+  'reschedule_cancel_requests',
+] as const;
+export const APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES = ['clinic_admin', 'doctor'] as const;
+
+export type AppointmentNotificationEventKey = (typeof APPOINTMENT_NOTIFICATION_EVENT_KEYS)[number];
+export type AppointmentNotificationRecipientRole =
+  (typeof APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES)[number];
+export type AppointmentNotificationMatrix = Record<
+  AppointmentNotificationEventKey,
+  Record<AppointmentNotificationRecipientRole, boolean>
+>;
+export type AppointmentNotificationPatch = Partial<{
+  [EventKey in AppointmentNotificationEventKey]: Partial<
+    Record<AppointmentNotificationRecipientRole, boolean>
+  >;
+}>;
+
+export const DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX: Readonly<AppointmentNotificationMatrix> = {
+  pending_appointment: { clinic_admin: false, doctor: false },
+  confirmed_appointment: { clinic_admin: true, doctor: true },
+  cancelled_appointment: { clinic_admin: true, doctor: true },
+  missed_appointment_actions: { clinic_admin: false, doctor: false },
+  visited_appointment: { clinic_admin: false, doctor: false },
+  reschedule_cancel_requests: { clinic_admin: true, doctor: true },
+};
+
+function defaultAppointmentNotificationMatrix(): AppointmentNotificationMatrix {
+  return Object.fromEntries(
+    APPOINTMENT_NOTIFICATION_EVENT_KEYS.map((eventKey) => [
+      eventKey,
+      { ...DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX[eventKey] },
+    ]),
+  ) as AppointmentNotificationMatrix;
+}
 
 export type WhatsAppAnnouncementCategory =
   | 'app_release'
@@ -138,6 +180,21 @@ export class WhatsAppNotificationRepository {
       .orderBy(startUtc, appointmentRequests.id);
   }
 
+  listMissedAppointmentActionCandidates(now: Date) {
+    // A missed action is an appointment that is still awaiting confirmation
+    // after its clinic-local appointment date has passed. It is intentionally
+    // distinct from a confirmed appointment that later becomes a no-show.
+    return this.appointmentQuery()
+      .where(
+        and(
+          eq(clinics.active, true),
+          eq(appointmentRequests.status, 'pending_confirmation'),
+          sql`${appointmentRequests.appointmentStart}::date < (${now.toISOString()}::timestamptz AT TIME ZONE ${clinics.timezone})::date`,
+        ),
+      )
+      .orderBy(appointmentRequests.appointmentStart, appointmentRequests.id);
+  }
+
   listActiveClinicAdmins(clinicId: string, db: Database = this.db) {
     return db
       .select({ userId: users.id, name: users.name, phone: users.phone })
@@ -152,6 +209,86 @@ export class WhatsAppNotificationRepository {
           eq(users.active, true),
         ),
       );
+  }
+
+  listAppointmentStaffRecipients(
+    clinicId: string,
+    doctorUserId: string | null,
+    db: Database = this.db,
+  ) {
+    return db
+      .select({
+        userId: users.id,
+        role: clinicUsers.role,
+        phone: users.phone,
+      })
+      .from(clinicUsers)
+      .innerJoin(users, eq(users.id, clinicUsers.userId))
+      .where(
+        and(
+          eq(clinicUsers.clinicId, clinicId),
+          inArray(clinicUsers.role, [...APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES]),
+          eq(clinicUsers.active, true),
+          isNull(clinicUsers.deletedAt),
+          eq(users.active, true),
+          doctorUserId
+            ? or(
+                eq(clinicUsers.role, 'clinic_admin'),
+                and(eq(clinicUsers.role, 'doctor'), eq(clinicUsers.userId, doctorUserId)),
+              )
+            : eq(clinicUsers.role, 'clinic_admin'),
+        ),
+      );
+  }
+
+  async getAppointmentNotificationPolicies(
+    clinicId: string,
+    db: Database = this.db,
+  ): Promise<AppointmentNotificationMatrix> {
+    const rows = await db
+      .select({
+        eventKey: whatsappAppointmentNotificationPolicies.eventKey,
+        recipientRole: whatsappAppointmentNotificationPolicies.recipientRole,
+        enabled: whatsappAppointmentNotificationPolicies.enabled,
+      })
+      .from(whatsappAppointmentNotificationPolicies)
+      .where(eq(whatsappAppointmentNotificationPolicies.clinicId, clinicId));
+    const matrix = defaultAppointmentNotificationMatrix();
+    for (const row of rows) matrix[row.eventKey][row.recipientRole] = row.enabled;
+    return matrix;
+  }
+
+  async setAppointmentNotificationPolicies(
+    clinicId: string,
+    updatedByUserId: string,
+    patch: AppointmentNotificationPatch,
+  ): Promise<AppointmentNotificationMatrix> {
+    const values = APPOINTMENT_NOTIFICATION_EVENT_KEYS.flatMap((eventKey) =>
+      APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES.flatMap((recipientRole) => {
+        const enabled = patch[eventKey]?.[recipientRole];
+        return typeof enabled === 'boolean'
+          ? [{ clinicId, recipientRole, eventKey, enabled, updatedByUserId }]
+          : [];
+      }),
+    );
+    if (values.length) {
+      await this.db
+        .insert(whatsappAppointmentNotificationPolicies)
+        .values(values)
+        .onConflictDoUpdate({
+          target: [
+            whatsappAppointmentNotificationPolicies.clinicId,
+            whatsappAppointmentNotificationPolicies.recipientRole,
+            whatsappAppointmentNotificationPolicies.eventKey,
+          ],
+          set: {
+            enabled: sql`excluded.enabled`,
+            updatedByUserId,
+            updatedAt: new Date(),
+          },
+        });
+    }
+    return this.getAppointmentNotificationPolicies(clinicId);
   }
 
   async findActivePortalUser(clinicId: string, userId: string) {

@@ -2,7 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { ApiEnv } from '@vaidya/config';
 
-import { createRepositories, type NotificationEventRow, type Repositories } from '@vaidya/db';
+import {
+  createRepositories,
+  type AppointmentNotificationEventKey,
+  type NotificationEventRow,
+  type Repositories,
+} from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
   AppError,
@@ -344,7 +349,9 @@ export class NotificationDeliveryService {
     if (!recipient) return null;
     // OTPs are transient direct sends and must never be accepted by the outbox.
     const appointmentTemplate =
-      /^whatsapp\.(booking|reschedule|cancel)\.(patient|doctor|admin)$/.exec(templateKey);
+      /^whatsapp\.(booking|pending|confirmed|reschedule|cancel|visited|missed_action|action_request)\.(patient|doctor|admin)$/.exec(
+        templateKey,
+      );
     const reminder = templateKey === 'whatsapp.reminder.patient';
     const digest = templateKey === 'whatsapp.digest.admin';
     const announcement = templateKey === 'whatsapp.major_update';
@@ -416,14 +423,21 @@ export class NotificationDeliveryService {
     const expectedEvent = (
       {
         booking: 'appointment.created',
+        pending: 'appointment.pending_confirmation',
+        confirmed: 'appointment.confirmed',
         reschedule: 'appointment.rescheduled',
         cancel: 'appointment.cancelled',
+        visited: 'appointment.visited',
+        missed_action: 'appointment.missed_action',
+        action_request: 'staff.action_request',
         reminder: 'appointment.reminder',
       } as Record<string, string>
     )[action];
     const recipientType = role === 'admin' ? 'clinic_admin' : role;
     if (
-      event.eventType !== expectedEvent ||
+      (action === 'booking'
+        ? !['appointment.created', 'appointment.pending_confirmation'].includes(event.eventType)
+        : event.eventType !== expectedEvent) ||
       event.recipientType !== recipientType ||
       typeof payload.appointment_id !== 'string'
     )
@@ -451,9 +465,43 @@ export class NotificationDeliveryService {
       if (!admins.some((admin) => admin.userId === userId && this.phone(admin.phone) === recipient))
         return null;
     }
-    if (action === 'cancel') {
-      if (current.status !== 'cancelled') return null;
-    } else if (!['pending_confirmation', 'confirmed'].includes(current.status)) return null;
+    if (role === 'doctor' || role === 'admin') {
+      const policyByAction: Partial<Record<string, AppointmentNotificationEventKey>> = {
+        pending: 'pending_appointment',
+        confirmed: 'confirmed_appointment',
+        reschedule: 'reschedule_cancel_requests',
+        cancel: 'cancelled_appointment',
+        visited: 'visited_appointment',
+        missed_action: 'missed_appointment_actions',
+        action_request: 'reschedule_cancel_requests',
+      };
+      const policyKey =
+        action === 'booking'
+          ? event.eventType === 'appointment.pending_confirmation' ||
+            payload.booking_status === 'pending_confirmation'
+            ? 'pending_appointment'
+            : 'confirmed_appointment'
+          : policyByAction[action];
+      if (!policyKey) return null;
+      const policies = await this.repos.whatsappNotifications.getAppointmentNotificationPolicies(
+        event.clinicId,
+      );
+      const policyRole = role === 'admin' ? 'clinic_admin' : 'doctor';
+      if (!policies[policyKey][policyRole]) return null;
+    }
+    if (action === 'cancel' && current.status !== 'cancelled') return null;
+    if (action === 'visited' && current.status !== 'visited') return null;
+    if (
+      (action === 'pending' || action === 'missed_action') &&
+      current.status !== 'pending_confirmation'
+    )
+      return null;
+    if (action === 'confirmed' && current.status !== 'confirmed') return null;
+    if (
+      ['booking', 'reschedule', 'action_request'].includes(action) &&
+      !['pending_confirmation', 'confirmed'].includes(current.status)
+    )
+      return null;
     if (action === 'reschedule' || reminder) {
       if (
         payload.schedule_version !== current.scheduleVersion ||
@@ -495,6 +543,10 @@ export class NotificationDeliveryService {
           : {}),
         ...(action === 'reschedule' && typeof payload.previous_appointment_start === 'string'
           ? { previous_appointment_start: payload.previous_appointment_start }
+          : {}),
+        ...(action === 'action_request' &&
+        (payload.request_type === 'reschedule' || payload.request_type === 'cancel')
+          ? { request_type: payload.request_type }
           : {}),
       },
     };

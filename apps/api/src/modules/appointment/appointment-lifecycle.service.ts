@@ -75,9 +75,12 @@ export class AppointmentLifecycleService {
         tx,
       );
 
+      await this.whatsapp.confirmed(input.clinicId, appointment.id, tx);
+
       return updated;
     });
 
+    this.whatsapp.kick();
     return updated;
   }
 

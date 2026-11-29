@@ -6,8 +6,15 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { closeDatabaseConnection, createDatabaseConnection, type Database } from '../src/client';
 import { NotificationRepository } from '../src/repositories/notification.repository';
-import { WhatsAppNotificationRepository } from '../src/repositories/whatsapp-notification.repository';
-import { whatsappNotificationPreferences } from '../src/schema';
+import {
+  APPOINTMENT_NOTIFICATION_EVENT_KEYS,
+  DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX,
+  WhatsAppNotificationRepository,
+} from '../src/repositories/whatsapp-notification.repository';
+import {
+  whatsappAppointmentNotificationPolicies,
+  whatsappNotificationPreferences,
+} from '../src/schema';
 
 const connection = createDatabaseConnection('postgresql://postgres:postgres@localhost:5432/test');
 const dialect = new PgDialect();
@@ -37,6 +44,17 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).not.toContain("'appointment.confirmed'");
   });
 
+  it('selects only overdue pending confirmations as missed actions in each clinic timezone', () => {
+    const now = new Date('2026-11-29T10:15:00Z');
+    const query = repository.listMissedAppointmentActionCandidates(now).toSQL();
+    expect(query.params).toContain('pending_confirmation');
+    expect(query.params).toContain(now.toISOString());
+    expect(query.params).not.toContain('confirmed');
+    expect(query.sql).toContain('AT TIME ZONE "clinics"."timezone"');
+    expect(query.sql).toContain('"appointment_requests"."appointment_start"::date <');
+    expect(query.sql).toContain('"clinics"."active" =');
+  });
+
   it('uses actual active administrator contacts scoped to the requested clinic', () => {
     const query = repository.listActiveClinicAdmins('clinic-a').toSQL();
     expect(query.params).toContain('clinic-a');
@@ -46,6 +64,17 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain('"phone"');
     expect(query.sql).not.toContain('username');
     expect(query.sql).not.toContain('password');
+  });
+
+  it('selects all active admins and only the assigned active doctor for appointment fan-out', () => {
+    const query = repository.listAppointmentStaffRecipients('clinic-a', 'doctor-user-a').toSQL();
+    expect(query.params).toContain('clinic-a');
+    expect(query.params).toContain('clinic_admin');
+    expect(query.params).toContain('doctor');
+    expect(query.params).toContain('doctor-user-a');
+    expect(query.sql).toContain('"clinic_users"."deleted_at" is null');
+    expect(query.sql).toContain('"users"."active" =');
+    expect(query.sql).toContain('"clinic_users"."user_id" =');
   });
 
   it('reports calendar-day counts and explicitly unavailable revenue, never prices', async () => {
@@ -77,6 +106,39 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain(
       '"whatsapp_notification_preferences"."clinic_id" = "whatsapp_announcement_recipients"."clinic_id"',
     );
+  });
+
+  it('keeps the six role policies aligned with the requested safe defaults and migration constraints', () => {
+    expect(APPOINTMENT_NOTIFICATION_EVENT_KEYS).toEqual([
+      'pending_appointment',
+      'confirmed_appointment',
+      'cancelled_appointment',
+      'missed_appointment_actions',
+      'visited_appointment',
+      'reschedule_cancel_requests',
+    ]);
+    expect(DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX).toEqual({
+      pending_appointment: { clinic_admin: false, doctor: false },
+      confirmed_appointment: { clinic_admin: true, doctor: true },
+      cancelled_appointment: { clinic_admin: true, doctor: true },
+      missed_appointment_actions: { clinic_admin: false, doctor: false },
+      visited_appointment: { clinic_admin: false, doctor: false },
+      reschedule_cancel_requests: { clinic_admin: true, doctor: true },
+    });
+    const table = getTableConfig(whatsappAppointmentNotificationPolicies);
+    expect(table.uniqueConstraints).toHaveLength(0);
+    expect(
+      table.indexes.some((index) => index.config.name === 'whatsapp_appointment_policy_unique_idx'),
+    ).toBe(true);
+    const migration = readFileSync(
+      resolve(__dirname, '../migrations/031_whatsapp_appointment_notification_policies.sql'),
+      'utf8',
+    );
+    for (const eventKey of APPOINTMENT_NOTIFICATION_EVENT_KEYS) {
+      expect(migration).toContain(`'${eventKey}'`);
+    }
+    expect(migration).toContain("recipient_role IN ('clinic_admin', 'doctor')");
+    expect(migration).toContain('ENABLE ROW LEVEL SECURITY');
   });
 });
 
@@ -116,6 +178,59 @@ describe('atomic notification deduplication', () => {
     const lookup = vi.spyOn(repository, 'findByDeduplicationKey');
     expect(await repository.insertWithDedup(values)).toEqual(inserted);
     expect(lookup).not.toHaveBeenCalled();
+  });
+});
+
+describe('appointment notification policy persistence', () => {
+  it('fills missing rows from defaults while applying stored role overrides', async () => {
+    const where = vi.fn().mockResolvedValue([
+      { eventKey: 'pending_appointment', recipientRole: 'doctor', enabled: true },
+      { eventKey: 'confirmed_appointment', recipientRole: 'clinic_admin', enabled: false },
+    ]);
+    const database = {
+      select: () => ({
+        from: () => ({ where }),
+      }),
+    } as unknown as Database;
+    const repository = new WhatsAppNotificationRepository(database);
+    await expect(repository.getAppointmentNotificationPolicies('clinic-a')).resolves.toEqual({
+      ...DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX,
+      pending_appointment: { clinic_admin: false, doctor: true },
+      confirmed_appointment: { clinic_admin: false, doctor: true },
+    });
+  });
+
+  it('upserts only supplied role/event values and retains a complete response', async () => {
+    const onConflictDoUpdate = vi.fn().mockResolvedValue(undefined);
+    const values = vi.fn().mockReturnValue({ onConflictDoUpdate });
+    const database = { insert: vi.fn().mockReturnValue({ values }) } as unknown as Database;
+    const repository = new WhatsAppNotificationRepository(database);
+    vi.spyOn(repository, 'getAppointmentNotificationPolicies').mockResolvedValue(
+      DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX,
+    );
+    await expect(
+      repository.setAppointmentNotificationPolicies('clinic-a', 'admin-a', {
+        pending_appointment: { doctor: true },
+        confirmed_appointment: { clinic_admin: false },
+      }),
+    ).resolves.toEqual(DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX);
+    expect(values).toHaveBeenCalledWith([
+      {
+        clinicId: 'clinic-a',
+        recipientRole: 'doctor',
+        eventKey: 'pending_appointment',
+        enabled: true,
+        updatedByUserId: 'admin-a',
+      },
+      {
+        clinicId: 'clinic-a',
+        recipientRole: 'clinic_admin',
+        eventKey: 'confirmed_appointment',
+        enabled: false,
+        updatedByUserId: 'admin-a',
+      },
+    ]);
+    expect(onConflictDoUpdate).toHaveBeenCalledOnce();
   });
 });
 

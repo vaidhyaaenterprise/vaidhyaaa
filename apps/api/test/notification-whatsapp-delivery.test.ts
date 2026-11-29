@@ -21,6 +21,7 @@ const { repository, whatsapp, clinics } = vi.hoisted(() => ({
     getUserPreferences: vi.fn(),
     findActivePortalUser: vi.fn(),
     findAnnouncement: vi.fn(),
+    getAppointmentNotificationPolicies: vi.fn(),
   },
   clinics: { findClinicById: vi.fn() },
 }));
@@ -149,6 +150,14 @@ beforeEach(() => {
     title: 'Current title',
     message: 'Approved announcement',
   });
+  whatsapp.getAppointmentNotificationPolicies.mockResolvedValue({
+    pending_appointment: { clinic_admin: false, doctor: false },
+    confirmed_appointment: { clinic_admin: true, doctor: true },
+    cancelled_appointment: { clinic_admin: true, doctor: true },
+    missed_appointment_actions: { clinic_admin: false, doctor: false },
+    visited_appointment: { clinic_admin: false, doctor: false },
+    reschedule_cancel_requests: { clinic_admin: true, doctor: true },
+  });
   clinics.findClinicById.mockResolvedValue([{ id: CLINIC, name: 'Current Clinic', active: true }]);
   messaging.sendWhatsApp.mockResolvedValue({ providerMessageId: 'receipt-123' });
 });
@@ -257,6 +266,35 @@ describe('WhatsApp send policy', () => {
     current = makeEvent({
       ...options,
       payloadJson: { ...payload(), recipient_user_id: 'wrong-user' },
+    });
+    await service.deliverNotificationEvent(CLINIC, EVENT);
+    expect(messaging.sendWhatsApp).toHaveBeenCalledOnce();
+  });
+  it('re-checks the current clinic role policy before sending a queued staff update', async () => {
+    current = makeEvent({
+      eventType: 'appointment.confirmed',
+      templateKey: 'whatsapp.confirmed.doctor',
+      recipientType: 'doctor',
+      recipientPhone: '919123456780',
+      payloadJson: { ...payload(), recipient_user_id: 'doctor-user-1' },
+    });
+    whatsapp.getAppointmentNotificationPolicies.mockResolvedValueOnce({
+      pending_appointment: { clinic_admin: false, doctor: false },
+      confirmed_appointment: { clinic_admin: true, doctor: false },
+      cancelled_appointment: { clinic_admin: true, doctor: true },
+      missed_appointment_actions: { clinic_admin: false, doctor: false },
+      visited_appointment: { clinic_admin: false, doctor: false },
+      reschedule_cancel_requests: { clinic_admin: true, doctor: true },
+    });
+    await service.deliverNotificationEvent(CLINIC, EVENT);
+    expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
+
+    current = makeEvent({
+      eventType: 'appointment.confirmed',
+      templateKey: 'whatsapp.confirmed.doctor',
+      recipientType: 'doctor',
+      recipientPhone: '919123456780',
+      payloadJson: { ...payload(), recipient_user_id: 'doctor-user-1' },
     });
     await service.deliverNotificationEvent(CLINIC, EVENT);
     expect(messaging.sendWhatsApp).toHaveBeenCalledOnce();

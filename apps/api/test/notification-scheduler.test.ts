@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseConnection } from '@vaidya/db';
 import type { ApiEnv } from '@vaidya/config';
 import type { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
+import type { AppointmentWhatsAppService } from '../src/modules/notification/appointment-whatsapp.service';
 import {
   NotificationSchedulerService,
   dailyDigestReportDate,
@@ -31,6 +32,7 @@ const appointment = {
 function setup(enabled = true) {
   const repository = {
     listReminderCandidates: vi.fn().mockResolvedValue([]),
+    listMissedAppointmentActionCandidates: vi.fn().mockResolvedValue([]),
     listDailyDigestCandidates: vi.fn().mockResolvedValue([]),
     listPendingAnnouncements: vi.fn().mockResolvedValue([]),
     listOptedInAnnouncementRecipients: vi.fn().mockResolvedValue([]),
@@ -41,13 +43,18 @@ function setup(enabled = true) {
     enqueue: vi.fn().mockResolvedValue({ id: 'event-1', status: 'pending' }),
     recoverPending: vi.fn().mockResolvedValue({ queued: 1, failed: 0 }),
   };
+  const appointmentWhatsApp = {
+    missedAction: vi.fn().mockResolvedValue(undefined),
+    kick: vi.fn(),
+  };
   const service = new NotificationSchedulerService(
     { db: {} } as DatabaseConnection,
     outbox as unknown as NotificationOutboxService,
+    appointmentWhatsApp as unknown as AppointmentWhatsAppService,
     { EVOLUTION_ENABLED: enabled } as ApiEnv,
   );
   Object.defineProperty(service, 'repos', { value: { whatsappNotifications: repository } });
-  return { service, repository, outbox };
+  return { service, repository, outbox, appointmentWhatsApp };
 }
 
 afterEach(() => {
@@ -65,10 +72,26 @@ describe('scheduled WhatsApp notifications', () => {
       announcementsQueued: 0,
     });
     expect(h.repository.listReminderCandidates).not.toHaveBeenCalled();
+    expect(h.repository.listMissedAppointmentActionCandidates).not.toHaveBeenCalled();
     expect(h.repository.listDailyDigestCandidates).not.toHaveBeenCalled();
     expect(h.repository.listPendingAnnouncements).not.toHaveBeenCalled();
     expect(h.outbox.enqueue).not.toHaveBeenCalled();
     expect(h.outbox.recoverPending).not.toHaveBeenCalled();
+  });
+
+  it('reconciles overdue pending appointments as missed actions with idempotent fan-out', async () => {
+    const h = setup();
+    h.repository.listMissedAppointmentActionCandidates.mockResolvedValue([
+      { clinicId: 'clinic-1', appointmentId: 'pending-1' },
+      { clinicId: 'clinic-2', appointmentId: 'pending-2' },
+    ]);
+    await h.service.run(now);
+    expect(h.repository.listMissedAppointmentActionCandidates).toHaveBeenCalledWith(now);
+    expect(h.appointmentWhatsApp.missedAction.mock.calls).toEqual([
+      ['clinic-1', 'pending-1'],
+      ['clinic-2', 'pending-2'],
+    ]);
+    expect(h.appointmentWhatsApp.kick).toHaveBeenCalledOnce();
   });
   it('opens the previous IST calendar report exactly at 08:00 IST', () => {
     expect(dailyDigestReportDate(new Date('2026-11-27T02:29:59.999Z'))).toBeNull();

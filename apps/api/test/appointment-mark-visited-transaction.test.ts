@@ -51,6 +51,8 @@ function createHarness(
     doctorActivity,
   });
   installPrivateDependency(service, 'dbService', { withTransaction });
+  const whatsapp = { visited: vi.fn().mockResolvedValue(undefined), kick: vi.fn() };
+  installPrivateDependency(service, 'whatsapp', whatsapp);
 
   return {
     service,
@@ -63,6 +65,7 @@ function createHarness(
     patients,
     slots,
     doctorActivity,
+    whatsapp,
     withTransaction,
   };
 }
@@ -102,6 +105,8 @@ describe('AppointmentAdminService.markVisited', () => {
       h.tx,
     );
     expect(JSON.stringify(h.doctorActivity.insert.mock.calls)).not.toContain('Private');
+    expect(h.whatsapp.visited).toHaveBeenCalledWith('clinic-1', 'appointment-1', h.tx);
+    expect(h.whatsapp.kick).toHaveBeenCalledOnce();
   });
 
   it('rejects the visit transaction if recording the doctor activity fails', async () => {

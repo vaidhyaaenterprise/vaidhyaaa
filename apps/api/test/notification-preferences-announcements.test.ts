@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DatabaseConnection } from '@vaidya/db';
+import { DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX, type DatabaseConnection } from '@vaidya/db';
 import type { ApiEnv } from '@vaidya/config';
 import type { AuthContext } from '@vaidya/shared';
 import { NotificationPreferencesService } from '../src/modules/notification/notification-preferences.service';
+import { NotificationPreferencesController } from '../src/modules/notification/notification-preferences.controller';
 import { AppAnnouncementsService } from '../src/modules/notification/app-announcements.service';
 
 const clinicId = '00000000-0000-4000-8000-000000000001';
@@ -25,6 +26,12 @@ function preferences() {
     whatsappNotifications: {
       getUserPreferences: vi.fn().mockResolvedValue({ majorUpdatesOptIn: false }),
       setUserMajorUpdatesOptIn: vi.fn().mockResolvedValue({ majorUpdatesOptIn: true }),
+      getAppointmentNotificationPolicies: vi
+        .fn()
+        .mockResolvedValue(DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX),
+      setAppointmentNotificationPolicies: vi
+        .fn()
+        .mockResolvedValue(DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX),
     },
   };
   const service = new NotificationPreferencesService({ db: {} } as DatabaseConnection);
@@ -108,6 +115,73 @@ describe('personal WhatsApp app update preferences', () => {
     await expect(h.service.update(clinicId, auth, true)).rejects.toThrow(
       'An active clinic membership is required',
     );
+  });
+});
+
+describe('clinic appointment WhatsApp notification policy', () => {
+  it('returns the complete default matrix and saves only the requested role/event values', async () => {
+    const h = preferences();
+    await expect(h.service.getAppointmentPreferences(clinicId, auth)).resolves.toEqual({
+      appointment_notifications: DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX,
+    });
+    const patch = {
+      pending_appointment: { clinic_admin: true },
+      visited_appointment: { doctor: true },
+    };
+    await expect(h.service.updateAppointmentPreferences(clinicId, auth, patch)).resolves.toEqual({
+      appointment_notifications: DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX,
+    });
+    expect(h.repos.whatsappNotifications.setAppointmentNotificationPolicies).toHaveBeenCalledWith(
+      clinicId,
+      auth.userId,
+      patch,
+    );
+  });
+
+  it('does not let a doctor or another clinic read or change the clinic-wide matrix', async () => {
+    const h = preferences();
+    await expect(
+      h.service.getAppointmentPreferences(clinicId, {
+        ...auth,
+        clinicRole: 'doctor',
+        doctorId: 'doctor-1',
+      }),
+    ).rejects.toThrow('Only clinic administrators');
+    await expect(
+      h.service.updateAppointmentPreferences('other-clinic', auth, {
+        confirmed_appointment: { doctor: false },
+      }),
+    ).rejects.toThrow('Only your own clinic');
+    expect(h.repos.whatsappNotifications.getAppointmentNotificationPolicies).not.toHaveBeenCalled();
+    expect(h.repos.whatsappNotifications.setAppointmentNotificationPolicies).not.toHaveBeenCalled();
+  });
+
+  it('accepts a strict partial matrix and rejects empty or unknown settings at the controller', async () => {
+    const service = {
+      updateAppointmentPreferences: vi.fn().mockResolvedValue({ appointment_notifications: {} }),
+    };
+    const controller = new NotificationPreferencesController(
+      service as unknown as NotificationPreferencesService,
+    );
+    const request = { authContext: auth } as never;
+    await controller.updateAppointmentPreferences(
+      clinicId,
+      { appointment_notifications: { confirmed_appointment: { doctor: false } } },
+      request,
+    );
+    expect(service.updateAppointmentPreferences).toHaveBeenCalledWith(clinicId, auth, {
+      confirmed_appointment: { doctor: false },
+    });
+    expect(() =>
+      controller.updateAppointmentPreferences(clinicId, { appointment_notifications: {} }, request),
+    ).toThrow('Choose at least one');
+    expect(() =>
+      controller.updateAppointmentPreferences(
+        clinicId,
+        { appointment_notifications: { confirmed_appointment: { patient: true } } },
+        request,
+      ),
+    ).toThrow('Choose at least one');
   });
 });
 
