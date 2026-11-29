@@ -102,6 +102,23 @@ function submit() {
   fireEvent.submit(screen.getByRole('button', { name: 'Create appointment' }).closest('form')!);
 }
 
+describe('Manual appointment modal layout', () => {
+  it('stays within the viewport while keeping the form and actions usable', () => {
+    renderModal();
+
+    const dialog = screen.getByRole('dialog', { name: 'New manual appointment' });
+    expect(dialog).toHaveClass('max-h-[calc(100dvh-1rem)]', 'overflow-hidden');
+
+    const form = dialog.querySelector('form');
+    expect(form).toHaveClass('min-h-0', 'flex-1');
+    expect(form?.firstElementChild).toHaveClass('min-h-0', 'overflow-y-auto', 'overscroll-contain');
+    expect(screen.getByRole('button', { name: 'Create appointment' }).parentElement).toHaveClass(
+      'shrink-0',
+      'border-t',
+    );
+  });
+});
+
 describe('Manual appointment override time', () => {
   it('preserves the selected slot when enabling, editing and disabling override', async () => {
     openModal();
