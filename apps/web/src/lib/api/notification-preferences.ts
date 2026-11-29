@@ -29,21 +29,21 @@ export type AppointmentNotificationSettings = {
 
 export function fetchPersonalNotificationPreferences(clinicId: string, signal?: AbortSignal) {
   return apiGet<PersonalNotificationPreferences>(
-    `/clinics/${clinicId}/notification-preferences`,
+    `/v1/clinics/${clinicId}/notification-preferences`,
     signal,
   );
 }
 
 export function updatePersonalNotificationPreferences(clinicId: string, optIn: boolean) {
   return apiPatch<PersonalNotificationPreferences>(
-    `/clinics/${clinicId}/notification-preferences`,
+    `/v1/clinics/${clinicId}/notification-preferences`,
     { major_updates_opt_in: optIn },
   );
 }
 
 export function fetchAppointmentNotificationSettings(clinicId: string, signal?: AbortSignal) {
   return apiGet<AppointmentNotificationSettings>(
-    `/clinics/${clinicId}/notification-preferences/appointments`,
+    `/v1/clinics/${clinicId}/notification-preferences/appointments`,
     signal,
   );
 }
@@ -53,16 +53,16 @@ export function updateAppointmentNotificationSettings(
   appointmentNotifications: AppointmentNotificationMatrix,
 ) {
   return apiPatch<AppointmentNotificationSettings>(
-    `/clinics/${clinicId}/notification-preferences/appointments`,
+    `/v1/clinics/${clinicId}/notification-preferences/appointments`,
     { appointment_notifications: appointmentNotifications },
   );
 }
 
 export function requestPhoneVerification(phone: string) {
-  return apiPost<{ challenge_id: string; expires_at: string }>('/auth/phone/request', { phone });
+  return apiPost<{ challenge_id: string; expires_at: string }>('/v1/auth/phone/request', { phone });
 }
 export function verifyPhoneVerification(challengeId: string, otp: string) {
-  return apiPost<{ verified: true; phone: string }>('/auth/phone/verify', {
+  return apiPost<{ verified: true; phone: string }>('/v1/auth/phone/verify', {
     challenge_id: challengeId,
     otp,
   });
