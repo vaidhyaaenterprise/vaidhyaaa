@@ -1,15 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import { createRepositories, type Repositories } from '@vaidya/db';
-import {
-  type ActionValidationContext,
-  type NotificationChannel,
-} from '@vaidya/shared';
+import type { ActionValidationContext } from '@vaidya/shared';
 
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
-import { NotificationOutboxService } from '../notification/notification-outbox.service';
 import { SlotHoldService } from '../slots/slot-hold.service';
 
 import { BookingActionValidator } from './booking-action-validator';
@@ -47,7 +43,6 @@ export class BookingAppointmentService {
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(SlotHoldService) private readonly slotHoldService: SlotHoldService,
     @Inject(BookingActionValidator) private readonly actionValidator: BookingActionValidator,
-    @Inject(NotificationOutboxService) private readonly notificationOutbox: NotificationOutboxService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -108,7 +103,9 @@ export class BookingAppointmentService {
       reasonForVisit: input.reasonForVisit,
       routingSource: input.routingSource ?? null,
       ...(input.expectedDoctorId ? { expectedDoctorId: input.expectedDoctorId } : {}),
-      ...(input.expectedClinicServiceId ? { expectedClinicServiceId: input.expectedClinicServiceId } : {}),
+      ...(input.expectedClinicServiceId
+        ? { expectedClinicServiceId: input.expectedClinicServiceId }
+        : {}),
     });
 
     const finalized = await this.finalizeAppointment(input, appointment);
@@ -116,7 +113,12 @@ export class BookingAppointmentService {
   }
 
   private async finalizeAppointment(
-    input: { clinicId: string; patientName: string; patientPhone?: string | null; sessionId?: string },
+    input: {
+      clinicId: string;
+      patientName: string;
+      patientPhone?: string | null;
+      sessionId?: string;
+    },
     appointment: { id: string; status: string },
   ) {
     const [[settings], [subscription]] = await Promise.all([
@@ -136,28 +138,7 @@ export class BookingAppointmentService {
         appointment.id,
         'confirmed',
       );
-      if (confirmed && input.patientPhone) {
-        await this.notificationOutbox.notifyPatientAppointmentConfirmed({
-          clinicId: input.clinicId,
-          appointmentId: appointment.id,
-          patientPhone: input.patientPhone,
-        });
-      }
       return confirmed ?? appointment;
-    }
-
-    if (settings?.notifyStaffOnPendingAppointment) {
-      await this.notificationOutbox.notifyStaffPendingAppointment({
-        clinicId: input.clinicId,
-        appointmentId: appointment.id,
-        fallbackPhone: settings.fallbackPhone ?? null,
-        channel: (settings.pendingAppointmentNotificationChannel ?? 'whatsapp') as NotificationChannel,
-        payload: {
-          patient_name: input.patientName,
-          patient_phone: input.patientPhone ?? null,
-          session_id: input.sessionId ?? null,
-        },
-      });
     }
 
     return appointment;

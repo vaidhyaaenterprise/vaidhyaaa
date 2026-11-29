@@ -59,6 +59,7 @@ describe('saved clinic setup progress', () => {
       TODAY,
     );
     expect(progress.complete).toBe(false);
+    expect(progress.guidanceComplete).toBe(false);
     expect(progress.completedCount).toBe(0);
     expect(progress.steps.map(({ id, href, complete }) => ({ id, href, complete }))).toEqual(
       ['doctors', 'hours', 'schedules', 'booking'].map((id) => ({
@@ -72,8 +73,24 @@ describe('saved clinic setup progress', () => {
   it('recognizes a coherent saved doctor, service, hours, schedule, and rule', () => {
     expect(computeClinicSetupProgress(configured(), TODAY)).toMatchObject({
       complete: true,
+      guidanceComplete: true,
       completedCount: 4,
     });
+  });
+
+  it('keeps historical guidance completion separate from current setup readiness', () => {
+    const progress = computeClinicSetupProgress(
+      { doctors: [], services: [], mappings: [], hours: [], schedules: [], rules: [] },
+      TODAY,
+      true,
+    );
+
+    expect(progress).toMatchObject({
+      complete: false,
+      guidanceComplete: true,
+      completedCount: 0,
+    });
+    expect(progress.steps.every((step) => !step.complete)).toBe(true);
   });
 
   it.each(['doctors', 'services', 'mappings'] as const)(

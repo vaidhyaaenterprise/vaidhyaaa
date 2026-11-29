@@ -11,10 +11,12 @@ import {
   MockObjectStorageProvider,
   NoOpActionValidator,
 } from './mock-adapters';
+import { ConfigurableMockMessagingProvider } from './mock-messaging.provider';
 import {
-  ConfigurableMockMessagingProvider,
-  MockMessagingProviderAdapter,
-} from './mock-messaging.provider';
+  createMessagingProvider,
+  EvolutionMessagingProvider,
+} from './evolution-messaging.provider';
+import { MessagingNotificationProviderAdapter } from './messaging-notification.adapter';
 import {
   createIntentClassifierProvider,
   createReceptionistDialogPlannerProvider,
@@ -35,9 +37,13 @@ import {
     LanguagePackService,
     { provide: ADAPTER_TOKENS.ObjectStorageProvider, useClass: MockObjectStorageProvider },
     ConfigurableMockMessagingProvider,
-    MockMessagingProviderAdapter,
-    { provide: ADAPTER_TOKENS.MessagingProvider, useExisting: ConfigurableMockMessagingProvider },
-    { provide: ADAPTER_TOKENS.NotificationProvider, useClass: MockMessagingProviderAdapter },
+    EvolutionMessagingProvider,
+    MessagingNotificationProviderAdapter,
+    createMessagingProvider(),
+    {
+      provide: ADAPTER_TOKENS.NotificationProvider,
+      useExisting: MessagingNotificationProviderAdapter,
+    },
     createTelephonyProvider(),
     createSttProvider(),
     createTtsProvider(),

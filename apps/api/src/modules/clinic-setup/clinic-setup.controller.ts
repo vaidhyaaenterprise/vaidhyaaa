@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
 
 import {
@@ -179,6 +190,33 @@ export class ClinicSettingsController {
     const auth = getAuthContext(request);
     const settings = await this.settingsService.patchSettings(clinicId, parsed.data, auth.userId);
     return { settings: mapSettingsResponse(settings) };
+  }
+}
+
+@Controller('clinics/:clinicId/setup-guide')
+@ClinicScoped()
+export class ClinicSetupGuideController {
+  constructor(
+    @Inject(ClinicSettingsService) private readonly settingsService: ClinicSettingsService,
+  ) {}
+
+  @Get()
+  @ClinicAdmin()
+  async getSetupGuide(@Param('clinicId') clinicId: string) {
+    const result = await this.settingsService.getSetupGuide(clinicId);
+    return { setup_guide: { completed_once: result.completedOnce } };
+  }
+
+  @Post()
+  @HttpCode(200)
+  @ClinicAdmin()
+  async completeSetupGuide(
+    @Param('clinicId') clinicId: string,
+    @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
+  ) {
+    const auth = getAuthContext(request);
+    const result = await this.settingsService.completeSetupGuide(clinicId, auth.userId);
+    return { setup_guide: { completed_once: result.completedOnce } };
   }
 }
 

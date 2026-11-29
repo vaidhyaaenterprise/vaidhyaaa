@@ -5,7 +5,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { AgentSettings } from '@/components/pages/settings/AgentSettings';
 import { NotificationSettings } from '@/components/pages/settings/NotificationSettings';
-import { SubscriptionDisplay } from '@/components/pages/settings/SubscriptionDisplay';
+import { PersonalNotificationPreferences } from '@/components/pages/settings/PersonalNotificationPreferences';
 import { PlatformSubscriptionManager } from '@/components/pages/settings/PlatformSubscriptionManager';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
@@ -25,9 +25,7 @@ import {
 import type {
   AgentSettings as AgentSettingsType,
   AgentLanguage,
-  NotificationSettings as NotificationSettingsType,
   SubscriptionPlan,
-  NotificationEvent,
   PlatformSubscriptionChange,
 } from '@/components/pages/settings/types';
 
@@ -44,13 +42,6 @@ function mapSettingsToAgent(
     bookingMode: settings.booking_mode as AgentSettingsType['bookingMode'],
     language,
     onboardingComplete: true,
-  };
-}
-
-function mapSettingsToNotification(settings: ClinicSettingsResponse): NotificationSettingsType {
-  return {
-    notifyStaffOnPendingAppointment: settings.notify_staff_on_pending_appointment,
-    notificationContacts: [],
   };
 }
 
@@ -132,11 +123,7 @@ export function SettingsPageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(null);
   const [agentSettings, setAgentSettings] = useState<AgentSettingsType | null>(null);
-  const [notificationSettings, setNotificationSettings] = useState<NotificationSettingsType | null>(
-    null,
-  );
   const [subscription, setSubscription] = useState<SubscriptionPlan>(DEFAULT_SUBSCRIPTION);
-  const [notificationEvents] = useState<NotificationEvent[]>([]);
   const activeLoadControllerRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
   const mountedRef = useRef(true);
@@ -169,7 +156,6 @@ export function SettingsPageContent() {
     if (!clinicId) {
       if (isCurrentLoad()) {
         setAgentSettings(null);
-        setNotificationSettings(null);
         setSubscription(DEFAULT_SUBSCRIPTION);
         setLoading(false);
         activeLoadControllerRef.current = null;
@@ -179,7 +165,6 @@ export function SettingsPageContent() {
     setLoading(true);
     setError(null);
     setAgentSettings(null);
-    setNotificationSettings(null);
     setSubscription(DEFAULT_SUBSCRIPTION);
     try {
       // Core settings are required. Give this read priority so an optional
@@ -192,10 +177,6 @@ export function SettingsPageContent() {
         return;
       }
 
-      if (settings) {
-        setNotificationSettings(mapSettingsToNotification(settings));
-      }
-
       const languagesRow = isAdmin
         ? await readOptional(fetchClinicLanguages(clinicId, controller.signal), null)
         : null;
@@ -206,10 +187,7 @@ export function SettingsPageContent() {
 
       if (settings) {
         setAgentSettings(
-          mapSettingsToAgent(
-            settings,
-            normalizeAgentLanguage(languagesRow?.default_language_code),
-          ),
+          mapSettingsToAgent(settings, normalizeAgentLanguage(languagesRow?.default_language_code)),
         );
       }
 
@@ -312,20 +290,6 @@ export function SettingsPageContent() {
     }
   };
 
-  const handleUpdateNotificationSettings = async (settings: Partial<NotificationSettingsType>) => {
-    if (!clinicId || !notificationSettings) {
-      return;
-    }
-    const targetClinicId = clinicId;
-    const next = { ...notificationSettings, ...settings };
-    const saved = await patchClinicSettings(targetClinicId, {
-      notify_staff_on_pending_appointment: next.notifyStaffOnPendingAppointment,
-    });
-    if (mountedRef.current && activeClinicIdRef.current === targetClinicId) {
-      setNotificationSettings(mapSettingsToNotification(saved));
-    }
-  };
-
   const handlePlanChange = async (change: PlatformSubscriptionChange) => {
     if (!clinicId) {
       return;
@@ -401,25 +365,18 @@ export function SettingsPageContent() {
       <PageHeader
         title="Settings"
         description={
-          isDoctor
-            ? 'View clinic settings.'
-            : 'Configure agent behavior, notifications, and view subscription details.'
+          isDoctor ? 'View clinic settings.' : 'Configure agent behavior and notifications.'
         }
       />
 
       <div className="portal-card-grid gap-4">
-        {isAdmin && agentSettings && notificationSettings && (
+        <PersonalNotificationPreferences />
+        {isAdmin && agentSettings && (
           <>
             <AgentSettings settings={agentSettings} onUpdateSettings={handleUpdateAgentSettings} />
-            <NotificationSettings
-              settings={notificationSettings}
-              notificationEvents={notificationEvents}
-              onUpdateSettings={handleUpdateNotificationSettings}
-            />
+            <NotificationSettings />
           </>
         )}
-
-        {isAdmin && <SubscriptionDisplay subscription={subscription} />}
 
         {isAdmin && (
           <PlatformSubscriptionManager

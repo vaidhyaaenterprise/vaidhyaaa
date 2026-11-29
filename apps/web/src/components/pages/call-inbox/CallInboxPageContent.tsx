@@ -86,6 +86,11 @@ export function CallInboxPageContent() {
     requestedOutcomes.length === 0,
   );
   const clinicSetup = useClinicSetupStatus(isUnfilteredEmpty);
+  const awaitingSetup =
+    isUnfilteredEmpty &&
+    !clinicSetup.data &&
+    (clinicSetup.status === 'loading' || clinicSetup.status === 'idle');
+  const awaitingClinicCalls = Boolean(!error && clinicId && loadedFeed?.clinicId !== clinicId);
 
   const mapCallRows = (rows: unknown): Call[] => {
     if (!Array.isArray(rows)) {
@@ -251,7 +256,7 @@ export function CallInboxPageContent() {
       <>
         <PageHeader
           title="Call inbox"
-          description="Review post-call summaries and appointment details."
+          description="Review call outcomes and appointment details."
         />
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-sm text-slate-500">Access denied. Call inbox is admin-only.</p>
@@ -260,14 +265,14 @@ export function CallInboxPageContent() {
     );
   }
 
-  if (loading) {
+  if (loading || awaitingClinicCalls || awaitingSetup) {
     return (
       <>
         <PageHeader
           title="Call inbox"
-          description="Review post-call summaries and appointment details."
+          description="Review call outcomes and appointment details."
         />
-        <LoadingState title="Loading calls" description="Fetching call inbox from the API." />
+        <LoadingState title="Loading calls" description="Getting your call inbox ready." />
       </>
     );
   }
@@ -277,7 +282,7 @@ export function CallInboxPageContent() {
       <>
         <PageHeader
           title="Call inbox"
-          description="Review post-call summaries and appointment details."
+          description="Review call outcomes and appointment details."
         />
         <ErrorState title="Could not load calls" description={error}>
           <button
@@ -384,10 +389,7 @@ export function CallInboxPageContent() {
 
   return (
     <>
-      <PageHeader
-        title="Call inbox"
-        description="Review post-call summaries and appointment details."
-      />
+      <PageHeader title="Call inbox" description="Review call outcomes and appointment details." />
 
       <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap gap-3">
@@ -458,51 +460,49 @@ export function CallInboxPageContent() {
       </div>
 
       {isUnfilteredEmpty ? (
-        clinicSetup.status === 'ready' && clinicSetup.data && !clinicSetup.data.complete ? (
-          <ClinicGettingStarted
-            data={clinicSetup.data}
-            title="Get your clinic ready for calls"
-            description="Add your doctors and working hours so your voice assistant can offer the right appointments. Post-call summaries will appear here after calls are handled."
-          />
-        ) : (
-          <WorkspaceEmptyState
-            icon="phone"
-            title="Your next call will appear here"
-            description="Review post-call summaries and call outcomes from the last 30 days after your voice assistant handles a call."
-            features={['Post-call summaries', 'Appointment outcomes', 'Caller details']}
-          >
-            <div className="flex flex-wrap justify-center gap-3">
-              <Link
-                href="/settings"
-                className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
-              >
-                Review voice assistant settings
-              </Link>
-              <Link
-                href="/knowledge-base"
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Add clinic answers
-              </Link>
-            </div>
-            {clinicSetup.status === 'error' ? (
-              <div className="mt-4 text-sm text-slate-600">
-                <p role="alert">We couldn’t check your clinic setup.</p>
-                <button
-                  type="button"
-                  onClick={clinicSetup.refresh}
-                  className="mt-2 font-bold text-teal-700 underline"
+        <div className="space-y-4">
+          {clinicSetup.data && !clinicSetup.data.guidanceComplete ? (
+            <ClinicGettingStarted
+              data={clinicSetup.data}
+              title="Get your clinic ready for calls"
+              description="Add your doctors and working hours so your voice assistant can offer the right appointments. Post-call summaries will appear here after calls are handled."
+            />
+          ) : (
+            <WorkspaceEmptyState
+              icon="phone"
+              title="Your next call will appear here"
+              description="Review post-call summaries and call outcomes from the last 30 days after your voice assistant handles a call."
+              features={['Post-call summaries', 'Appointment outcomes', 'Caller details']}
+            >
+              <div className="flex flex-wrap justify-center gap-3">
+                <Link
+                  href="/settings"
+                  className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
                 >
-                  Retry setup check
-                </button>
+                  Review voice assistant settings
+                </Link>
+                <Link
+                  href="/knowledge-base"
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Add clinic answers
+                </Link>
               </div>
-            ) : clinicSetup.status === 'loading' || clinicSetup.status === 'idle' ? (
-              <p role="status" className="mt-4 text-sm text-slate-500">
-                Checking your clinic setup…
-              </p>
-            ) : null}
-          </WorkspaceEmptyState>
-        )
+            </WorkspaceEmptyState>
+          )}
+          {clinicSetup.status === 'error' ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-600">
+              <p role="alert">We couldn’t check your clinic setup.</p>
+              <button
+                type="button"
+                onClick={clinicSetup.refresh}
+                className="mt-2 font-bold text-teal-700 underline"
+              >
+                Retry setup check
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h3 className="mb-1 text-lg font-bold text-slate-900">Call list</h3>

@@ -32,6 +32,7 @@ vi.mock('@/components/auth/AuthProvider', () => ({
   useAuth: () => ({
     effectiveRole: 'doctor',
     me: {
+      user: { id: '00000000-0000-0000-0000-000000000011' },
       clinics: [
         { clinic_id: clinicId, role: 'doctor', active: true, doctor_id: membershipDoctorId },
       ],
@@ -156,6 +157,7 @@ describe('Doctor settings', () => {
     expect(screen.getByRole('heading', { name: 'Holiday setup' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Doctor schedules' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Booking rules' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Your WhatsApp app updates' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.queryByText('Dr. Other')).not.toBeInTheDocument();
     expect(fetchClinicSettings).not.toHaveBeenCalled();

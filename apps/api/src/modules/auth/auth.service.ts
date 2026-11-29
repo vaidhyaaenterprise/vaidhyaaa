@@ -7,10 +7,10 @@ import { type ApiEnv } from '@vaidya/config';
 import { createRepositories, DatabaseService, type Repositories } from '@vaidya/db';
 import {
   AppError,
-  getSafeEmailProviderError,
+  ADAPTER_TOKENS,
   type AuthContext,
   type ClinicRole,
-  type EmailProviderFailureReason,
+  type MessagingProvider,
   type PlatformRole,
 } from '@vaidya/shared';
 
@@ -20,6 +20,8 @@ import { DEV_AUTH_HEADERS } from '../../common/constants/auth.constants';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../../modules/database/database.module';
 import { EmailService } from '../email/email.service';
+import { normalizeWhatsAppRecipient } from '../../common/adapters/whatsapp-message-templates';
+import { isDefiniteOtpDeliveryFailure, sendWhatsAppOtp } from './otp-delivery';
 import type { DatabaseConnection, OtpPurpose } from '@vaidya/db';
 import type {
   ForgotPasswordInput,
@@ -34,15 +36,6 @@ const DEV_STUB_OTP = '000000';
 const OTP_TTL_MS = 10 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const RESEND_COOLDOWN_MS = 60 * 1000;
-const REJECTED_EMAIL_REASONS = new Set<EmailProviderFailureReason>([
-  'provider_missing',
-  'sender_missing',
-  'sender_invalid',
-  'authentication_failed',
-  'access_denied',
-  'sender_rejected',
-  'request_rejected',
-]);
 
 export type MeResponse = {
   user: {
@@ -88,6 +81,7 @@ export class AuthService {
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(API_ENV) private readonly env: ApiEnv,
     @Inject(EmailService) private readonly emailService: EmailService,
+    @Inject(ADAPTER_TOKENS.MessagingProvider) private readonly messaging: MessagingProvider,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -260,16 +254,53 @@ export class AuthService {
       throw new AppError('UNAUTHORIZED', 'Login is allowed only for invited users.');
     }
 
-    const otp = DEV_STUB_OTP;
+    const localStub =
+      this.env.EVOLUTION_ENABLED === false &&
+      this.env.APP_ENV === 'local' &&
+      this.env.NODE_ENV === 'test' &&
+      !this.env.EVOLUTION_API_URL &&
+      !this.env.EVOLUTION_API_KEY &&
+      !this.env.EVOLUTION_INSTANCE;
+    if (!localStub && !this.env.EVOLUTION_ENABLED) {
+      throw new AppError('PROVIDER_FAILURE', 'WhatsApp messaging is not enabled.', {
+        channel: 'whatsapp',
+        provider: 'evolution',
+        reason: 'provider_disabled',
+      });
+    }
+    const phone = localStub
+      ? null
+      : normalizeWhatsAppRecipient(user.phone ?? '', this.env.WHATSAPP_DEFAULT_COUNTRY_CODE);
+    const otp = localStub ? DEV_STUB_OTP : generateOtp(6);
     const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-    const [challenge] = await this.repos.auth.createOtpChallenge({
-      identifier,
+    const purpose = `login:${user.id}`;
+    const { challenge, retryAfterMs } = await this.repos.auth.issueBoundOtpChallenge({
+      identifier: user.id,
+      purpose,
       otpHash: this.hashOtp(otp),
       expiresAt,
     });
 
+    if (retryAfterMs > 0)
+      throw new AppError('RATE_LIMITED', 'Please wait a minute before requesting another code.');
+
     if (!challenge) {
       throw new AppError('INTERNAL_ERROR', 'Failed to create OTP challenge.');
+    }
+
+    if (phone) {
+      try {
+        await sendWhatsAppOtp(this.messaging, phone, otp, 'portal login');
+      } catch (error) {
+        if (isDefiniteOtpDeliveryFailure(error)) {
+          try {
+            await this.repos.auth.invalidateOtpChallenge(challenge.id, purpose);
+          } catch {
+            this.emailLogger.warn('A rejected sign-in code could not be invalidated.');
+          }
+        }
+        throw error;
+      }
     }
 
     return {
@@ -284,16 +315,24 @@ export class AuthService {
   ): Promise<{ access_token: string; user: MeResponse['user']; clinics: MeResponse['clinics'] }> {
     const [challenge] = await this.repos.auth.findActiveOtpChallenge(input.challenge_id);
 
-    if (!challenge || !this.verifyOtpHash(input.otp, challenge.otpHash)) {
+    if (!challenge || challenge.purpose !== `login:${challenge.identifier}`) {
       throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
     }
-
-    await this.repos.auth.consumeOtpChallenge(challenge.id);
-
-    const [user] = await this.repos.auth.findUserByIdentifier(challenge.identifier);
+    if (!this.verifyOtpHash(input.otp, challenge.otpHash)) {
+      await this.repos.auth.rejectOtpChallengeAttempt(challenge.id, challenge.purpose);
+      throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
+    }
+    const [user] = await this.repos.auth.findUserById(challenge.identifier);
     if (!user || !user.active) {
       throw new AppError('UNAUTHORIZED', 'User account is inactive or not found.');
     }
+
+    const consumed = await this.repos.auth.consumeOtpChallenge(
+      challenge.id,
+      challenge.purpose,
+      challenge.otpHash,
+    );
+    if (consumed.length !== 1) throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
 
     const auth = await this.resolveAuthContext({
       userId: user.id,
@@ -540,10 +579,28 @@ export class AuthService {
       throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
     }
 
-    try {
-      await this.emailService.sendPasswordResetCode(email, otp);
-    } catch (error) {
-      const invalidated = await this.invalidateRejectedEmailOtp(token.id, error);
+    let phone: string | null = null;
+    if (this.env.EVOLUTION_ENABLED && user.phone) {
+      try {
+        phone = normalizeWhatsAppRecipient(user.phone, this.env.WHATSAPP_DEFAULT_COUNTRY_CODE);
+      } catch {
+        /* An invalid saved phone cannot replace the valid email destination. */
+      }
+    }
+    const deliveries = await Promise.allSettled([
+      this.emailService.sendPasswordResetCode(email, otp),
+      ...(phone ? [sendWhatsAppOtp(this.messaging, phone, otp, 'password reset')] : []),
+    ]);
+    if (!deliveries.some((delivery) => delivery.status === 'fulfilled')) {
+      const failures = deliveries.filter(
+        (delivery): delivery is PromiseRejectedResult => delivery.status === 'rejected',
+      );
+      const error: unknown =
+        failures[0]?.reason ??
+        new AppError('PROVIDER_FAILURE', 'Verification delivery could not be confirmed.');
+      const invalidated =
+        failures.every((failure) => isDefiniteOtpDeliveryFailure(failure.reason)) &&
+        (await this.invalidateRejectedEmailOtp(token.id, error));
       if (invalidated && this.passwordResetCooldowns.get(email) === now) {
         this.passwordResetCooldowns.delete(email);
       }
@@ -552,9 +609,7 @@ export class AuthService {
   }
 
   private async invalidateRejectedEmailOtp(tokenId: string, error: unknown): Promise<boolean> {
-    if (!(error instanceof AppError) || error.code !== 'PROVIDER_FAILURE') return false;
-    const failure = getSafeEmailProviderError(error.details);
-    if (!failure || !REJECTED_EMAIL_REASONS.has(failure.details.reason)) return false;
+    if (!isDefiniteOtpDeliveryFailure(error)) return false;
 
     try {
       // Scope cleanup to this attempt. A concurrent request may have issued a

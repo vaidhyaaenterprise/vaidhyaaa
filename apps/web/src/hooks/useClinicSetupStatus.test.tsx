@@ -9,6 +9,7 @@ import {
   fetchDoctorServices,
   fetchServices,
 } from '@/lib/api/clinic-clinical';
+import { completeClinicSetupGuide, fetchClinicSetupGuideStatus } from '@/lib/api/clinic-settings';
 import {
   CLINIC_DOCTOR_DETAILS_UPDATED_EVENT,
   CLINIC_SETUP_UPDATED_EVENT,
@@ -57,8 +58,12 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
   fetchDoctorServices: vi.fn(),
   fetchServices: vi.fn(),
 }));
+vi.mock('@/lib/api/clinic-settings', () => ({
+  completeClinicSetupGuide: vi.fn(),
+  fetchClinicSetupGuideStatus: vi.fn(),
+}));
 
-const readers = [
+const setupReaders = [
   fetchDoctors,
   fetchServices,
   fetchDoctorServices,
@@ -66,6 +71,7 @@ const readers = [
   fetchAllDoctorSchedules,
   fetchBookingRules,
 ];
+const readers = [...setupReaders, fetchClinicSetupGuideStatus];
 const doctor = { id: 'doctor-1', name: 'Doctor', qualification: null, user_id: null, active: true };
 const schedule = {
   id: 'schedule-1',
@@ -87,6 +93,7 @@ beforeEach(() => {
   profile.clinicId = null;
   profile.refresh.mockReset();
   readers.forEach((read) => vi.mocked(read).mockReset());
+  vi.mocked(completeClinicSetupGuide).mockReset().mockResolvedValue({ completed_once: true });
   vi.mocked(fetchDoctors).mockResolvedValue([doctor]);
   vi.mocked(fetchServices).mockResolvedValue([
     {
@@ -120,6 +127,7 @@ beforeEach(() => {
       active: true,
     },
   ]);
+  vi.mocked(fetchClinicSetupGuideStatus).mockResolvedValue({ completed_once: false });
 });
 afterEach(() => {
   cleanup();
@@ -176,13 +184,33 @@ describe('useClinicSetupStatus', () => {
     },
   );
 
-  it('loads six scoped reads with one cancellation signal and derives saved progress', async () => {
+  it('loads scoped setup reads with one cancellation signal and latches completed guidance', async () => {
     const { result } = renderHook(() => useClinicSetupStatus());
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    expect(result.current.data).toMatchObject({ complete: true, completedCount: 4 });
+    expect(result.current.data).toMatchObject({
+      complete: true,
+      guidanceComplete: true,
+      completedCount: 4,
+    });
     const signal = vi.mocked(fetchDoctors).mock.calls[0]![1];
     readers.forEach((read) => expect(read).toHaveBeenCalledWith('clinic-a', signal));
     expect(signal).toBeInstanceOf(AbortSignal);
+    expect(completeClinicSetupGuide).toHaveBeenCalledWith('clinic-a');
+  });
+
+  it('keeps first-use guidance complete after the live setup becomes empty', async () => {
+    setupReaders.forEach((read) => vi.mocked(read).mockResolvedValue([]));
+    vi.mocked(fetchClinicSetupGuideStatus).mockResolvedValue({ completed_once: true });
+
+    const { result } = renderHook(() => useClinicSetupStatus());
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.data).toMatchObject({
+      complete: false,
+      guidanceComplete: true,
+      completedCount: 0,
+    });
+    expect(completeClinicSetupGuide).not.toHaveBeenCalled();
   });
 
   it('treats failed reads as unknown setup and supports an explicit retry', async () => {
@@ -214,7 +242,7 @@ describe('useClinicSetupStatus', () => {
     vi.mocked(fetchDoctors).mockReturnValueOnce(first.promise);
     const { result, rerender } = renderHook(() => useClinicSetupStatus());
     const firstSignal = vi.mocked(fetchDoctors).mock.calls[0]![1];
-    readers.forEach((read) => vi.mocked(read).mockResolvedValue([]));
+    setupReaders.forEach((read) => vi.mocked(read).mockResolvedValue([]));
     auth.clinicId = 'clinic-b';
     rerender();
     expect(result.current.data).toBeNull();

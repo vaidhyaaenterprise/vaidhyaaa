@@ -1,5 +1,4 @@
 import { Module, forwardRef } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
 
 import { AdaptersModule } from '../../common/adapters/adapters.module';
 import { JobInfrastructureModule } from '../../common/jobs/job-infrastructure.module';
@@ -17,8 +16,15 @@ import { NotificationJobsRegistrar } from './notification-jobs.registrar';
 import { NotificationOutboxService } from './notification-outbox.service';
 import { RecordingCleanupService } from './recording-cleanup.service';
 import { TranscriptCleanupService } from './transcript-cleanup.service';
-import { PortalMajorUpdateService } from './portal-major-update.service';
-import { PortalMajorUpdateInterceptor } from './portal-major-update.interceptor';
+import { AppointmentWhatsAppService } from './appointment-whatsapp.service';
+import { NotificationSchedulerService } from './notification-scheduler.service';
+import { NotificationSchedulerController } from './notification-scheduler.controller';
+import { NotificationPreferencesService } from './notification-preferences.service';
+import { NotificationPreferencesController } from './notification-preferences.controller';
+import { AppAnnouncementsService } from './app-announcements.service';
+import { AppAnnouncementsController } from './app-announcements.controller';
+import { EvolutionWebhookService } from './evolution-webhook.service';
+import { EvolutionWebhookController } from './evolution-webhook.controller';
 
 @Module({
   imports: [
@@ -28,9 +34,18 @@ import { PortalMajorUpdateInterceptor } from './portal-major-update.interceptor'
     EmailModule,
     forwardRef(() => KnowledgeModule),
   ],
+  controllers: [
+    EvolutionWebhookController,
+    NotificationSchedulerController,
+    NotificationPreferencesController,
+    AppAnnouncementsController,
+  ],
   providers: [
-    PortalMajorUpdateService,
-    { provide: APP_INTERCEPTOR, useClass: PortalMajorUpdateInterceptor },
+    EvolutionWebhookService,
+    AppointmentWhatsAppService,
+    NotificationSchedulerService,
+    NotificationPreferencesService,
+    AppAnnouncementsService,
     NotificationOutboxService,
     NotificationDeliveryService,
     RecordingCleanupService,
@@ -41,6 +56,8 @@ import { PortalMajorUpdateInterceptor } from './portal-major-update.interceptor'
     NotificationJobsRegistrar,
   ],
   exports: [
+    AppointmentWhatsAppService,
+    NotificationSchedulerService,
     NotificationOutboxService,
     NotificationDeliveryService,
     NotificationJobsRegistrar,

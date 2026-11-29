@@ -8,6 +8,7 @@ export type ClinicGettingStartedProps = {
   title?: string;
   description?: string;
   onSelectStep?: (id: ClinicSetupStepId) => void;
+  onContinueStep?: (id: ClinicSetupStepId) => void;
   activeStepId?: ClinicSetupStepId;
   compact?: boolean;
 };
@@ -58,10 +59,15 @@ export function ClinicGettingStarted({
   title,
   description,
   onSelectStep,
+  onContinueStep,
   activeStepId,
   compact = false,
 }: ClinicGettingStartedProps) {
   const next = data.steps.find((step) => !step.complete) ?? data.steps[0];
+  const nextHref =
+    next?.id === 'doctors' && !next.complete
+      ? `${next.href}${next.href.includes('?') ? '&' : '?'}action=add-doctor`
+      : next?.href;
   const percentage = Math.round((data.completedCount / data.steps.length) * 100);
   const actionClass =
     'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-teal-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700';
@@ -86,8 +92,7 @@ export function ClinicGettingStarted({
                   : 'Set up your clinic')}
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-slate-500">
-            {description ??
-              'Follow these four steps to save the details your team needs for appointments.'}
+            {description ?? 'Complete these setup steps to start accepting appointments.'}
           </p>
         </div>
         <span className="rounded-full border border-teal-100 bg-teal-50 px-3 py-1.5 text-xs font-extrabold text-teal-800">
@@ -162,12 +167,16 @@ export function ClinicGettingStarted({
         </p>
         {next ? (
           onSelectStep ? (
-            <button type="button" onClick={() => onSelectStep(next.id)} className={actionClass}>
+            <button
+              type="button"
+              onClick={() => (onContinueStep ?? onSelectStep)(next.id)}
+              className={actionClass}
+            >
               {data.complete ? 'Review clinic setup' : `Continue: ${next.title}`}
               <span aria-hidden="true">→</span>
             </button>
           ) : (
-            <Link href={next.href} className={actionClass}>
+            <Link href={nextHref ?? next.href} className={actionClass}>
               {data.complete ? 'Review clinic setup' : `Continue: ${next.title}`}
               <span aria-hidden="true">→</span>
             </Link>

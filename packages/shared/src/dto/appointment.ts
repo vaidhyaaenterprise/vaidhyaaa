@@ -75,6 +75,7 @@ export const markAppointmentVisitedSchema = z.object({
 
 export const rescheduleAppointmentSchema = z.object({
   new_slot_id: uuidSchema,
+  reason: z.string().trim().min(1).max(1000).optional(),
 });
 
 export const updateAppointmentPatientNameSchema = z.object({

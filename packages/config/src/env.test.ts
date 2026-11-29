@@ -17,6 +17,75 @@ const validApiEnv: Record<string, string> = {
 };
 
 describe('parseApiEnv', () => {
+  it('defaults Evolution off and the WhatsApp country code to 91', () => {
+    const env = parseApiEnv(validApiEnv);
+    expect(env.EVOLUTION_ENABLED).toBe(false);
+    expect(env.WHATSAPP_DEFAULT_COUNTRY_CODE).toBe('91');
+    expect(env.EVOLUTION_TIMEOUT_MS).toBe(10000);
+  });
+
+  it('parses the configured Evolution provider without altering its key', () => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      EVOLUTION_ENABLED: 'true',
+      EVOLUTION_API_URL: 'https://evolution.example.test',
+      EVOLUTION_API_KEY: 'test-evolution-key',
+      EVOLUTION_INSTANCE: 'clinic instance',
+      WHATSAPP_DEFAULT_COUNTRY_CODE: '91',
+      EVOLUTION_TIMEOUT_MS: '8000',
+    });
+    expect(env).toMatchObject({
+      EVOLUTION_ENABLED: true,
+      EVOLUTION_API_KEY: 'test-evolution-key',
+      EVOLUTION_INSTANCE: 'clinic instance',
+      EVOLUTION_TIMEOUT_MS: 8000,
+    });
+  });
+
+  it('validates Evolution connection fields only when explicitly enabled', () => {
+    expect(() =>
+      parseApiEnv({
+        ...validApiEnv,
+        EVOLUTION_ENABLED: 'false',
+        EVOLUTION_API_URL: 'not-ready',
+        WHATSAPP_DEFAULT_COUNTRY_CODE: 'not-ready',
+      }),
+    ).not.toThrow();
+    expect(() => parseApiEnv({ ...validApiEnv, EVOLUTION_ENABLED: 'true' })).toThrow(
+      'EVOLUTION_API_URL is required',
+    );
+  });
+
+  it.each([
+    { EVOLUTION_API_URL: 'ftp://evolution.example.test' },
+    { EVOLUTION_API_URL: 'https://user:private-value@evolution.example.test' },
+    { EVOLUTION_API_URL: 'https://evolution.example.test?apikey=private-value' },
+    { EVOLUTION_API_URL: 'https://evolution.example.test#fragment' },
+    { EVOLUTION_API_KEY: '' },
+    { EVOLUTION_API_KEY: 'test-key\ninjected' },
+    { EVOLUTION_INSTANCE: '' },
+    { EVOLUTION_INSTANCE: '..' },
+    { EVOLUTION_INSTANCE: 'instance\ninjected' },
+    { WHATSAPP_DEFAULT_COUNTRY_CODE: '+91' },
+    { WHATSAPP_DEFAULT_COUNTRY_CODE: '0' },
+  ])('rejects unsafe or incomplete enabled Evolution configuration: %j', (patch) => {
+    expect(() =>
+      parseApiEnv({
+        ...validApiEnv,
+        EVOLUTION_ENABLED: 'true',
+        EVOLUTION_API_URL: 'https://evolution.example.test',
+        EVOLUTION_API_KEY: 'test-key',
+        EVOLUTION_INSTANCE: 'clinic',
+        ...patch,
+      }),
+    ).toThrow(EnvValidationError);
+  });
+
+  it.each(['0', '30001', 'not-a-timeout'])('bounds the Evolution timeout: %s', (timeout) => {
+    expect(() => parseApiEnv({ ...validApiEnv, EVOLUTION_TIMEOUT_MS: timeout })).toThrow(
+      EnvValidationError,
+    );
+  });
   it('parses valid API environment', () => {
     const env = parseApiEnv(validApiEnv);
     expect(env.API_PORT).toBe(3000);

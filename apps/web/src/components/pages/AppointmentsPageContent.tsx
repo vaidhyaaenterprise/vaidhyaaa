@@ -535,7 +535,9 @@ export function AppointmentsPageContent() {
     noShowAppointments.length === 0 &&
     actionRequests.length === 0 &&
     appointmentActivities.length === 0;
-  const setup = useClinicSetupStatus(showWelcome);
+  const setup = useClinicSetupStatus(isAdmin && Boolean(clinicId) && !loading && !error);
+  const canCreateManualAppointment =
+    isAdmin && setup.data?.steps.find((step) => step.id === 'doctors')?.complete === true;
 
   const handleConfirm = async (id: string) => {
     if (!clinicId) {
@@ -754,7 +756,7 @@ export function AppointmentsPageContent() {
     }
   };
 
-  const manualAppointmentAction = (
+  const manualAppointmentAction = canCreateManualAppointment ? (
     <div className="flex max-w-md flex-col items-end gap-2">
       <button
         type="button"
@@ -780,7 +782,7 @@ export function AppointmentsPageContent() {
         </div>
       ) : null}
     </div>
-  );
+  ) : null;
 
   if (loading) {
     return (
@@ -832,7 +834,7 @@ export function AppointmentsPageContent() {
 
       {showWelcome ? (
         <div className="space-y-4">
-          {setup.data && !setup.data.complete ? (
+          {setup.data && !setup.data.guidanceComplete ? (
             <ClinicGettingStarted
               data={setup.data}
               title="Get your clinic ready for appointments"
@@ -847,7 +849,11 @@ export function AppointmentsPageContent() {
             <WorkspaceEmptyState
               icon="calendar"
               title="Your appointments will appear here"
-              description="Create an appointment manually or receive a booking through your voice assistant. Manage appointments and patient visits here as bookings come in."
+              description={
+                canCreateManualAppointment
+                  ? 'Create an appointment manually or receive a booking through your voice assistant. Manage appointments and patient visits here as bookings come in.'
+                  : 'Appointments from your voice assistant will appear here. Add a doctor in Clinic setup before creating a manual appointment.'
+              }
               features={[
                 'Confirm booking requests',
                 'Track visits and missed appointments',
@@ -863,7 +869,9 @@ export function AppointmentsPageContent() {
               </Link>
             </WorkspaceEmptyState>
           )}
-          {(setup.data && !setup.data.complete) || (setup.status === 'loading' && !setup.data) ? (
+          {canCreateManualAppointment &&
+          ((setup.data && !setup.data.guidanceComplete) ||
+            (setup.status === 'loading' && !setup.data)) ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
               <p className="text-sm text-slate-600">You can also add an appointment manually.</p>
               {manualAppointmentAction}

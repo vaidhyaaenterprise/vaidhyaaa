@@ -62,10 +62,12 @@ export interface NotificationEventItem {
   eventType: string;
   channel: string;
   recipient: string;
-  status: 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
+  status: 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled' | 'uncertain';
   attempts: number;
   lastError: string | null;
   providerMessageId: string | null;
+  providerStatus: string | null;
+  providerUpdatedAt: string | null;
   payload: Record<string, unknown>;
 }
 

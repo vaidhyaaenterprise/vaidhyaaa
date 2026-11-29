@@ -201,12 +201,84 @@ export const apiEnvSchema = z
     RESEND_API_KEY: z.string().optional(),
     EMAIL_FROM: z.string().optional(),
     EMAIL_PROVIDER_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+    EVOLUTION_ENABLED: z
+      .enum(['true', 'false', '1', '0'])
+      .default('false')
+      .transform((value) => value === 'true' || value === '1'),
+    EVOLUTION_API_URL: z.string().optional(),
+    EVOLUTION_API_KEY: z.string().optional(),
+    EVOLUTION_WEBHOOK_SECRET: z
+      .string()
+      .min(16)
+      .regex(/^[^\r\n]+$/)
+      .optional(),
+    EVOLUTION_INSTANCE: z.string().optional(),
+    EVOLUTION_TIMEOUT_MS: z.coerce.number().int().positive().max(30000).default(10000),
+    WHATSAPP_DEFAULT_COUNTRY_CODE: z.string().default('91'),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.coerce.number().int().positive().default(465),
     SMTP_USER: z.string().optional(),
     SMTP_PASS: z.string().optional(),
   })
   .superRefine((env, ctx) => {
+    if (env.EVOLUTION_ENABLED) {
+      for (const field of [
+        'EVOLUTION_API_URL',
+        'EVOLUTION_API_KEY',
+        'EVOLUTION_INSTANCE',
+      ] as const) {
+        if (!env[field]?.trim())
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `${field} is required when EVOLUTION_ENABLED=true.`,
+          });
+      }
+      if (env.EVOLUTION_API_URL) {
+        try {
+          const url = new URL(env.EVOLUTION_API_URL);
+          if (
+            !['http:', 'https:'].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            url.search ||
+            url.hash
+          )
+            throw new Error('Invalid Evolution base URL');
+        } catch {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['EVOLUTION_API_URL'],
+            message:
+              'EVOLUTION_API_URL must be an HTTP(S) base URL without credentials, query parameters, or a fragment.',
+          });
+        }
+      }
+      if (env.EVOLUTION_API_KEY && /[\r\n]/.test(env.EVOLUTION_API_KEY))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['EVOLUTION_API_KEY'],
+          message: 'EVOLUTION_API_KEY must not contain line breaks.',
+        });
+      if (
+        env.EVOLUTION_INSTANCE &&
+        (/\p{Cc}/u.test(env.EVOLUTION_INSTANCE) ||
+          ['.', '..'].includes(env.EVOLUTION_INSTANCE.trim()) ||
+          env.EVOLUTION_INSTANCE.length > 200)
+      )
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['EVOLUTION_INSTANCE'],
+          message: 'EVOLUTION_INSTANCE must be a valid instance name of at most 200 characters.',
+        });
+      if (!/^[1-9]\d{0,2}$/.test(env.WHATSAPP_DEFAULT_COUNTRY_CODE))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['WHATSAPP_DEFAULT_COUNTRY_CODE'],
+          message:
+            'WHATSAPP_DEFAULT_COUNTRY_CODE must contain a one to three digit country calling code without +.',
+        });
+    }
     if (requiresSupabaseDatabase(env)) {
       for (const message of getSupabaseDatabaseUrlIssues(env.DATABASE_URL)) {
         ctx.addIssue({

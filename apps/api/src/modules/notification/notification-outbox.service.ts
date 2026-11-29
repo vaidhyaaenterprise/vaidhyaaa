@@ -1,6 +1,11 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 
-import { createRepositories, type NotificationEventRow, type Repositories } from '@vaidya/db';
+import {
+  createRepositories,
+  type Database,
+  type NotificationEventRow,
+  type Repositories,
+} from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
   JOB_QUEUE_MAP,
@@ -15,6 +20,10 @@ import type { DatabaseConnection } from '@vaidya/db';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { scheduleBackgroundWork } from '../../common/jobs/background-work';
+import {
+  WHATSAPP_TEMPLATE_KEYS,
+  type WhatsAppTemplateKey,
+} from '../../common/adapters/whatsapp-message-templates';
 
 export type OutboxNotificationInput = {
   clinicId: string;
@@ -45,45 +54,75 @@ export class NotificationOutboxService implements OnModuleDestroy {
     this.repos = createRepositories(connection.db);
   }
 
-  async enqueue(input: OutboxNotificationInput) {
-    const [event] = await this.repos.notification.insertWithDedup({
-      clinicId: input.clinicId,
-      eventType: input.eventType,
-      recipientType: input.recipientType,
-      recipientPhone: input.recipientPhone ?? null,
-      recipientEmail: input.recipientEmail ?? null,
-      channel: input.channel,
-      templateKey: input.templateKey,
-      payloadJson: input.payload,
-      deduplicationKey: input.deduplicationKey ?? null,
-      status: 'pending',
-      attemptCount: 0,
-      maxAttempts: input.maxAttempts ?? 3,
-      scheduledAt: input.scheduledAt ?? new Date(),
-      ...(input.languageCode ? { languageCode: input.languageCode } : {}),
-    });
+  async enqueue(
+    input: OutboxNotificationInput,
+    options: { db?: Database; deferQueue?: boolean } = {},
+  ) {
+    if (
+      input.channel === 'whatsapp' &&
+      (!WHATSAPP_TEMPLATE_KEYS.includes(input.templateKey as WhatsAppTemplateKey) ||
+        input.templateKey === 'whatsapp.otp')
+    )
+      return null;
+    const [event] = await this.repos.notification.insertWithDedup(
+      {
+        clinicId: input.clinicId,
+        eventType: input.eventType,
+        recipientType: input.recipientType,
+        recipientPhone: input.recipientPhone ?? null,
+        recipientEmail: input.recipientEmail ?? null,
+        channel: input.channel,
+        templateKey: input.templateKey,
+        payloadJson: input.payload,
+        deduplicationKey: input.deduplicationKey ?? null,
+        status: 'pending',
+        attemptCount: 0,
+        maxAttempts: input.maxAttempts ?? 3,
+        scheduledAt: input.scheduledAt ?? new Date(),
+        ...(input.languageCode ? { languageCode: input.languageCode } : {}),
+      },
+      options.db,
+    );
 
     if (!event) {
       return null;
     }
 
-    try {
-      await this.queueEvent(event, input.templateKey);
-    } finally {
+    if (!options.deferQueue) {
       // Recover durable events left by earlier requests without delaying this save.
-      scheduleBackgroundWork(() =>
-        this.recoverPending().catch(() => {
+      scheduleBackgroundWork(async () => {
+        try {
+          await this.queueEvent(event, input.templateKey);
+          await this.recoverPending();
+        } catch {
           this.logger.warn(
             'Notification recovery failed; persisted events remain available for retry.',
           );
-        }),
-      );
+        }
+      });
     }
     return event;
   }
 
   private async queueEvent(event: NotificationEventRow, fallbackTemplate = 'notification.generic') {
-    if (event.status === 'sent' || event.status === 'cancelled') {
+    if (
+      event.status === 'sent' ||
+      event.status === 'cancelled' ||
+      event.status === 'uncertain' ||
+      event.status === 'processing'
+    ) {
+      return;
+    }
+    if (
+      event.channel === 'whatsapp' &&
+      (!WHATSAPP_TEMPLATE_KEYS.includes(event.templateKey as WhatsAppTemplateKey) ||
+        event.templateKey === 'whatsapp.otp')
+    ) {
+      await this.repos.notification.markCancelled(
+        event.clinicId,
+        event.id,
+        'outside_whatsapp_notification_matrix',
+      );
       return;
     }
 
@@ -114,6 +153,7 @@ export class NotificationOutboxService implements OnModuleDestroy {
     this.recovering = true;
     try {
       await this.repos.notification.releaseStaleProcessing(new Date(Date.now() - 120_000));
+      await this.repos.notification.releaseStaleWhatsAppProcessing(new Date(Date.now() - 120_000));
       const events = await this.repos.notification.listPendingDue(
         Math.min(100, Math.max(1, limit)),
       );

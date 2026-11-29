@@ -35,6 +35,7 @@ const emptySetup = computeClinicSetupProgress(
 const completedSetup = {
   ...emptySetup,
   complete: true,
+  guidanceComplete: true,
   completedCount: 4,
   steps: emptySetup.steps.map((step) => ({ ...step, complete: true })),
 };
@@ -319,8 +320,9 @@ describe('HomePage dashboard', () => {
       String(today.getMonth() + 1).padStart(2, '0'),
       String(today.getDate()).padStart(2, '0'),
     ].join('-');
-    const appointmentStart = `${todayDate}T09:00:00Z`;
-    const appointmentEnd = `${todayDate}T09:30:00Z`;
+    const appointmentDate = shiftDate(todayDate, 1);
+    const appointmentStart = `${appointmentDate}T09:00:00Z`;
+    const appointmentEnd = `${appointmentDate}T09:30:00Z`;
     let resolveCreateAppointment: (value: unknown) => void = () => {};
     const createAppointmentRequest = new Promise<unknown>((resolve) => {
       resolveCreateAppointment = resolve;
@@ -361,7 +363,7 @@ describe('HomePage dashboard', () => {
     fireEvent.change(patientNameInput, {
       target: { value: 'New Patient' },
     });
-    const phoneInput = within(dialog).getByRole('textbox', {name: 'Patient phone *'});
+    const phoneInput = within(dialog).getByRole('textbox', { name: 'Patient phone *' });
     expect(phoneInput).toHaveAttribute('maxlength', '10');
     expect(phoneInput).toHaveAttribute('minlength', '10');
     fireEvent.change(phoneInput, { target: { value: '87784367gh' } });
@@ -376,7 +378,10 @@ describe('HomePage dashboard', () => {
       target: { value: 'Routine checkup' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: /^Select date/ }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Today' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: `Select ${appointmentDate}` }));
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
     expect(phoneInput).toHaveValue('9876543210');
 
     await waitFor(
@@ -386,7 +391,7 @@ describe('HomePage dashboard', () => {
           {
             doctor_id: DOCTOR_ID,
             clinic_service_id: SERVICE_ID,
-            date: todayDate,
+            date: appointmentDate,
           },
           expect.any(AbortSignal),
         );

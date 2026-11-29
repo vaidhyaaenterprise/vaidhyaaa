@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseConnection } from '@vaidya/db';
 import type { MessagingProvider } from '@vaidya/shared';
+import type { ApiEnv } from '@vaidya/config';
 import { EmailService } from '../src/modules/email/email.service';
 import { NotificationDeliveryService } from '../src/modules/notification/notification-delivery.service';
 
@@ -43,6 +44,7 @@ const service = new NotificationDeliveryService(
   { db: {} } as DatabaseConnection,
   messaging as unknown as MessagingProvider,
   email as unknown as EmailService,
+  { WHATSAPP_DEFAULT_COUNTRY_CODE: '91' } as ApiEnv,
 );
 
 beforeEach(() => {
@@ -118,7 +120,7 @@ describe('notification delivery retries and existing channels', () => {
     expect(repository.markSent).not.toHaveBeenCalled();
   });
 
-  it.each(['sms', 'whatsapp'])('preserves existing %s delivery', async (channel) => {
+  it.each(['sms'])('preserves existing %s delivery', async (channel) => {
     repository.claimForProcessing.mockResolvedValueOnce({ ...event, channel });
     const provider = channel === 'sms' ? messaging.sendSms : messaging.sendWhatsApp;
     provider.mockResolvedValueOnce({ providerMessageId: 'existing-messaging-id' });
@@ -133,6 +135,21 @@ describe('notification delivery retries and existing channels', () => {
       provider_message_id: 'existing-messaging-id',
       channel,
     });
+  });
+
+  it('blocks legacy WhatsApp templates while preserving email and SMS', async () => {
+    repository.claimForProcessing.mockResolvedValueOnce({
+      ...event,
+      channel: 'whatsapp',
+      deliveryLeaseToken: 'lease-token',
+    });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
+    expect(repository.markCancelled).toHaveBeenCalledWith(
+      CLINIC_ID,
+      EVENT_ID,
+      'whatsapp_notification_no_longer_eligible',
+    );
   });
 
   it('preserves dashboard delivery without calling an external email or messaging provider', async () => {

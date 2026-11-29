@@ -177,6 +177,8 @@ function correctionHarness() {
     value: { appointmentLifecycle: lifecycle, slots, doctorActivity },
   });
   Object.defineProperty(service, 'dbService', { value: { withTransaction, withSlotForUpdate } });
+  const whatsapp = { changed: vi.fn().mockResolvedValue(undefined), kick: vi.fn() };
+  Object.defineProperty(service, 'whatsapp', { value: whatsapp });
   return {
     service,
     appointment,
@@ -187,6 +189,7 @@ function correctionHarness() {
     tx,
     withTransaction,
     withSlotForUpdate,
+    whatsapp,
   };
 }
 const correctionInput = {
@@ -215,13 +218,21 @@ describe('status correction transaction', () => {
         expect.objectContaining({
           actorUserId: 'admin-1',
           actorType: 'clinic_admin',
-          eventType: 'appointment.status_corrected',
+          eventType:
+            status === 'cancelled' ? 'appointment.cancelled' : 'appointment.status_corrected',
           oldValuesJson: { status: h.appointment.status },
           newValuesJson: { status, appointment_start: h.appointment.appointmentStart },
         }),
         h.tx,
       );
       expect(h.withSlotForUpdate).not.toHaveBeenCalled();
+      expect(h.lifecycle.insertAppointmentEvent).toHaveBeenCalledOnce();
+      expect(h.whatsapp.changed).toHaveBeenCalledTimes(status === 'cancelled' ? 1 : 0);
+      expect(h.whatsapp.kick).toHaveBeenCalledTimes(status === 'cancelled' ? 1 : 0);
+      if (status === 'cancelled')
+        expect(h.whatsapp.changed).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'cancel', {
+          tx: h.tx,
+        });
     },
   );
   it('locks a future slot before the appointment, and refuses held/full capacity', async () => {
@@ -275,6 +286,8 @@ describe('status correction transaction', () => {
     await h.service.correctStatus({ ...correctionInput, status: 'cancelled' });
     expect(h.lifecycle.setCorrectedStatus).not.toHaveBeenCalled();
     expect(h.lifecycle.insertAppointmentEvent).not.toHaveBeenCalled();
+    expect(h.whatsapp.changed).not.toHaveBeenCalled();
+    expect(h.whatsapp.kick).not.toHaveBeenCalled();
   });
 
   it('records doctor-authored corrections with the doctor actor type', async () => {

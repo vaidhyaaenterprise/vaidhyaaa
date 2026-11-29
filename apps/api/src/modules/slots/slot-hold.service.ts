@@ -15,6 +15,7 @@ import {
 import { AppError } from '@vaidya/shared';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { AppointmentWhatsAppService } from '../notification/appointment-whatsapp.service';
 import type { DatabaseConnection } from '@vaidya/db';
 
 export type HoldSlotInput = {
@@ -31,6 +32,7 @@ export class SlotHoldService {
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
+    @Inject(AppointmentWhatsAppService) private readonly whatsapp: AppointmentWhatsAppService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -58,12 +60,7 @@ export class SlotHoldService {
         });
       }
 
-      const load = await this.repos.slots.countSlotLoad(
-        input.clinicId,
-        input.slotId,
-        {},
-        tx,
-      );
+      const load = await this.repos.slots.countSlotLoad(input.clinicId, input.slotId, {}, tx);
       const activeAppointments = load.activeAppointments;
       const activeHolds = load.activeHolds;
       const availableCount = computeAvailableCount({
@@ -138,110 +135,122 @@ export class SlotHoldService {
     expectedDoctorId?: string;
     expectedClinicServiceId?: string;
   }) {
-    return this.dbService.withSlotForUpdate(input.clinicId, input.slotId, async (slot, tx) => {
-      if (slot.status !== 'open') {
-        throw new AppError('SLOT_NOT_AVAILABLE', 'Slot is not open for holds.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
+    const saved = this.dbService.withSlotForUpdate(
+      input.clinicId,
+      input.slotId,
+      async (slot, tx) => {
+        if (slot.status !== 'open') {
+          throw new AppError('SLOT_NOT_AVAILABLE', 'Slot is not open for holds.', {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+          });
+        }
+
+        if (input.expectedDoctorId && slot.doctorId !== input.expectedDoctorId) {
+          throw new AppError('SLOT_NOT_AVAILABLE', 'Slot does not belong to the selected doctor.', {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+            doctor_id: input.expectedDoctorId,
+          });
+        }
+        if (
+          input.expectedClinicServiceId &&
+          slot.clinicServiceId !== input.expectedClinicServiceId
+        ) {
+          throw new AppError(
+            'SLOT_NOT_AVAILABLE',
+            'Slot does not belong to the selected service.',
+            {
+              clinic_id: input.clinicId,
+              slot_id: input.slotId,
+              clinic_service_id: input.expectedClinicServiceId,
+            },
+          );
+        }
+
+        const [holiday] = await this.repos.slots.isDoctorHolidayForWindow(
+          input.clinicId,
+          slot.doctorId,
+          slot.startTime,
+          slot.endTime,
+          tx,
+        );
+        if (holiday) {
+          throw new AppError('SLOT_NOT_AVAILABLE', 'Selected slot falls on doctor holiday.', {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+          });
+        }
+
+        const load = await this.repos.slots.countSlotLoad(input.clinicId, input.slotId, {}, tx);
+        const activeAppointments = load.activeAppointments;
+        const activeHolds = load.activeHolds;
+        const availableCount = computeAvailableCount({
+          capacityTotal: slot.capacityTotal,
+          activeAppointments,
+          activeHolds,
         });
-      }
 
-      if (input.expectedDoctorId && slot.doctorId !== input.expectedDoctorId) {
-        throw new AppError('SLOT_NOT_AVAILABLE', 'Slot does not belong to the selected doctor.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
-          doctor_id: input.expectedDoctorId,
-        });
-      }
-      if (input.expectedClinicServiceId && slot.clinicServiceId !== input.expectedClinicServiceId) {
-        throw new AppError('SLOT_NOT_AVAILABLE', 'Slot does not belong to the selected service.', {
-          clinic_id: input.clinicId, slot_id: input.slotId, clinic_service_id: input.expectedClinicServiceId,
-        });
-      }
+        if (availableCount <= 0) {
+          throw new AppError('SLOT_FULL', 'Slot capacity is full.', {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+          });
+        }
 
-      const [holiday] = await this.repos.slots.isDoctorHolidayForWindow(
-        input.clinicId,
-        slot.doctorId,
-        slot.startTime,
-        slot.endTime,
-        tx,
-      );
-      if (holiday) {
-        throw new AppError('SLOT_NOT_AVAILABLE', 'Selected slot falls on doctor holiday.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
-        });
-      }
+        const holdExpiresAt = new Date(Date.now() + DEFAULT_HOLD_TTL_MS);
 
-      const load = await this.repos.slots.countSlotLoad(
-        input.clinicId,
-        input.slotId,
-        {},
-        tx,
-      );
-      const activeAppointments = load.activeAppointments;
-      const activeHolds = load.activeHolds;
-      const availableCount = computeAvailableCount({
-        capacityTotal: slot.capacityTotal,
-        activeAppointments,
-        activeHolds,
-      });
+        const [created] = await this.repos.slots.insertHold(
+          {
+            clinicId: input.clinicId,
+            slotId: input.slotId,
+            sessionId: input.sessionId ?? null,
+            patientPhone: input.patientPhone ?? null,
+            status: 'active',
+            holdExpiresAt,
+          },
+          tx,
+        );
+        const hold = created;
 
-      if (availableCount <= 0) {
-        throw new AppError('SLOT_FULL', 'Slot capacity is full.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
-        });
-      }
+        if (!hold) {
+          throw new AppError('INTERNAL_ERROR', 'Failed to create slot hold.');
+        }
 
-      const holdExpiresAt = new Date(Date.now() + DEFAULT_HOLD_TTL_MS);
+        const [appointment] = await this.repos.slots.insertAppointment(
+          {
+            clinicId: input.clinicId,
+            slotId: input.slotId,
+            slotHoldId: hold.id,
+            patientId: input.patientId ?? null,
+            patientName: input.patientName,
+            patientPhone: input.patientPhone ?? null,
+            doctorId: slot.doctorId,
+            clinicServiceId: slot.clinicServiceId,
+            reasonForVisit: input.reasonForVisit,
+            normalizedReason: input.reasonForVisit.toLowerCase(),
+            appointmentStart: slot.startTime,
+            appointmentEnd: slot.endTime,
+            status: 'pending_confirmation',
+            routingSource: input.routingSource ?? 'service_router',
+            sourceSessionId: input.sessionId ?? null,
+          },
+          tx,
+        );
 
-      const [created] = await this.repos.slots.insertHold(
-        {
-          clinicId: input.clinicId,
-          slotId: input.slotId,
-          sessionId: input.sessionId ?? null,
-          patientPhone: input.patientPhone ?? null,
-          status: 'active',
-          holdExpiresAt,
-        },
-        tx,
-      );
-      const hold = created;
+        if (!appointment) {
+          throw new AppError('INTERNAL_ERROR', 'Failed to create appointment.');
+        }
 
-      if (!hold) {
-        throw new AppError('INTERNAL_ERROR', 'Failed to create slot hold.');
-      }
+        await this.repos.slots.updateHoldStatus(input.clinicId, hold.id, 'converted', tx);
+        await this.whatsapp.created(input.clinicId, appointment.id, tx);
 
-      const [appointment] = await this.repos.slots.insertAppointment(
-        {
-          clinicId: input.clinicId,
-          slotId: input.slotId,
-          slotHoldId: hold.id,
-          patientId: input.patientId ?? null,
-          patientName: input.patientName,
-          patientPhone: input.patientPhone ?? null,
-          doctorId: slot.doctorId,
-          clinicServiceId: slot.clinicServiceId,
-          reasonForVisit: input.reasonForVisit,
-          normalizedReason: input.reasonForVisit.toLowerCase(),
-          appointmentStart: slot.startTime,
-          appointmentEnd: slot.endTime,
-          status: 'pending_confirmation',
-          routingSource: input.routingSource ?? 'service_router',
-          sourceSessionId: input.sessionId ?? null,
-        },
-        tx,
-      );
-
-      if (!appointment) {
-        throw new AppError('INTERNAL_ERROR', 'Failed to create appointment.');
-      }
-
-      await this.repos.slots.updateHoldStatus(input.clinicId, hold.id, 'converted', tx);
-
-      return { appointment, hold };
-    });
+        return { appointment, hold };
+      },
+    );
+    const result = await saved;
+    this.whatsapp.kick();
+    return result;
   }
 
   async confirmAfterExpiredHold(input: {
@@ -286,11 +295,18 @@ export class SlotHoldService {
         holdId: refreshedHold.id,
       });
     } catch (error) {
-      if (error instanceof AppError && (error.code === 'SLOT_FULL' || error.code === 'SLOT_NOT_AVAILABLE')) {
-        throw new AppError('SLOT_NOT_AVAILABLE', 'Capacity no longer available after hold expiry.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
-        });
+      if (
+        error instanceof AppError &&
+        (error.code === 'SLOT_FULL' || error.code === 'SLOT_NOT_AVAILABLE')
+      ) {
+        throw new AppError(
+          'SLOT_NOT_AVAILABLE',
+          'Capacity no longer available after hold expiry.',
+          {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+          },
+        );
       }
       throw error;
     }
@@ -307,121 +323,153 @@ export class SlotHoldService {
     patientId?: string | null;
     routingSource?: string | null;
   }) {
-    return this.dbService.withSlotForUpdate(input.clinicId, input.slotId, async (slot, tx) => {
-      if (slot.status !== 'open') {
-        throw new AppError('SLOT_NOT_AVAILABLE', 'Slot is no longer open for booking.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
-        });
-      }
+    const saved = this.dbService.withSlotForUpdate(
+      input.clinicId,
+      input.slotId,
+      async (slot, tx) => {
+        if (slot.status !== 'open') {
+          throw new AppError('SLOT_NOT_AVAILABLE', 'Slot is no longer open for booking.', {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+          });
+        }
 
-      const [holiday] = await this.repos.slots.isDoctorHolidayForWindow(
-        input.clinicId,
-        slot.doctorId,
-        slot.startTime,
-        slot.endTime,
-        tx,
-      );
-      if (holiday) {
-        throw new AppError('SLOT_NOT_AVAILABLE', 'Selected slot falls on doctor holiday.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
-        });
-      }
+        const [holiday] = await this.repos.slots.isDoctorHolidayForWindow(
+          input.clinicId,
+          slot.doctorId,
+          slot.startTime,
+          slot.endTime,
+          tx,
+        );
+        if (holiday) {
+          throw new AppError('SLOT_NOT_AVAILABLE', 'Selected slot falls on doctor holiday.', {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+          });
+        }
 
-      const [hold] = await this.repos.slots.findHoldById(input.clinicId, input.holdId, tx);
-      if (!hold) {
-        throw new AppError('SLOT_HOLD_EXPIRED', 'Slot hold not found.', {
-          clinic_id: input.clinicId,
-          hold_id: input.holdId,
-        });
-      }
-      if (hold.status !== ACTIVE_HOLD_STATUS || hold.holdExpiresAt <= new Date()) {
-        throw new AppError('SLOT_HOLD_EXPIRED', 'Slot hold is no longer active.', {
-          clinic_id: input.clinicId,
-          hold_id: input.holdId,
-        });
-      }
-      if (hold.slotId !== input.slotId) {
-        throw new AppError('SLOT_HOLD_EXPIRED', 'Slot hold does not match the selected slot.', {
-          clinic_id: input.clinicId,
-          hold_id: input.holdId,
-          slot_id: input.slotId,
-        });
-      }
-      if (input.sessionId && hold.sessionId && hold.sessionId !== input.sessionId) {
-        throw new AppError('SLOT_HOLD_EXPIRED', 'Slot hold does not match the conversation session.', {
-          clinic_id: input.clinicId,
-          hold_id: input.holdId,
-          session_id: input.sessionId,
-        });
-      }
+        const [hold] = await this.repos.slots.findHoldById(input.clinicId, input.holdId, tx);
+        if (!hold) {
+          throw new AppError('SLOT_HOLD_EXPIRED', 'Slot hold not found.', {
+            clinic_id: input.clinicId,
+            hold_id: input.holdId,
+          });
+        }
+        if (hold.status !== ACTIVE_HOLD_STATUS || hold.holdExpiresAt <= new Date()) {
+          throw new AppError('SLOT_HOLD_EXPIRED', 'Slot hold is no longer active.', {
+            clinic_id: input.clinicId,
+            hold_id: input.holdId,
+          });
+        }
+        if (hold.slotId !== input.slotId) {
+          throw new AppError('SLOT_HOLD_EXPIRED', 'Slot hold does not match the selected slot.', {
+            clinic_id: input.clinicId,
+            hold_id: input.holdId,
+            slot_id: input.slotId,
+          });
+        }
+        if (input.sessionId && hold.sessionId && hold.sessionId !== input.sessionId) {
+          throw new AppError(
+            'SLOT_HOLD_EXPIRED',
+            'Slot hold does not match the conversation session.',
+            {
+              clinic_id: input.clinicId,
+              hold_id: input.holdId,
+              session_id: input.sessionId,
+            },
+          );
+        }
 
-      const load = await this.repos.slots.countSlotLoad(
-        input.clinicId,
-        input.slotId,
-        { excludeHoldId: input.holdId },
-        tx,
-      );
-      const activeAppointments = load.activeAppointments;
-      const otherActiveHolds = load.activeHolds;
+        const load = await this.repos.slots.countSlotLoad(
+          input.clinicId,
+          input.slotId,
+          { excludeHoldId: input.holdId },
+          tx,
+        );
+        const activeAppointments = load.activeAppointments;
+        const otherActiveHolds = load.activeHolds;
 
-      if (
-        !hasCapacityToConvertHold({
-          capacityTotal: slot.capacityTotal,
-          activeAppointments,
-          otherActiveHolds,
-        })
-      ) {
-        throw new AppError('SLOT_FULL', 'Slot capacity is full.', {
-          clinic_id: input.clinicId,
-          slot_id: input.slotId,
-        });
-      }
+        if (
+          !hasCapacityToConvertHold({
+            capacityTotal: slot.capacityTotal,
+            activeAppointments,
+            otherActiveHolds,
+          })
+        ) {
+          throw new AppError('SLOT_FULL', 'Slot capacity is full.', {
+            clinic_id: input.clinicId,
+            slot_id: input.slotId,
+          });
+        }
 
-      const [appointment] = await this.repos.slots.insertAppointment(
-        {
-          clinicId: input.clinicId,
-          slotId: input.slotId,
-          slotHoldId: input.holdId,
-          patientId: input.patientId ?? null,
-          patientName: input.patientName,
-          patientPhone: input.patientPhone ?? null,
-          doctorId: slot.doctorId,
-          clinicServiceId: slot.clinicServiceId,
-          reasonForVisit: input.reasonForVisit,
-          normalizedReason: input.reasonForVisit.toLowerCase(),
-          appointmentStart: slot.startTime,
-          appointmentEnd: slot.endTime,
-          status: 'pending_confirmation',
-          routingSource: input.routingSource ?? 'service_router',
-          sourceSessionId: input.sessionId ?? null,
-        },
-        tx,
-      );
+        const [appointment] = await this.repos.slots.insertAppointment(
+          {
+            clinicId: input.clinicId,
+            slotId: input.slotId,
+            slotHoldId: input.holdId,
+            patientId: input.patientId ?? null,
+            patientName: input.patientName,
+            patientPhone: input.patientPhone ?? null,
+            doctorId: slot.doctorId,
+            clinicServiceId: slot.clinicServiceId,
+            reasonForVisit: input.reasonForVisit,
+            normalizedReason: input.reasonForVisit.toLowerCase(),
+            appointmentStart: slot.startTime,
+            appointmentEnd: slot.endTime,
+            status: 'pending_confirmation',
+            routingSource: input.routingSource ?? 'service_router',
+            sourceSessionId: input.sessionId ?? null,
+          },
+          tx,
+        );
 
-      await this.repos.slots.updateHoldStatus(input.clinicId, input.holdId, 'converted', tx);
+        await this.repos.slots.updateHoldStatus(input.clinicId, input.holdId, 'converted', tx);
 
-      if (!appointment) {
-        throw new AppError('INTERNAL_ERROR', 'Failed to create appointment.');
-      }
+        if (!appointment) {
+          throw new AppError('INTERNAL_ERROR', 'Failed to create appointment.');
+        }
 
-      return appointment;
-    });
+        await this.whatsapp.created(input.clinicId, appointment.id, tx);
+        return appointment;
+      },
+    );
+    const result = await saved;
+    this.whatsapp.kick();
+    return result;
   }
 
   async cancelAppointment(clinicId: string, appointmentId: string) {
-    const [appointment] = await this.repos.slots.updateAppointmentStatus(
-      clinicId,
-      appointmentId,
-      'cancelled',
-    );
-
-    if (!appointment) {
-      throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
-    }
-
-    return appointment;
+    const result = await this.dbService.withTransaction(async (tx) => {
+      const [appointment] = await this.repos.appointmentLifecycle.findAppointmentByIdForUpdate(
+        clinicId,
+        appointmentId,
+        tx,
+      );
+      if (!appointment) throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
+      if (appointment.status === 'cancelled') return { appointment, changed: false };
+      const [updated] = await this.repos.slots.updateAppointmentStatus(
+        clinicId,
+        appointmentId,
+        'cancelled',
+        tx,
+      );
+      if (!updated) throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
+      await this.repos.appointmentLifecycle.insertAppointmentEvent(
+        {
+          clinicId,
+          appointmentRequestId: appointmentId,
+          eventType: 'appointment.cancelled',
+          actorType: 'patient_call',
+          oldValuesJson: { status: appointment.status },
+          newValuesJson: { status: 'cancelled' },
+        },
+        tx,
+      );
+      await this.whatsapp.changed(clinicId, appointmentId, 'cancel', { tx });
+      return { appointment: updated, changed: true };
+    });
+    if (result.changed) this.whatsapp.kick();
+    return result.appointment;
   }
 
   async releaseHold(clinicId: string, holdId: string) {

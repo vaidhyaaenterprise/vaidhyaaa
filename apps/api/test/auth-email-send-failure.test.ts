@@ -1,3 +1,4 @@
+import type { MessagingProvider } from '@vaidya/shared';
 import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiEnv } from '@vaidya/config';
@@ -81,6 +82,7 @@ function setup(flow: Flow) {
     {} as DatabaseService,
     { JWT_SECRET: SECRET } as ApiEnv,
     email as unknown as EmailService,
+    {} as MessagingProvider,
   );
   Reflect.set(service, 'repos', { auth, otp, users } as unknown as Repositories);
   return {

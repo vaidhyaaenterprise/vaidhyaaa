@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import type { ApiEnv } from '@vaidya/config';
 
-import { createRepositories, type Repositories } from '@vaidya/db';
+import { createRepositories, type NotificationEventRow, type Repositories } from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
   AppError,
@@ -13,8 +14,26 @@ import type { DatabaseConnection } from '@vaidya/db';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { EmailService } from '../email/email.service';
+import { API_ENV } from '../../config/api-config.module';
+import { EvolutionDeliveryError } from '../../common/adapters/evolution-messaging.provider';
+import {
+  normalizeWhatsAppRecipient,
+  renderWhatsAppMessage,
+} from '../../common/adapters/whatsapp-message-templates';
 
 const recipientEmailSchema = z.string().trim().email();
+const EVOLUTION_FAILURE_REASONS = new Set([
+  'provider_disabled',
+  'configuration_missing',
+  'authentication_failed',
+  'instance_unavailable',
+  'rate_limited',
+  'provider_unavailable',
+  'request_rejected',
+  'timeout',
+  'network_error',
+  'invalid_response',
+]);
 const EMAIL_COPY: Record<string, readonly [string, string]> = {
   'booking.created_pending': [
     'Appointment request received',
@@ -119,6 +138,7 @@ export class NotificationDeliveryService {
     @Inject(ADAPTER_TOKENS.MessagingProvider)
     private readonly messagingProvider: MessagingProvider,
     @Inject(EmailService) private readonly emailService: EmailService,
+    @Inject(API_ENV) private readonly env: ApiEnv,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -131,7 +151,7 @@ export class NotificationDeliveryService {
       });
     }
 
-    if (existing.status === 'sent') {
+    if (['sent', 'cancelled', 'uncertain', 'processing'].includes(existing.status)) {
       return existing;
     }
 
@@ -157,6 +177,10 @@ export class NotificationDeliveryService {
 
     const templateKey = claimed.templateKey ?? 'notification.generic';
     const payload = (claimed.payloadJson ?? {}) as Record<string, unknown>;
+
+    if (claimed.channel === 'whatsapp') {
+      return this.deliverWhatsApp(clinicId, claimed, templateKey, payload);
+    }
 
     try {
       if (claimed.channel === 'dashboard') {
@@ -195,6 +219,285 @@ export class NotificationDeliveryService {
         error: message,
       });
     }
+  }
+
+  private phone(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    try {
+      return normalizeWhatsAppRecipient(value, this.env.WHATSAPP_DEFAULT_COUNTRY_CODE);
+    } catch {
+      return null;
+    }
+  }
+
+  private async deliverWhatsApp(
+    clinicId: string,
+    event: NotificationEventRow,
+    templateKey: string,
+    payload: Record<string, unknown>,
+  ) {
+    const token = event.deliveryLeaseToken;
+    if (!token || event.clinicId !== clinicId) {
+      return this.repos.notification.markCancelled(
+        clinicId,
+        event.id,
+        'whatsapp_delivery_lease_invalid',
+      );
+    }
+    let sendStarted = false;
+    try {
+      const prepared = await this.prepareWhatsApp(event, templateKey, payload);
+      if (!prepared)
+        return this.repos.notification.markCancelled(
+          clinicId,
+          event.id,
+          'whatsapp_notification_no_longer_eligible',
+        );
+      // Render before invoking the adapter so invalid persisted payloads cannot
+      // be mistaken for an ambiguous provider send or retried indefinitely.
+      try {
+        renderWhatsAppMessage(templateKey, prepared.payload);
+      } catch {
+        return this.repos.notification.markCancelled(
+          clinicId,
+          event.id,
+          'whatsapp_notification_invalid_payload',
+        );
+      }
+      const [latest] = await this.repos.notification.findById(clinicId, event.id);
+      if (!latest || latest.status !== 'processing' || latest.deliveryLeaseToken !== token)
+        return latest ?? event;
+      if (
+        !latest.deliveryLeaseExpiresAt ||
+        new Date(latest.deliveryLeaseExpiresAt).getTime() <= Date.now()
+      ) {
+        return this.repos.notification.markCancelled(
+          clinicId,
+          event.id,
+          'whatsapp_delivery_lease_expired',
+        );
+      }
+      sendStarted = true;
+      const result = await this.messagingProvider.sendWhatsApp({
+        recipient: prepared.recipient,
+        templateKey,
+        payload: prepared.payload,
+      });
+      if (
+        typeof result?.providerMessageId !== 'string' ||
+        !result.providerMessageId.trim() ||
+        result.providerMessageId.length > 500 ||
+        /\p{Cc}/u.test(result.providerMessageId)
+      ) {
+        throw new EvolutionDeliveryError('invalid_response');
+      }
+      const providerMessageId = result.providerMessageId.trim();
+      return await this.repos.notification.markSent(
+        clinicId,
+        event.id,
+        {
+          provider_message_id: providerMessageId,
+          providerMessageId,
+          channel: 'whatsapp',
+        },
+        token,
+      );
+    } catch (error) {
+      const known =
+        error instanceof EvolutionDeliveryError && EVOLUTION_FAILURE_REASONS.has(error.reason);
+      const reason = known
+        ? error.reason
+        : sendStarted
+          ? 'unconfirmed_delivery'
+          : 'pre_send_check_failed';
+      // No raw exceptions, recipient details, provider response or credentials
+      // are copied into persisted errors. An uncertain send is never requeued.
+      if (
+        sendStarted &&
+        (!known ||
+          error.deliveryUncertain ||
+          (error.httpStatus !== undefined && error.httpStatus >= 500))
+      ) {
+        return this.repos.notification.markUncertain(
+          clinicId,
+          event.id,
+          `whatsapp_${reason}`,
+          token,
+        );
+      }
+      return this.repos.notification.markFailed({
+        clinicId,
+        notificationEventId: event.id,
+        error: `whatsapp_${reason}`,
+        leaseToken: token,
+        ...(known && error.reason === 'rate_limited' ? { retryDelayMs: 60_000 } : {}),
+      });
+    }
+  }
+
+  private async prepareWhatsApp(
+    event: NotificationEventRow,
+    templateKey: string,
+    payload: Record<string, unknown>,
+  ) {
+    const recipient = this.phone(event.recipientPhone);
+    if (!recipient) return null;
+    // OTPs are transient direct sends and must never be accepted by the outbox.
+    const appointmentTemplate =
+      /^whatsapp\.(booking|reschedule|cancel)\.(patient|doctor|admin)$/.exec(templateKey);
+    const reminder = templateKey === 'whatsapp.reminder.patient';
+    const digest = templateKey === 'whatsapp.digest.admin';
+    const announcement = templateKey === 'whatsapp.major_update';
+    if (!appointmentTemplate && !reminder && !digest && !announcement) return null;
+    const [clinic] = await this.repos.clinics.findClinicById(event.clinicId);
+    if (!clinic?.active) return null;
+    const userId = typeof payload.recipient_user_id === 'string' ? payload.recipient_user_id : null;
+    if (announcement) {
+      if (
+        event.eventType !== 'app.major_update' ||
+        !userId ||
+        !['clinic_admin', 'doctor'].includes(event.recipientType) ||
+        typeof payload.announcement_id !== 'string'
+      )
+        return null;
+      const preferences = await this.repos.whatsappNotifications.getUserPreferences(
+        event.clinicId,
+        userId,
+      );
+      if (!preferences?.majorUpdatesOptIn) return null;
+      const user = await this.repos.whatsappNotifications.findActivePortalUser(
+        event.clinicId,
+        userId,
+      );
+      if (!user || user.role !== event.recipientType || this.phone(user.phone) !== recipient)
+        return null;
+      const item = await this.repos.whatsappNotifications.findAnnouncement(payload.announcement_id);
+      if (
+        !item ||
+        (item.clinicId !== null && item.clinicId !== event.clinicId) ||
+        !['published', 'completed'].includes(item.status)
+      )
+        return null;
+      return {
+        recipient,
+        payload: {
+          clinic_name: clinic.name,
+          announcement_category: item.category,
+          title: item.title,
+          message: item.message,
+        },
+      };
+    }
+    if (digest) {
+      if (
+        event.eventType !== 'clinic.daily_digest' ||
+        event.recipientType !== 'clinic_admin' ||
+        !userId
+      )
+        return null;
+      const admins = await this.repos.whatsappNotifications.listActiveClinicAdmins(event.clinicId);
+      if (!admins.some((admin) => admin.userId === userId && this.phone(admin.phone) === recipient))
+        return null;
+      return {
+        recipient,
+        payload: {
+          clinic_name: clinic.name,
+          report_date: payload.report_date,
+          bookings: payload.bookings,
+          cancellations: payload.cancellations,
+          pending_approvals: payload.pending_approvals,
+          revenue: null,
+          revenue_text: 'Not recorded',
+        },
+      };
+    }
+    const action = reminder ? 'reminder' : appointmentTemplate![1]!;
+    const role = reminder ? 'patient' : appointmentTemplate![2]!;
+    const expectedEvent = (
+      {
+        booking: 'appointment.created',
+        reschedule: 'appointment.rescheduled',
+        cancel: 'appointment.cancelled',
+        reminder: 'appointment.reminder',
+      } as Record<string, string>
+    )[action];
+    const recipientType = role === 'admin' ? 'clinic_admin' : role;
+    if (
+      event.eventType !== expectedEvent ||
+      event.recipientType !== recipientType ||
+      typeof payload.appointment_id !== 'string'
+    )
+      return null;
+    const current = await this.repos.whatsappNotifications.findAppointment(
+      event.clinicId,
+      payload.appointment_id,
+    );
+    if (!current || current.clinicId !== event.clinicId) return null;
+    if (role === 'patient' && this.phone(current.patientPhone) !== recipient) return null;
+    if (
+      role === 'patient' &&
+      typeof (payload.recipient_patient_id ?? payload.patient_id) === 'string' &&
+      (payload.recipient_patient_id ?? payload.patient_id) !== current.patientId
+    )
+      return null;
+    if (
+      role === 'doctor' &&
+      (!userId || current.doctorUserId !== userId || this.phone(current.doctorPhone) !== recipient)
+    )
+      return null;
+    if (role === 'admin') {
+      if (!userId) return null;
+      const admins = await this.repos.whatsappNotifications.listActiveClinicAdmins(event.clinicId);
+      if (!admins.some((admin) => admin.userId === userId && this.phone(admin.phone) === recipient))
+        return null;
+    }
+    if (action === 'cancel') {
+      if (current.status !== 'cancelled') return null;
+    } else if (!['pending_confirmation', 'confirmed'].includes(current.status)) return null;
+    if (action === 'reschedule' || reminder) {
+      if (
+        payload.schedule_version !== current.scheduleVersion ||
+        payload.appointment_start !== current.appointmentStart
+      )
+        return null;
+    }
+    if (reminder) {
+      const remaining = new Date(current.appointmentStartUtc).getTime() - Date.now();
+      const lead = payload.reminder_hours;
+      if (
+        current.status !== 'confirmed' ||
+        !Number.isFinite(remaining) ||
+        remaining <= 0 ||
+        (lead !== 1 && lead !== 24) ||
+        remaining > lead * 3_600_000 ||
+        remaining <= lead * 3_600_000 - 300_000
+      )
+        return null;
+    }
+    return {
+      recipient,
+      payload: {
+        clinic_name: current.clinicName,
+        clinic_timezone: current.clinicTimezone,
+        appointment_id: current.appointmentId,
+        appointment_start: current.appointmentStart,
+        appointment_end: current.appointmentEnd,
+        patient_name: current.patientName,
+        doctor_id: current.doctorId,
+        doctor_name: current.doctorName,
+        clinic_service_id: current.clinicServiceId,
+        service_name: current.serviceName,
+        booking_status: current.status,
+        schedule_version: current.scheduleVersion,
+        ...(reminder ? { reminder_hours: payload.reminder_hours } : {}),
+        ...(action === 'reschedule' || action === 'cancel'
+          ? { reason: typeof payload.reason === 'string' ? payload.reason : 'Not provided' }
+          : {}),
+        ...(action === 'reschedule' && typeof payload.previous_appointment_start === 'string'
+          ? { previous_appointment_start: payload.previous_appointment_start }
+          : {}),
+      },
+    };
   }
 
   private async sendViaChannel(

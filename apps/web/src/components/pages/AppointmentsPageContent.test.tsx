@@ -27,8 +27,22 @@ const emptySetup = computeClinicSetupProgress(
 const completedSetup = {
   ...emptySetup,
   complete: true,
+  guidanceComplete: true,
   completedCount: 4,
   steps: emptySetup.steps.map((step) => ({ ...step, complete: true })),
+};
+const doctorReadySetup = {
+  ...emptySetup,
+  guidanceComplete: false,
+  completedCount: 1,
+  steps: emptySetup.steps.map((step) => ({
+    ...step,
+    complete: step.id === 'doctors',
+  })),
+};
+const historicallyCompletedEmptySetup = {
+  ...emptySetup,
+  guidanceComplete: true,
 };
 const refreshSetup = vi.fn();
 vi.mock('@/hooks/useClinicSetupStatus', () => ({ useClinicSetupStatus: vi.fn() }));
@@ -1108,6 +1122,27 @@ describe('Appointments getting started', () => {
     ).toBe(true);
     expect(screen.queryByRole('region', { name: 'Pending confirmation' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Filter appointments by date')).not.toBeInTheDocument();
+    expect(screen.queryByText('You can also add an appointment manually.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New appointment' })).not.toBeInTheDocument();
+    expect(mockedFetchDoctors).not.toHaveBeenCalled();
+    expect(mockedFetchServices).not.toHaveBeenCalled();
+    expect(mockedFetchDoctorServices).not.toHaveBeenCalled();
+  });
+
+  it('offers manual appointment creation after the doctor step is saved', async () => {
+    mockedFetchAppointments.mockResolvedValue([]);
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready',
+      data: doctorReadySetup,
+      error: null,
+      refresh: refreshSetup,
+    });
+
+    render(<AppointmentsPageContent />);
+
+    expect(
+      await screen.findByText('You can also add an appointment manually.'),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'New appointment' }));
     expect(
       await screen.findByRole('dialog', { name: 'New manual appointment' }),
@@ -1125,6 +1160,26 @@ describe('Appointments getting started', () => {
       await screen.findByRole('dialog', { name: 'New manual appointment' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Pending confirmation' })).not.toBeInTheDocument();
+  });
+
+  it('does not restart guidance or allow manual booking after a completed clinic loses all doctors', async () => {
+    mockedFetchAppointments.mockResolvedValue([]);
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready',
+      data: historicallyCompletedEmptySetup,
+      error: null,
+      refresh: refreshSetup,
+    });
+
+    render(<AppointmentsPageContent />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Your appointments will appear here' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Get your clinic ready for appointments' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New appointment' })).not.toBeInTheDocument();
   });
 
   it('keeps setup failures distinct and allows retry', async () => {
@@ -1160,6 +1215,7 @@ describe('Appointments getting started', () => {
     render(<AppointmentsPageContent />);
     expect(await screen.findByText('Existing patient')).toBeInTheDocument();
     expect(screen.queryByText('Get your clinic ready for appointments')).not.toBeInTheDocument();
-    expect(vi.mocked(useClinicSetupStatus)).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByRole('button', { name: 'New appointment' })).not.toBeInTheDocument();
+    expect(vi.mocked(useClinicSetupStatus)).toHaveBeenLastCalledWith(true);
   });
 });

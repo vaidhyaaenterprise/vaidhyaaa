@@ -20,6 +20,7 @@ import type { DatabaseConnection } from '@vaidya/db';
 
 import { AppointmentLifecycleService } from './appointment-lifecycle.service';
 import { appointmentActivitySummary } from '../audit/doctor-activity-capture';
+import { AppointmentWhatsAppService } from '../notification/appointment-whatsapp.service';
 
 function normalizePhone(phone: string): string {
   return phone.replace(/\D/g, '');
@@ -42,6 +43,7 @@ export class AppointmentAdminService {
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(AppointmentLifecycleService)
     private readonly lifecycleService: AppointmentLifecycleService,
+    @Inject(AppointmentWhatsAppService) private readonly whatsapp: AppointmentWhatsAppService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -261,7 +263,7 @@ export class AppointmentAdminService {
       followupOfVisitId = recentVisits[0]?.id ?? null;
     }
 
-    return this.dbService.withTransaction(async (tx) => {
+    const result = await this.dbService.withTransaction(async (tx) => {
       const [appointment] = await this.repos.slots.insertAppointment(
         {
           clinicId,
@@ -309,8 +311,11 @@ export class AppointmentAdminService {
         tx,
       );
 
+      await this.whatsapp.created(clinicId, appointment.id, tx);
       return appointment;
     });
+    this.whatsapp.kick();
+    return result;
   }
 
   async updatePatientName(input: {
@@ -503,7 +508,10 @@ export class AppointmentAdminService {
         {
           clinicId: input.clinicId,
           appointmentRequestId: appointment.id,
-          eventType: 'appointment.status_corrected',
+          // Cancellation has one canonical event for reporting and the portal
+          // activity feed; other corrections retain their correction event.
+          eventType:
+            input.status === 'cancelled' ? 'appointment.cancelled' : 'appointment.status_corrected',
           actorType: input.actorClinicRole === 'doctor' ? 'doctor' : 'clinic_admin',
           actorUserId: input.actorUserId,
           oldValuesJson: { status: appointment.status },
@@ -529,7 +537,10 @@ export class AppointmentAdminService {
           tx,
         );
       }
-      return { appointment: updated };
+      if (input.status === 'cancelled') {
+        await this.whatsapp.changed(input.clinicId, appointment.id, 'cancel', { tx });
+      }
+      return { appointment: updated, changed: true };
     };
     if (restoresCapacity) {
       if (!snapshot.slotId)
@@ -538,11 +549,16 @@ export class AppointmentAdminService {
           'This appointment has no active slot. Rebook it from Appointments.',
         );
       // Lock the slot before the appointment, matching normal booking/rescheduling.
-      return this.dbService.withSlotForUpdate(input.clinicId, snapshot.slotId, (slot, tx) =>
-        applyCorrection(tx, slot),
+      const result = await this.dbService.withSlotForUpdate(
+        input.clinicId,
+        snapshot.slotId,
+        (slot, tx) => applyCorrection(tx, slot),
       );
+      return { appointment: result.appointment };
     }
-    return this.dbService.withTransaction((tx) => applyCorrection(tx));
+    const result = await this.dbService.withTransaction((tx) => applyCorrection(tx));
+    if ('changed' in result && result.changed && input.status === 'cancelled') this.whatsapp.kick();
+    return { appointment: result.appointment };
   }
 
   async markVisited(input: {
@@ -732,6 +748,7 @@ export class AppointmentAdminService {
         clinicId: input.clinicId,
         appointmentId: actionRequest.appointmentId,
         actorUserId: input.actorUserId,
+        ...(actionRequest.reason ? { reason: actionRequest.reason } : {}),
       });
       const [updated] = await this.repos.appointmentLifecycle.updateActionRequest(
         input.clinicId,
@@ -751,6 +768,7 @@ export class AppointmentAdminService {
       appointmentId: actionRequest.appointmentId,
       newSlotId: slotId,
       actorUserId: input.actorUserId,
+      ...(actionRequest.reason ? { reason: actionRequest.reason } : {}),
       ...(actionRequest.sourceSessionId
         ? { reservationSessionId: actionRequest.sourceSessionId }
         : {}),

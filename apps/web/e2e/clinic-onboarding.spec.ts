@@ -73,7 +73,11 @@ function success(data: unknown) {
   };
 }
 
-async function mockClinicSetupApi(page: Page, stage: 'new' | 'ready' = 'new') {
+async function mockClinicSetupApi(
+  page: Page,
+  stage: 'new' | 'ready' = 'new',
+  setupResponseGate?: Promise<void>,
+) {
   await page.addInitScript(
     ({ clinicId, adminId }) => {
       window.localStorage.setItem(
@@ -92,6 +96,7 @@ async function mockClinicSetupApi(page: Page, stage: 'new' | 'ready' = 'new') {
     const request = route.request();
     if (request.method() !== 'GET') throw new Error('Onboarding verification must not save data.');
     const apiPath = new URL(request.url()).pathname.replace('/api/backend', '');
+    if (apiPath.endsWith('/booking-rules') && setupResponseGate) await setupResponseGate;
     let data: unknown;
 
     if (apiPath === '/v1/me') {
@@ -349,9 +354,10 @@ test('getting-started link opens the real doctor editor without saving data', as
   await page.getByRole('link', { name: /Continue: Add a doctor/ }).click();
   await expect(page).toHaveURL(/\/clinic-setup\?section=doctors$/);
   const editor = page.locator('#clinic-setup-doctors');
-  await editor.getByRole('button', { name: 'Edit', exact: true }).click();
-  await editor.getByRole('button', { name: '+ Add doctor', exact: true }).click();
-  await expect(editor.getByRole('textbox', { name: 'Doctor name', exact: true })).toBeVisible();
+  const doctorName = editor.getByRole('textbox', { name: 'Doctor name', exact: true });
+  await expect(doctorName).toBeVisible();
+  await expect(doctorName).toBeFocused();
+  await expect(editor.getByTestId('doctor-editor-row')).toHaveCount(1);
   await expect(
     editor.getByText('Enter the name without the Dr. prefix. It is added automatically.'),
   ).toBeVisible();
@@ -370,14 +376,16 @@ test('guided setup steps select the existing clinic-hours editor', async ({ page
   await expect(page.getByRole('textbox', { name: 'Doctor name', exact: true })).toHaveCount(0);
 });
 
-test('incomplete setup still permits opening the manual appointment form', async ({ page }) => {
+test('incomplete setup hides manual appointment creation until a doctor is added', async ({
+  page,
+}) => {
   await mockClinicSetupApi(page);
   await page.goto('/appointments');
   await expect(
     page.getByRole('heading', { name: 'Get your clinic ready for appointments' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'New appointment', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByText('You can also add an appointment manually.')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New appointment', exact: true })).toHaveCount(0);
 });
 
 test('Home welcome retains the manual booking action', async ({ page }) => {
@@ -387,3 +395,87 @@ test('Home welcome retains the manual booking action', async ({ page }) => {
   await page.getByRole('button', { name: 'Add manual booking', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
 });
+
+for (const stage of ['new', 'ready'] as const) {
+  for (const pageState of [
+    {
+      path: '/call-inbox',
+      loading: 'Loading calls',
+      welcome: 'Your next call will appear here',
+      setup: 'Get your clinic ready for calls',
+    },
+    {
+      path: '/knowledge-base',
+      loading: 'Loading knowledge base',
+      welcome: 'Give your voice assistant clinic answers',
+      setup: 'Set up your clinic, then add its answers',
+    },
+  ]) {
+    test(`${pageState.path} waits for ${stage} clinic setup without flashing the other layout`, async ({
+      page,
+    }) => {
+      let releaseSetup!: () => void;
+      const setupGate = new Promise<void>((resolve) => {
+        releaseSetup = resolve;
+      });
+      await mockClinicSetupApi(page, stage, setupGate);
+      await page.addInitScript((welcome) => {
+        const state = { pending: true, flashed: false };
+        Object.assign(window, { onboardingPaintCheck: state });
+        new MutationObserver(() => {
+          if (
+            state.pending &&
+            Array.from(document.querySelectorAll('h2, h3')).some(
+              (heading) => heading.textContent === welcome,
+            )
+          ) {
+            state.flashed = true;
+          }
+        }).observe(document, { subtree: true, childList: true, characterData: true });
+      }, pageState.welcome);
+      const setupRequest = page.waitForRequest(/\/booking-rules(?:\?|$)/);
+      try {
+        await page.goto(pageState.path);
+        await setupRequest;
+        await settleResponsiveLayout(page);
+        await expect(
+          page.getByRole('heading', { name: pageState.loading, exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole('heading', { name: pageState.welcome, exact: true }),
+        ).toHaveCount(0);
+        await expect(page.getByRole('region', { name: 'Clinic getting started' })).toHaveCount(0);
+        expect(
+          await page.evaluate(
+            () =>
+              (window as typeof window & { onboardingPaintCheck: { flashed: boolean } })
+                .onboardingPaintCheck.flashed,
+          ),
+        ).toBe(false);
+        await page.evaluate(() => {
+          (
+            window as typeof window & { onboardingPaintCheck: { pending: boolean } }
+          ).onboardingPaintCheck.pending = false;
+        });
+      } finally {
+        releaseSetup();
+      }
+      await expect(
+        page.getByRole('heading', {
+          name: stage === 'new' ? pageState.setup : pageState.welcome,
+          exact: true,
+        }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(
+          () =>
+            (window as typeof window & { onboardingPaintCheck: { flashed: boolean } })
+              .onboardingPaintCheck.flashed,
+        ),
+      ).toBe(false);
+      await expect(page.getByRole('heading', { name: pageState.loading, exact: true })).toHaveCount(
+        0,
+      );
+    });
+  }
+}

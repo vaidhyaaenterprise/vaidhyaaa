@@ -13,6 +13,7 @@ import {
 import { ClinicSubscriptionService } from './clinic-subscription.service';
 import {
   ClinicProfileController,
+  ClinicSetupGuideController,
   ClinicSettingsController,
   ClinicUsersController,
   ClinicUsersLegacyController,
@@ -25,6 +26,7 @@ import { DoctorHistoryService } from './doctor-history.service';
   imports: [DatabaseModule, SlotsModule],
   controllers: [
     ClinicProfileController,
+    ClinicSetupGuideController,
     ClinicSettingsController,
     ClinicUsersController,
     ClinicUsersLegacyController,

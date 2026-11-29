@@ -68,6 +68,10 @@ function createHarness(
 
   installPrivateDependency(service, 'repos', { slots, patients, appointmentLifecycle });
   installPrivateDependency(service, 'dbService', { withTransaction });
+  installPrivateDependency(service, 'whatsapp', {
+    created: vi.fn().mockResolvedValue(undefined),
+    kick: vi.fn(),
+  });
 
   return { service, slots, patients, appointmentLifecycle, withTransaction };
 }

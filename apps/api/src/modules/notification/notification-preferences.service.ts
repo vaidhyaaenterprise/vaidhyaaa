@@ -1,0 +1,64 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
+import { AppError, type AuthContext } from '@vaidya/shared';
+
+import { DATABASE_CONNECTION } from '../database/database.module';
+
+@Injectable()
+export class NotificationPreferencesService {
+  private readonly repos: Repositories;
+
+  constructor(@Inject(DATABASE_CONNECTION) connection: DatabaseConnection) {
+    this.repos = createRepositories(connection.db);
+  }
+
+  private async assertMember(clinicId: string, auth: AuthContext) {
+    if (auth.clinicId !== clinicId || !['clinic_admin', 'doctor'].includes(auth.clinicRole ?? '')) {
+      throw new AppError(
+        'FORBIDDEN',
+        'Only your own clinic notification preferences are available.',
+      );
+    }
+    const [[membership], [user]] = await Promise.all([
+      this.repos.auth.findClinicMembership(auth.userId, clinicId),
+      this.repos.auth.findUserById(auth.userId),
+    ]);
+    if (
+      !membership?.active ||
+      membership.deletedAt ||
+      !user?.active ||
+      membership.role !== auth.clinicRole ||
+      (auth.clinicRole === 'doctor' && membership.doctorId !== auth.doctorId)
+    ) {
+      throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
+    }
+    return user;
+  }
+
+  async get(clinicId: string, auth: AuthContext) {
+    const user = await this.assertMember(clinicId, auth);
+    const preferences = await this.repos.whatsappNotifications.getUserPreferences(
+      clinicId,
+      auth.userId,
+    );
+    if (!preferences) throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
+    return { major_updates_opt_in: preferences.majorUpdatesOptIn, whatsapp_phone: user.phone };
+  }
+
+  async update(clinicId: string, auth: AuthContext, optIn: boolean) {
+    const user = await this.assertMember(clinicId, auth);
+    if (optIn && !user.phone?.trim()) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'Add a phone number to your portal account before enabling WhatsApp updates.',
+      );
+    }
+    const preferences = await this.repos.whatsappNotifications.setUserMajorUpdatesOptIn(
+      clinicId,
+      auth.userId,
+      optIn,
+    );
+    if (!preferences) throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
+    return { major_updates_opt_in: preferences.majorUpdatesOptIn, whatsapp_phone: user.phone };
+  }
+}

@@ -1,4 +1,4 @@
-import { eq, desc, and, isNull, inArray } from 'drizzle-orm';
+import { eq, desc, and, isNull, inArray, or } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -21,6 +21,7 @@ import {
 import { AppointmentLifecycleRepository } from './appointment-lifecycle.repository';
 import { AuthRepository } from './auth.repository';
 import { NotificationRepository } from './notification.repository';
+import { WhatsAppNotificationRepository } from './whatsapp-notification.repository';
 import { OtpRepository } from './otp.repository';
 import { PlatformOpsRepository } from './platform-ops.repository';
 import { KnowledgeRepository } from './knowledge.repository';
@@ -83,6 +84,7 @@ export { ClinicalSetupRepository } from './clinical-setup.repository';
 export { SlotsRepository } from './slots.repository';
 export { AppointmentLifecycleRepository } from './appointment-lifecycle.repository';
 export { NotificationRepository, type NotificationEventRow } from './notification.repository';
+export { WhatsAppNotificationRepository, type WhatsAppAppointment, type WhatsAppDailyDigest, type WhatsAppAdminContact, type WhatsAppAnnouncement, type WhatsAppAnnouncementCategory } from './whatsapp-notification.repository';
 export { PlatformOpsRepository } from './platform-ops.repository';
 export {
   KnowledgeRepository,
@@ -178,6 +180,42 @@ export class ClinicsRepository {
       .from(clinicOnboardingChecklist)
       .where(eq(clinicOnboardingChecklist.clinicId, clinicId))
       .limit(1);
+  }
+
+  async completeClinicSetupGuide(clinicId: string) {
+    const completion = {
+      clinicHoursDone: true,
+      doctorsDone: true,
+      servicesDone: true,
+      doctorServiceMappingDone: true,
+      doctorSchedulesDone: true,
+      bookingRulesDone: true,
+      updatedAt: new Date(),
+    } as const;
+    const incomplete = or(
+      eq(clinicOnboardingChecklist.clinicHoursDone, false),
+      eq(clinicOnboardingChecklist.doctorsDone, false),
+      eq(clinicOnboardingChecklist.servicesDone, false),
+      eq(clinicOnboardingChecklist.doctorServiceMappingDone, false),
+      eq(clinicOnboardingChecklist.doctorSchedulesDone, false),
+      eq(clinicOnboardingChecklist.bookingRulesDone, false),
+    );
+    const [updated] = await this.db
+      .update(clinicOnboardingChecklist)
+      .set(completion)
+      .where(and(eq(clinicOnboardingChecklist.clinicId, clinicId), incomplete))
+      .returning();
+    if (updated) return { checklist: updated, completedNow: true };
+
+    const [inserted] = await this.db
+      .insert(clinicOnboardingChecklist)
+      .values({ clinicId, ...completion })
+      .onConflictDoNothing({ target: clinicOnboardingChecklist.clinicId })
+      .returning();
+    if (inserted) return { checklist: inserted, completedNow: true };
+
+    const [checklist] = await this.findOnboardingChecklist(clinicId);
+    return { checklist, completedNow: false };
   }
 
   updateClinicSettings(clinicId: string, values: Partial<typeof clinicSettings.$inferInsert>) {
@@ -528,6 +566,7 @@ export function createRepositories(db: Database) {
     messageIdempotency: new MessageIdempotencyRepository(db),
     appointmentLifecycle: new AppointmentLifecycleRepository(db),
     notification: new NotificationRepository(db),
+    whatsappNotifications: new WhatsAppNotificationRepository(db),
     platformOps: new PlatformOpsRepository(db),
     knowledge: new KnowledgeRepository(db),
     nluReview: new NluReviewRepository(db),

@@ -1,0 +1,335 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DatabaseConnection } from '@vaidya/db';
+import type { ApiEnv } from '@vaidya/config';
+import type { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
+import {
+  NotificationSchedulerService,
+  dailyDigestReportDate,
+} from '../src/modules/notification/notification-scheduler.service';
+import { NotificationSchedulerController } from '../src/modules/notification/notification-scheduler.controller';
+
+const now = new Date('2026-11-27T02:30:00.000Z');
+const appointment = {
+  clinicId: 'clinic-1',
+  clinicName: 'Clinic One',
+  clinicTimezone: 'Asia/Kolkata',
+  appointmentId: 'appointment-1',
+  appointmentStart: '2026-11-28 08:00:00',
+  appointmentEnd: '2026-11-28 08:30:00',
+  appointmentStartUtc: new Date('2026-11-28T02:30:00Z'),
+  appointmentUpdatedAt: new Date('2026-11-25T05:00:00Z'),
+  scheduleVersion: 'event-created-1',
+  status: 'confirmed',
+  doctorId: 'doctor-1',
+  doctorName: 'Doctor One',
+  clinicServiceId: 'service-1',
+  serviceName: 'General Consultation',
+  patientName: 'Patient One',
+  patientPhone: '9876543210',
+};
+
+function setup(enabled = true) {
+  const repository = {
+    listReminderCandidates: vi.fn().mockResolvedValue([]),
+    listDailyDigestCandidates: vi.fn().mockResolvedValue([]),
+    listPendingAnnouncements: vi.fn().mockResolvedValue([]),
+    listOptedInAnnouncementRecipients: vi.fn().mockResolvedValue([]),
+    linkAnnouncementRecipient: vi.fn().mockResolvedValue({}),
+    markAnnouncementCompleted: vi.fn().mockResolvedValue({}),
+  };
+  const outbox = {
+    enqueue: vi.fn().mockResolvedValue({ id: 'event-1', status: 'pending' }),
+    recoverPending: vi.fn().mockResolvedValue({ queued: 1, failed: 0 }),
+  };
+  const service = new NotificationSchedulerService(
+    { db: {} } as DatabaseConnection,
+    outbox as unknown as NotificationOutboxService,
+    { EVOLUTION_ENABLED: enabled } as ApiEnv,
+  );
+  Object.defineProperty(service, 'repos', { value: { whatsappNotifications: repository } });
+  return { service, repository, outbox };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+describe('scheduled WhatsApp notifications', () => {
+  it('does not create or recover WhatsApp work while the channel is disabled', async () => {
+    const h = setup(false);
+    await expect(h.service.run(now)).resolves.toMatchObject({
+      disabled: true,
+      remindersQueued: 0,
+      digestsQueued: 0,
+      announcementsQueued: 0,
+    });
+    expect(h.repository.listReminderCandidates).not.toHaveBeenCalled();
+    expect(h.repository.listDailyDigestCandidates).not.toHaveBeenCalled();
+    expect(h.repository.listPendingAnnouncements).not.toHaveBeenCalled();
+    expect(h.outbox.enqueue).not.toHaveBeenCalled();
+    expect(h.outbox.recoverPending).not.toHaveBeenCalled();
+  });
+  it('opens the previous IST calendar report exactly at 08:00 IST', () => {
+    expect(dailyDigestReportDate(new Date('2026-11-27T02:29:59.999Z'))).toBeNull();
+    expect(dailyDigestReportDate(now)).toBe('2026-11-26');
+    expect(dailyDigestReportDate(new Date('2026-11-27T18:29:59.999Z'))).toBe('2026-11-26');
+    expect(dailyDigestReportDate(new Date('2026-11-27T18:30:00.000Z'))).toBeNull();
+  });
+
+  it('queues 24-hour and 1-hour reminders with only five minutes of scheduling grace', async () => {
+    const h = setup();
+    h.repository.listReminderCandidates.mockResolvedValue([
+      appointment,
+      {
+        ...appointment,
+        appointmentId: 'one-hour',
+        appointmentStartUtc: new Date(now.getTime() + 3_600_000),
+      },
+      {
+        ...appointment,
+        appointmentId: 'late-one-hour',
+        appointmentStartUtc: new Date(now.getTime() + 30_000),
+      },
+      {
+        ...appointment,
+        appointmentId: 'late-24-hour',
+        appointmentStartUtc: new Date(now.getTime() + 7_200_000),
+      },
+      { ...appointment, appointmentId: 'past', appointmentStartUtc: new Date(now) },
+      {
+        ...appointment,
+        appointmentId: 'too-early',
+        appointmentStartUtc: new Date(now.getTime() + 86_400_001),
+      },
+      { ...appointment, appointmentId: 'cancelled', status: 'cancelled' },
+      { ...appointment, appointmentId: 'no-phone', patientPhone: null },
+    ]);
+    const result = await h.service.run(now);
+    expect(
+      h.outbox.enqueue.mock.calls.map(([event]) => [
+        event.payload.appointment_id,
+        event.payload.reminder_hours,
+      ]),
+    ).toEqual([
+      ['appointment-1', 24],
+      ['one-hour', 1],
+    ]);
+    expect(result.remindersQueued).toBe(2);
+    expect(result).not.toHaveProperty('sent');
+    expect(h.outbox.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'appointment.reminder',
+        channel: 'whatsapp',
+        recipientType: 'patient',
+        templateKey: 'whatsapp.reminder.patient',
+        payload: expect.objectContaining({
+          schedule_version: appointment.scheduleVersion,
+          doctor_id: 'doctor-1',
+          clinic_service_id: 'service-1',
+        }),
+      }),
+    );
+  });
+
+  it('deduplicates each appointment version and lead while permitting a revised appointment', async () => {
+    const h = setup();
+    h.repository.listReminderCandidates.mockResolvedValue([appointment]);
+    await h.service.run(now);
+    h.repository.listReminderCandidates.mockResolvedValue([
+      {
+        ...appointment,
+        patientName: 'Corrected name',
+        appointmentUpdatedAt: new Date('2026-11-26T04:00:00Z'),
+      },
+    ]);
+    await h.service.run(now);
+    const original = h.outbox.enqueue.mock.calls[0]![0].deduplicationKey;
+    expect(h.outbox.enqueue.mock.calls[1]![0].deduplicationKey).toBe(original);
+    h.repository.listReminderCandidates.mockResolvedValue([
+      { ...appointment, scheduleVersion: 'event-rescheduled-1' },
+    ]);
+    await h.service.run(now);
+    expect(h.outbox.enqueue.mock.calls[2]![0].deduplicationKey).not.toBe(original);
+  });
+
+  it('continues other recipients after one reminder cannot be persisted and reports the failure', async () => {
+    const h = setup();
+    h.repository.listReminderCandidates.mockResolvedValue([
+      appointment,
+      { ...appointment, appointmentId: 'second-appointment', clinicId: 'other-clinic' },
+    ]);
+    h.outbox.enqueue.mockRejectedValueOnce(new Error('Database temporarily unavailable'));
+    await expect(h.service.run(now)).rejects.toThrow('Some scheduled notifications');
+    expect(h.outbox.enqueue).toHaveBeenCalledTimes(2);
+    expect(h.outbox.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ clinicId: 'other-clinic' }),
+    );
+    expect(h.outbox.recoverPending).toHaveBeenCalledWith(100);
+  });
+
+  it('never broadcasts app announcements to patients even if a malformed batch contains one', async () => {
+    const h = setup();
+    h.repository.listPendingAnnouncements.mockResolvedValue([
+      { id: 'announcement-1', category: 'app_release', title: 'Release', message: 'Update' },
+    ]);
+    h.repository.listOptedInAnnouncementRecipients.mockResolvedValue([
+      {
+        id: 'recipient-1',
+        clinicId: 'clinic-1',
+        recipientType: 'patient',
+        recipientId: 'patient-1',
+        patientId: 'patient-1',
+        userId: null,
+        phone: '9876543210',
+        role: 'patient',
+      },
+    ]);
+    await expect(h.service.run(now)).resolves.toMatchObject({ announcementsQueued: 0 });
+    expect(h.outbox.enqueue).not.toHaveBeenCalled();
+    expect(h.repository.linkAnnouncementRecipient).not.toHaveBeenCalled();
+  });
+  it('sends daily summaries to each actual admin phone without inventing revenue', async () => {
+    const h = setup();
+    h.repository.listDailyDigestCandidates.mockResolvedValue([
+      {
+        clinicId: 'clinic-1',
+        clinicName: 'Clinic One',
+        reportDate: '2026-11-26',
+        bookedCount: 3,
+        cancelledCount: 1,
+        visitedCount: 2,
+        noShowCount: 1,
+        todayScheduleCount: 4,
+        pendingCount: 2,
+        actualRevenue: null,
+        admins: [
+          { userId: 'admin-1', phone: '9876543210' },
+          { userId: 'admin-2', phone: '9876543211' },
+          { userId: 'missing-phone', phone: null },
+        ],
+      },
+    ]);
+    await h.service.run(now);
+    expect(h.repository.listDailyDigestCandidates).toHaveBeenCalledWith('2026-11-26');
+    expect(h.outbox.enqueue).toHaveBeenCalledTimes(2);
+    const [first, second] = h.outbox.enqueue.mock.calls.map(([event]) => event);
+    expect(first).toMatchObject({
+      templateKey: 'whatsapp.digest.admin',
+      recipientPhone: '9876543210',
+      payload: {
+        bookings: 3,
+        cancellations: 1,
+        pending_approvals: 2,
+        revenue: null,
+        revenue_text: 'Not recorded',
+      },
+    });
+    expect(first.deduplicationKey).not.toBe(second.deduplicationKey);
+    await h.service.run(new Date('2026-11-27T02:29:59Z'));
+    expect(h.repository.listDailyDigestCandidates).toHaveBeenCalledTimes(1);
+  });
+
+  it('links an announcement to its durable event before completing fanout', async () => {
+    const h = setup();
+    h.repository.listPendingAnnouncements.mockResolvedValue([
+      {
+        id: 'announcement-1',
+        category: 'scheduled_maintenance',
+        title: 'Maintenance',
+        message: 'Service notice',
+      },
+    ]);
+    h.repository.listOptedInAnnouncementRecipients.mockResolvedValue([
+      {
+        id: 'recipient-1',
+        clinicId: 'clinic-1',
+        clinicName: 'Clinic One',
+        recipientType: 'user',
+        recipientId: 'doctor-1',
+        userId: 'doctor-1',
+        patientId: null,
+        phone: '9876543210',
+        role: 'doctor',
+      },
+    ]);
+    const result = await h.service.run(now);
+    expect(h.outbox.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateKey: 'whatsapp.major_update',
+        recipientType: 'doctor',
+        payload: expect.objectContaining({
+          announcement_id: 'announcement-1',
+          recipient_user_id: 'doctor-1',
+          announcement_category: 'scheduled_maintenance',
+          clinic_name: 'Clinic One',
+        }),
+      }),
+    );
+    expect(h.repository.linkAnnouncementRecipient).toHaveBeenCalledWith('recipient-1', 'event-1');
+    expect(h.repository.markAnnouncementCompleted).toHaveBeenCalledWith('announcement-1');
+    expect(result.announcementsQueued).toBe(1);
+  });
+
+  it('leaves unsaved fanout retryable while recovering existing outbox events', async () => {
+    const h = setup();
+    h.repository.listPendingAnnouncements.mockResolvedValue([
+      { id: 'announcement-1', category: 'app_release', title: 'Release', message: 'Notice' },
+    ]);
+    h.repository.listOptedInAnnouncementRecipients.mockResolvedValue([
+      {
+        id: 'recipient-1',
+        clinicId: 'clinic-1',
+        recipientType: 'user',
+        recipientId: 'admin-1',
+        userId: 'admin-1',
+        patientId: null,
+        phone: '9876543210',
+        role: 'clinic_admin',
+      },
+    ]);
+    h.outbox.enqueue.mockRejectedValueOnce(new Error('Database unavailable'));
+    await expect(h.service.run(now)).rejects.toThrow(
+      'Some scheduled notifications could not be prepared',
+    );
+    expect(h.repository.linkAnnouncementRecipient).not.toHaveBeenCalled();
+    expect(h.repository.markAnnouncementCompleted).not.toHaveBeenCalled();
+    expect(h.outbox.recoverPending).toHaveBeenCalledWith(100);
+    await expect(h.service.run(now)).resolves.toMatchObject({ announcementsQueued: 1 });
+  });
+
+  it('runs the same scheduler each minute in a worker and stops on shutdown', async () => {
+    vi.useFakeTimers();
+    const h = setup();
+    const run = vi.spyOn(h.service, 'run').mockResolvedValue({
+      skipped: true,
+      remindersQueued: 0,
+      digestsQueued: 0,
+      announcementsQueued: 0,
+    });
+    h.service.startWorker();
+    h.service.startWorker();
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(2);
+    h.service.onModuleDestroy();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects invalid cron credentials before scheduling anything', async () => {
+    const run = vi.fn().mockResolvedValue({ remindersQueued: 1 });
+    const controller = new NotificationSchedulerController({
+      run,
+    } as unknown as NotificationSchedulerService);
+    vi.stubEnv('CRON_SECRET', 'scheduler-test-secret');
+    for (const credential of [undefined, '', 'Bearer wrong', 'scheduler-test-secret'])
+      expect(() => controller.run(credential)).toThrow('A valid cron secret is required');
+    expect(run).not.toHaveBeenCalled();
+    await expect(controller.run('Bearer scheduler-test-secret')).resolves.toEqual({
+      remindersQueued: 1,
+    });
+    vi.stubEnv('CRON_SECRET', '');
+    expect(() => controller.run('Bearer ')).toThrow('A valid cron secret is required');
+  });
+});

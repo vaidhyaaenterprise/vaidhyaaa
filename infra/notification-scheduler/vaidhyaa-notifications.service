@@ -1,0 +1,16 @@
+[Unit]
+Description=Prepare and recover Vaidhyaa WhatsApp notifications
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/vaidhyaa-notifications.env
+# Install the repository script at this path; Node.js 20 or newer is required.
+ExecStart=/usr/bin/node /opt/vaidhyaa/run-notification-scheduler.mjs
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

@@ -1,42 +1,19 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { NotificationSettings } from './NotificationSettings';
-
-vi.mock('@/components/auth/AuthProvider', () => ({
-  useAuth: () => ({ effectiveRole: 'admin' }),
-}));
 
 afterEach(cleanup);
 
-describe('NotificationSettings', () => {
-  it('omits pending channel and test controls while saving the remaining setting', async () => {
-    const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
-
-    render(
-      <NotificationSettings
-        settings={{ notifyStaffOnPendingAppointment: true }}
-        notificationEvents={[]}
-        onUpdateSettings={onUpdateSettings}
-      />,
-    );
-
-    expect(screen.queryByText('Pending notification channel')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Test notification' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Test notification' })).not.toBeInTheDocument();
-
-    fireEvent.click(
-      screen.getByRole('checkbox', { name: 'Notify staff on pending appointment' }),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => {
-      expect(onUpdateSettings).toHaveBeenCalledWith({
-        notifyStaffOnPendingAppointment: false,
-      });
-    });
+describe('notification matrix in clinic settings', () => {
+  it('shows exactly eight notification rows without obsolete switches or confirmation-only claims', () => {
+    render(<NotificationSettings />);
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(9);
+    expect(screen.getByText('24 hours and 1 hour before the appointment')).toBeInTheDocument();
+    expect(screen.getByText('Daily digest · 08:00 IST')).toBeInTheDocument();
+    expect(screen.getByText('Opted-in portal users')).toBeInTheDocument();
+    expect(screen.getByText(/Email verification stays enabled/)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/only after appointment confirmation/)).not.toBeInTheDocument();
   });
 });

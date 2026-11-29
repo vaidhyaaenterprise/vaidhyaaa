@@ -177,7 +177,46 @@ async function settleResponsiveLayout(page: Page) {
   );
 }
 
-test('doctor analytics cards remain contained at desktop breakpoints', async ({ page }) => {
+async function expectAlignedSummaryCards(page: Page) {
+  const grid = page.getByTestId('doctor-analytics-stats');
+  await expect(grid).toBeVisible();
+  const cards = await grid.evaluate((element) =>
+    Array.from(element.children).map((card) => {
+      const rect = card.getBoundingClientRect();
+      const paragraphs = card.querySelectorAll(':scope > p');
+      return {
+        top: rect.top,
+        height: rect.height,
+        headingTop: paragraphs[0]?.getBoundingClientRect().top ?? Number.NaN,
+        valueTop: paragraphs[1]?.getBoundingClientRect().top ?? Number.NaN,
+        helperTop: paragraphs[2]?.getBoundingClientRect().top ?? Number.NaN,
+        clientWidth: card.clientWidth,
+        scrollWidth: card.scrollWidth,
+        clientHeight: card.clientHeight,
+        scrollHeight: card.scrollHeight,
+      };
+    }),
+  );
+  expect(cards).toHaveLength(5);
+  expect(
+    Math.max(...cards.map((card) => card.height)) - Math.min(...cards.map((card) => card.height)),
+  ).toBeLessThanOrEqual(1);
+  const rows = new Map<number, typeof cards>();
+  for (const card of cards) {
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+    expect(card.scrollHeight).toBeLessThanOrEqual(card.clientHeight + 1);
+    const top = [...rows.keys()].find((value) => Math.abs(value - card.top) <= 1) ?? card.top;
+    rows.set(top, [...(rows.get(top) ?? []), card]);
+  }
+  for (const row of rows.values()) {
+    for (const field of ['headingTop', 'valueTop', 'helperTop'] as const) {
+      const positions = row.map((card) => card[field]);
+      expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(1);
+    }
+  }
+}
+
+test('doctor analytics cards remain contained at desktop breakpoints', async ({ page }, info) => {
   await mockDoctorPortalApi(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/doctor/analytics');
@@ -220,6 +259,13 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
   for (const width of [1024, 1280, 1440, 1536, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     await settleResponsiveLayout(page);
+    await expectAlignedSummaryCards(page);
+    if (width === 1440) {
+      await page.mouse.move(0, 0);
+      await page
+        .getByTestId('doctor-analytics-stats')
+        .screenshot({ path: info.outputPath('doctor-summary-1440.png') });
+    }
 
     const measurements = await page.evaluate(() => {
       const main = document.querySelector('main');
@@ -260,10 +306,17 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
   }
 });
 
-test('analytics count labels and tooltips remain usable on a mobile viewport', async ({ page }) => {
+test('analytics count labels and tooltips remain usable on a mobile viewport', async ({
+  page,
+}, info) => {
   await mockDoctorPortalApi(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/doctor/analytics');
+  await settleResponsiveLayout(page);
+  await expectAlignedSummaryCards(page);
+  await page
+    .getByTestId('doctor-analytics-stats')
+    .screenshot({ path: info.outputPath('doctor-summary-390.png') });
 
   const trendChart = page.getByTestId('confirmed-trend-chart');
   await expect(trendChart).toBeVisible();

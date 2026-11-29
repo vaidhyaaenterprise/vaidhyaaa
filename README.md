@@ -79,7 +79,7 @@ The doctor appointment dashboard reads confirmed/visited appointments for its se
 
 Tests are the only supported local-database workflow. Set `NODE_ENV=test`/`APP_ENV=local` and use `TEST_DATABASE_URL` for the test Postgres container.
 
-## Verification, password-reset, and clinic update email
+## Verification and password-reset email
 
 Email delivery selects the Brevo transactional HTTP API when `BREVO_API_KEY` is configured, then a complete SMTP configuration, then Resend. Provider selection happens at startup. Brevo uses the existing `EMAIL_PROVIDER_TIMEOUT_MS` setting (default 10 seconds).
 
@@ -97,9 +97,45 @@ Use a Brevo **API key** for HTTP delivery. Brevo SMTP uses its own SMTP key in `
 
 If email fails, inspect the response's `error.details.reason` and the API log for its request ID. Email failures distinguish missing provider/sender configuration, rejected credentials or sender, rate limits, and uncertain delivery such as timeouts. Only fixed messages and allowlisted diagnostic fields reach the browser; credentials, verification codes, recipient addresses, and raw provider responses are excluded. Configuration, authentication, sender, and request rejections invalidate the unsent code so the caller can retry after correcting the cause. Provider rate limits retain the resend cooldown to avoid repeated requests while sending is throttled. When delivery is uncertain, the code and cooldown remain valid because the email may still arrive.
 
-Successful changes to clinic details/settings, doctor details, user access, schedules, holidays, booking rules, and doctor service assignments/fees enqueue a transactional update email **only to active clinic administrators with a saved email address in that clinic**, including changes made by a doctor. Reads, previews, sign-ins, and clinical notes do not generate these emails. Messages contain the clinic, actor, change category, and time; passwords, verification codes, and clinical payloads are excluded. An email failure does not turn a completed save into a failed save.
+Email verification continues through Brevo. Password-reset codes also use WhatsApp when enabled and a phone is saved. Routine portal/settings edits no longer trigger update announcements; the WhatsApp matrix below governs notifications.
 
-Update emails use the existing durable notification outbox and record the real provider message ID. Retries reuse the notification event's provider identity; separate updates remain separate messages. Inline jobs register with Vercel's request-lifetime hook so delivery can finish after the response. A later enqueue also recovers pending events. Keep the persistent worker running for continuous recovery after process restarts: it polls pending notifications every five seconds and releases abandoned processing leases after two minutes. Provider/queue failures remain available for retry; they are never replaced with a mock email delivery receipt. No additional database migration is required for the email integration.
+## WhatsApp notifications (Evolution API 2.3.8)
+
+Apply `packages/db/migrations/029_whatsapp_notifications.sql` before deploying the API. It preserves notification history and adds delivery leases/receipts, opt-in preferences, announcement audiences, and user-bound OTP purposes. Keep these variables on the API/worker only:
+
+```dotenv
+EVOLUTION_ENABLED=true
+EVOLUTION_API_URL=http://your-evolution-server:8080
+EVOLUTION_API_KEY=<server-api-key>
+EVOLUTION_INSTANCE=vaidhyaa
+WHATSAPP_DEFAULT_COUNTRY_CODE=91
+EVOLUTION_TIMEOUT_MS=10000
+EVOLUTION_WEBHOOK_SECRET=<separate-random-secret-at-least-16-characters>
+CRON_SECRET=<random-scheduler-secret>
+```
+
+The connected instance sends text through `POST /message/sendText/{instance}` with the `apikey` header. The only supported notifications are:
+
+| Trigger                                    | Recipients                                     | Details                                                                  |
+| ------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------ |
+| Login, phone verification, password reset  | User                                           | OTP; existing email verification remains enabled                         |
+| Booking created                            | Patient, assigned doctor, active clinic admins | Doctor, date/time, clinic, booking ID; admin gets patient/doctor summary |
+| Appointment actually rescheduled/cancelled | Patient, assigned doctor, active clinic admins | Updated booking and action reason (or “Not provided”)                    |
+| 24-hour and 1-hour reminder                | Patient                                        | Current confirmed appointment only                                       |
+| Daily digest, 08:00 IST                    | Active clinic admins                           | Previous IST day's bookings/cancellations, pending approvals, revenue    |
+| Explicit app announcement                  | Opted-in active portal users                   | Release, feature, policy/T&C, maintenance, downtime                      |
+
+There is no payment ledger, so digest revenue reads **Not recorded**. Patients receive their own appointment notifications; app announcements target opted-in admins/doctors. Reads, visited/no-show changes, settings edits, and temporary queue skips do not send extra WhatsApp messages. Missing/invalid recipient numbers are skipped; there are no invented destinations. Admins/doctors can verify their WhatsApp phone and opt into app updates in their portal settings. Platform admins publish announcements at `/internal/platform/announcements`.
+
+**Scheduling must run continuously.** Start the built API worker (`pnpm --filter @vaidya/api worker`) with the same database/provider environment, or call `GET /internal/jobs/notifications` every minute with `Authorization: Bearer <CRON_SECRET>`. The worker scans schedules every minute and recovers persisted delivery jobs every five seconds. Reminders allow five minutes of scheduling delay, then expire instead of sending a misleading late reminder. Concurrent runs use database deduplication and delivery leases.
+
+The checked-in Vercel cron is a daily digest/recovery fallback at `02:30 UTC` (08:00 IST). **It does not provide minute-level reminders on its own.** Vercel Hobby allows daily crons with hourly precision; a minute cron requires an eligible plan. Use the worker or an external minute timer for reminders and the 08:00 digest. See [Vercel cron limits](https://vercel.com/docs/cron-jobs/usage-and-pricing).
+
+For a Linux scheduler, install `scripts/run-notification-scheduler.mjs` at `/opt/vaidhyaa/run-notification-scheduler.mjs`, copy the service/timer from `infra/notification-scheduler/` to `/etc/systemd/system/`, and create a root-readable `/etc/vaidhyaa-notifications.env` containing `NOTIFICATION_API_BASE_URL=https://your-api-deployment` and `CRON_SECRET` matching the API. Use the API origin, or include `/api/backend` when using the web proxy. Enable with `systemctl daemon-reload` and `systemctl enable --now vaidhyaa-notifications.timer`. These files are deployment artifacts; local tests do not install or activate a timer.
+
+Configure the Evolution instance webhook for `MESSAGES_UPDATE`, `webhookByEvents=false`, callback `https://your-api-deployment/v1/webhooks/evolution`, and header `x-evolution-webhook-secret` matching `EVOLUTION_WEBHOOK_SECRET`. Without a separate webhook secret the API key is accepted as the configured fallback. The callback checks the instance and stores only message ID/status; it sends no automatic replies.
+
+Outbox `sent` means the provider accepted the message; delivered/read receipts are tracked separately. Timeouts, ambiguous provider failures, and abandoned WhatsApp leases become `uncertain` and are **not automatically resent**, because Evolution cannot guarantee an idempotent resend. Inspect the provider before resolving an uncertain delivery. Definite rejections remain safely retryable. OTPs are generated in memory, stored only as hashes, and never placed in the notification outbox. Live delivery still requires the instance to be connected and recipients to have WhatsApp.
 
 ## Quick start
 

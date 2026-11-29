@@ -12,7 +12,7 @@ import { AppError } from '@vaidya/shared';
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
-import { NotificationOutboxService } from '../notification/notification-outbox.service';
+import { AppointmentWhatsAppService } from '../notification/appointment-whatsapp.service';
 
 @Injectable()
 export class AppointmentLifecycleService {
@@ -21,7 +21,7 @@ export class AppointmentLifecycleService {
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
-    @Inject(NotificationOutboxService) private readonly notificationOutbox: NotificationOutboxService,
+    @Inject(AppointmentWhatsAppService) private readonly whatsapp: AppointmentWhatsAppService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -31,7 +31,7 @@ export class AppointmentLifecycleService {
     appointmentId: string;
     actorUserId?: string;
   }) {
-    const { appointment, updated } = await this.dbService.withTransaction(async (tx) => {
+    const updated = await this.dbService.withTransaction(async (tx) => {
       const [appointment] = await this.repos.appointmentLifecycle.findAppointmentByIdForUpdate(
         input.clinicId,
         input.appointmentId,
@@ -42,10 +42,14 @@ export class AppointmentLifecycleService {
       }
 
       if (appointment.status !== 'pending_confirmation') {
-        throw new AppError('APPOINTMENT_NOT_CONFIRMABLE', 'Only pending appointments can be confirmed.', {
-          appointment_id: appointment.id,
-          status: appointment.status,
-        });
+        throw new AppError(
+          'APPOINTMENT_NOT_CONFIRMABLE',
+          'Only pending appointments can be confirmed.',
+          {
+            appointment_id: appointment.id,
+            status: appointment.status,
+          },
+        );
       }
 
       const [updated] = await this.repos.slots.updateAppointmentStatus(
@@ -58,29 +62,21 @@ export class AppointmentLifecycleService {
         throw new AppError('INTERNAL_ERROR', 'Failed to confirm appointment.');
       }
 
-      await this.repos.appointmentLifecycle.insertAppointmentEvent({
-        clinicId: input.clinicId,
-        appointmentRequestId: appointment.id,
-        eventType: 'appointment.confirmed',
-        actorType: 'clinic_admin',
-        ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
-        newValuesJson: { status: 'confirmed' },
-        oldValuesJson: { status: appointment.status },
-      }, tx);
-
-      return { appointment, updated };
-    });
-
-    if (appointment.patientPhone) {
-      await this.notificationOutbox.notifyPatientAppointmentConfirmed({
-        clinicId: input.clinicId,
-        appointmentId: appointment.id,
-        patientPhone: appointment.patientPhone,
-        payload: {
-          appointment_start: appointment.appointmentStart,
+      await this.repos.appointmentLifecycle.insertAppointmentEvent(
+        {
+          clinicId: input.clinicId,
+          appointmentRequestId: appointment.id,
+          eventType: 'appointment.confirmed',
+          actorType: 'clinic_admin',
+          ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
+          newValuesJson: { status: 'confirmed' },
+          oldValuesJson: { status: appointment.status },
         },
-      });
-    }
+        tx,
+      );
+
+      return updated;
+    });
 
     return updated;
   }
@@ -89,6 +85,7 @@ export class AppointmentLifecycleService {
     clinicId: string;
     appointmentId: string;
     actorUserId?: string;
+    reason?: string;
   }) {
     const result = await this.dbService.withTransaction(async (tx) => {
       const [appointment] = await this.repos.appointmentLifecycle.findAppointmentByIdForUpdate(
@@ -144,16 +141,14 @@ export class AppointmentLifecycleService {
         tx,
       );
 
+      await this.whatsapp.changed(input.clinicId, appointment.id, 'cancel', {
+        tx,
+        ...(input.reason ? { reason: input.reason } : {}),
+      });
       return { changed: true as const, appointment: updated };
     });
 
-    if (result.changed && result.appointment.patientPhone) {
-      await this.notificationOutbox.notifyPatientAppointmentCancelled({
-        clinicId: input.clinicId,
-        appointmentId: result.appointment.id,
-        patientPhone: result.appointment.patientPhone,
-      });
-    }
+    if (result.changed) this.whatsapp.kick();
 
     return result.appointment;
   }
@@ -164,6 +159,7 @@ export class AppointmentLifecycleService {
     newSlotId: string;
     actorUserId?: string;
     reservationSessionId?: string;
+    reason?: string;
   }) {
     const result = await this.dbService.withSlotForUpdate(
       input.clinicId,
@@ -316,21 +312,16 @@ export class AppointmentLifecycleService {
           tx,
         );
 
+        await this.whatsapp.changed(input.clinicId, appointment.id, 'reschedule', {
+          tx,
+          previousStart: appointment.appointmentStart,
+          ...(input.reason ? { reason: input.reason } : {}),
+        });
         return { changed: true as const, appointment: updated };
       },
     );
 
-    if (result.changed && result.appointment.patientPhone) {
-      await this.notificationOutbox.notifyPatientAppointmentRescheduled({
-        clinicId: input.clinicId,
-        appointmentId: result.appointment.id,
-        patientPhone: result.appointment.patientPhone,
-        payload: {
-          appointment_start: result.appointment.appointmentStart,
-          appointment_end: result.appointment.appointmentEnd,
-        },
-      });
-    }
+    if (result.changed) this.whatsapp.kick();
 
     return result.appointment;
   }

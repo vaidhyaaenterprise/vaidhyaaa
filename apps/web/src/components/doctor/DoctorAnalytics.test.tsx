@@ -145,19 +145,15 @@ describe('DoctorAnalytics', () => {
 
     const totalCard = (await screen.findByText('Confirmed This Month')).parentElement!;
     expect(within(totalCard).getByText('42')).toBeInTheDocument();
-    expect(
-      within(totalCard).getByText(
-        'confirmed appointments, including completed and no-show outcomes',
-      ),
-    ).toBeInTheDocument();
+    expect(within(totalCard).getByText('Includes visits and no-shows')).toBeInTheDocument();
     expect(within(totalCard).queryByText(/currently confirmed/i)).not.toBeInTheDocument();
     const newlyConfirmedCard = screen.getAllByText('Newly Confirmed')[0]!.parentElement!;
     expect(within(newlyConfirmedCard).getByText('17')).toBeInTheDocument();
-    const followUpCard = screen.getAllByText('Follow-up Appointments')[0]!.parentElement!;
+    const followUpCard = screen.getByText('Follow-ups').parentElement!;
     expect(within(followUpCard).getByText('25')).toBeInTheDocument();
     const visitedKpi = screen.getByText('Visited This Month').parentElement!;
     expect(within(visitedKpi).getByText('11')).toBeInTheDocument();
-    expect(screen.getAllByText('Avg Confirmed / Day')[0]).toBeInTheDocument();
+    expect(screen.getByText('Daily Average')).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'Confirmed Appointment Trend' }),
     ).toBeInTheDocument();

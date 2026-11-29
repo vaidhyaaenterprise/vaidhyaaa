@@ -25,6 +25,10 @@ type ApiNotificationRow = {
   attempt_count: number;
   last_error: string | null;
   created_at: string;
+  provider_message_id?: string | null;
+  provider_status?: string | null;
+  provider_updated_at?: string | null;
+  payload_json?: unknown;
 };
 
 const STATUS_CONFIG: Record<NotificationEventItem['status'], { label: string; classes: string }> = {
@@ -33,9 +37,46 @@ const STATUS_CONFIG: Record<NotificationEventItem['status'], { label: string; cl
   processing: { label: 'Processing', classes: 'bg-blue-50 text-blue-700 border-blue-300' },
   failed: { label: 'Failed', classes: 'bg-red-50 text-red-700 border-red-300' },
   cancelled: { label: 'Cancelled', classes: 'bg-slate-50 text-slate-600 border-slate-300' },
+  uncertain: { label: 'Uncertain', classes: 'bg-orange-50 text-orange-800 border-orange-300' },
 };
 
+const PROVIDER_STATUS_LABELS: Record<string, string> = {
+  accepted: 'Accepted by provider',
+  sent: 'Sent by provider',
+  delivered: 'Delivered',
+  read: 'Read',
+  failed: 'Delivery failed',
+};
+const SAFE_DETAIL_KEYS = new Set([
+  'appointment_id',
+  'appointment_start',
+  'appointment_end',
+  'clinic_name',
+  'doctor_name',
+  'booking_status',
+  'schedule_version',
+  'reminder_hours',
+  'report_date',
+  'bookings',
+  'cancellations',
+  'pending_approvals',
+  'announcement_id',
+  'announcement_category',
+]);
+function safeDetails(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([key, entry]) =>
+        SAFE_DETAIL_KEYS.has(key) &&
+        ((typeof entry === 'string' && entry.length <= 256 && !/\p{Cc}/u.test(entry)) ||
+          (typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0)),
+    ),
+  );
+}
+
 const EVENT_TYPE_OPTIONS = [
+  'appointment.created',
   'appointment.pending_confirmation',
   'appointment.confirmed',
   'appointment.cancelled',
@@ -46,6 +87,8 @@ const EVENT_TYPE_OPTIONS = [
   'staff.callback_request',
   'staff.emergency_alert',
   'patient.otp',
+  'clinic.daily_digest',
+  'app.major_update',
 ];
 
 function formatTimestamp(ts: string) {
@@ -61,9 +104,9 @@ function formatTimestamp(ts: string) {
 
 function mapNotification(row: ApiNotificationRow): NotificationEventItem {
   const status = (
-    ['pending', 'processing', 'sent', 'failed', 'cancelled'].includes(row.status)
+    ['pending', 'processing', 'sent', 'failed', 'cancelled', 'uncertain'].includes(row.status)
       ? row.status
-      : 'pending'
+      : 'uncertain'
   ) as NotificationEventItem['status'];
 
   return {
@@ -76,8 +119,22 @@ function mapNotification(row: ApiNotificationRow): NotificationEventItem {
     status,
     attempts: row.attempt_count,
     lastError: row.last_error,
-    providerMessageId: null,
-    payload: {},
+    providerMessageId:
+      typeof row.provider_message_id === 'string' &&
+      row.provider_message_id.length <= 500 &&
+      !/\p{Cc}/u.test(row.provider_message_id)
+        ? row.provider_message_id
+        : null,
+    providerStatus:
+      row.provider_status && Object.hasOwn(PROVIDER_STATUS_LABELS, row.provider_status)
+        ? row.provider_status
+        : null,
+    providerUpdatedAt:
+      typeof row.provider_updated_at === 'string' &&
+      Number.isFinite(Date.parse(row.provider_updated_at))
+        ? row.provider_updated_at
+        : null,
+    payload: row.event_type === 'patient.otp' ? {} : safeDetails(row.payload_json),
   };
 }
 
@@ -88,9 +145,7 @@ function PayloadModal({
   payload: Record<string, unknown>;
   onClose: () => void;
 }) {
-  const masked = { ...payload };
-  if ('otp' in masked) masked.otp = '******';
-  if ('patient_phone' in masked) masked.patient_phone = '***masked***';
+  const details = safeDetails(payload);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -105,11 +160,11 @@ function PayloadModal({
           </button>
         </div>
         <pre className="overflow-auto rounded-xl bg-slate-900 p-4 text-xs text-green-400">
-          {JSON.stringify(masked, null, 2)}
+          {JSON.stringify(details, null, 2)}
         </pre>
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-xs font-bold text-amber-800">
-            Sensitive fields (otp, patient_phone) are masked.
+            Only operational details are shown. Message content and sensitive values are omitted.
           </p>
         </div>
       </div>
@@ -179,9 +234,7 @@ export function NotificationEventsList() {
     const controller = new AbortController();
     loadControllerRef.current = controller;
     const isCurrentLoad = () =>
-      mountedRef.current &&
-      !controller.signal.aborted &&
-      loadSequenceRef.current === sequence;
+      mountedRef.current && !controller.signal.aborted && loadSequenceRef.current === sequence;
 
     setLoading(true);
     setError(null);
@@ -222,7 +275,10 @@ export function NotificationEventsList() {
   if (!isPlatformAdmin) {
     return (
       <>
-        <PageHeader title="Notification events" description="Monitor notification delivery status across clinics." />
+        <PageHeader
+          title="Notification events"
+          description="Monitor notification delivery status across clinics."
+        />
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-sm text-slate-500">Access denied. Platform admin only.</p>
         </div>
@@ -233,8 +289,14 @@ export function NotificationEventsList() {
   if (loading) {
     return (
       <>
-        <PageHeader title="Notification events" description="Monitor notification delivery status across clinics." />
-        <LoadingState title="Loading notification events" description="Fetching from the platform API." />
+        <PageHeader
+          title="Notification events"
+          description="Monitor notification delivery status across clinics."
+        />
+        <LoadingState
+          title="Loading notification events"
+          description="Fetching from the platform API."
+        />
       </>
     );
   }
@@ -242,7 +304,10 @@ export function NotificationEventsList() {
   if (error) {
     return (
       <>
-        <PageHeader title="Notification events" description="Monitor notification delivery status across clinics." />
+        <PageHeader
+          title="Notification events"
+          description="Monitor notification delivery status across clinics."
+        />
         <ErrorState title="Could not load notification events" description={error}>
           <button
             type="button"
@@ -279,6 +344,7 @@ export function NotificationEventsList() {
           </p>
         )}
         <select
+          aria-label="Filter by status"
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
           className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
@@ -289,9 +355,11 @@ export function NotificationEventsList() {
           <option value="sent">Sent</option>
           <option value="failed">Failed</option>
           <option value="cancelled">Cancelled</option>
+          <option value="uncertain">Uncertain</option>
         </select>
 
         <select
+          aria-label="Filter by event type"
           value={filterEventType}
           onChange={(e) => setFilterEventType(e.target.value)}
           className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
@@ -305,6 +373,7 @@ export function NotificationEventsList() {
         </select>
 
         <select
+          aria-label="Filter by clinic"
           value={filterClinic}
           onChange={(e) => setFilterClinic(e.target.value)}
           className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
@@ -352,7 +421,7 @@ export function NotificationEventsList() {
                   Last error
                 </th>
                 <th className="whitespace-nowrap px-4 py-3 text-left text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Provider msg ID
+                  Provider delivery
                 </th>
                 <th className="whitespace-nowrap px-4 py-3 text-left text-xs font-bold uppercase tracking-wider text-slate-500">
                   Actions
@@ -387,6 +456,12 @@ export function NotificationEventsList() {
                       >
                         {statusCfg.label}
                       </span>
+                      {evt.status === 'uncertain' && (
+                        <p className="mt-2 max-w-64 whitespace-normal text-xs text-orange-800">
+                          Delivery could not be confirmed. Automatic retries are paused to avoid
+                          duplicate messages.
+                        </p>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-sm text-slate-700">
                       {evt.attempts}
@@ -395,7 +470,17 @@ export function NotificationEventsList() {
                       {evt.lastError ?? <span className="text-slate-400">—</span>}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-500">
+                      {evt.providerStatus && (
+                        <p className="mb-1 font-sans font-semibold text-slate-700">
+                          {PROVIDER_STATUS_LABELS[evt.providerStatus]}
+                        </p>
+                      )}
                       {evt.providerMessageId ?? <span className="text-slate-400">—</span>}
+                      {evt.providerUpdatedAt && (
+                        <p className="mt-1 font-sans text-slate-500">
+                          {formatTimestamp(evt.providerUpdatedAt)}
+                        </p>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
                       <div className="flex gap-1.5">
@@ -407,14 +492,16 @@ export function NotificationEventsList() {
                             Retry
                           </button>
                         )}
-                        {evt.status !== 'sent' && evt.status !== 'cancelled' && (
-                          <button
-                            onClick={() => void handleCancel(evt.id)}
-                            className="rounded-lg border border-red-300 bg-red-50 px-2 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
-                          >
-                            Cancel
-                          </button>
-                        )}
+                        {evt.status !== 'sent' &&
+                          evt.status !== 'cancelled' &&
+                          evt.status !== 'uncertain' && (
+                            <button
+                              onClick={() => void handleCancel(evt.id)}
+                              className="rounded-lg border border-red-300 bg-red-50 px-2 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
+                            >
+                              Cancel
+                            </button>
+                          )}
                         <button
                           onClick={() => setPayloadModal(evt.payload)}
                           className="rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"

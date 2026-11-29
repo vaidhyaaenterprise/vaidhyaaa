@@ -4,6 +4,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { BookingRules } from '@/components/pages/clinic-setup/BookingRules';
 import { DoctorSchedule } from '@/components/pages/clinic-setup/DoctorSchedule';
 import { HolidaySetup } from '@/components/pages/clinic-setup/HolidaySetup';
+import { PersonalNotificationPreferences } from '@/components/pages/settings/PersonalNotificationPreferences';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 
 export function DoctorSettings() {
@@ -23,6 +24,7 @@ export function DoctorSettings() {
       </div>
       {clinicId && doctorId ? (
         <>
+          <PersonalNotificationPreferences />
           <HolidaySetup />
           <DoctorSchedule />
           <BookingRules />

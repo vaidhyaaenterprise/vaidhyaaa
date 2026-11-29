@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLayoutEffect, useRef } from 'react';
 
 import { KnowledgeBasePageContent } from './KnowledgeBasePageContent';
 import {
@@ -18,9 +19,11 @@ let activeClinicId: string | null = CLINIC_ID;
 const { setupState, useSetupStatus } = vi.hoisted(() => {
   const state = {
     status: 'ready',
+    hasData: true,
     refresh: vi.fn(),
     data: {
       complete: true,
+      guidanceComplete: true,
       completedCount: 4,
       steps: ['doctors', 'hours', 'schedules', 'booking'].map((id) => ({
         id,
@@ -35,7 +38,7 @@ const { setupState, useSetupStatus } = vi.hoisted(() => {
     setupState: state,
     useSetupStatus: vi.fn((enabled: boolean) => ({
       status: enabled ? state.status : 'idle',
-      data: enabled && state.status === 'ready' ? state.data : null,
+      data: enabled && state.hasData ? state.data : null,
       error: state.status === 'error' ? 'Setup unavailable' : null,
       refresh: state.refresh,
     })),
@@ -113,8 +116,10 @@ function knowledgeRow(id: string): KnowledgeEntryApiRow {
 beforeEach(() => {
   useSetupStatus.mockClear();
   setupState.status = 'ready';
+  setupState.hasData = true;
   setupState.refresh.mockClear();
   setupState.data.complete = true;
+  setupState.data.guidanceComplete = true;
   setupState.data.completedCount = 4;
   setupState.data.steps.forEach((step) => {
     step.complete = true;
@@ -123,13 +128,11 @@ beforeEach(() => {
   mockedBulkApprove.mockReset();
   mockedFetchEntries.mockReset().mockResolvedValue([]);
   mockedFetchEmbeddingStatus.mockReset().mockResolvedValue(null);
-  mockedFetchTemplate
-    .mockReset()
-    .mockResolvedValue({
-      source: 'manual-template',
-      sections: [],
-      summary: { total: 0, completed: 0, approved: 0, pending: 0, not_applicable: 0 },
-    });
+  mockedFetchTemplate.mockReset().mockResolvedValue({
+    source: 'manual-template',
+    sections: [],
+    summary: { total: 0, completed: 0, approved: 0, pending: 0, not_applicable: 0 },
+  });
   mockedPatchKnowledgeEntry.mockReset();
   mockedSubscribe.mockReset().mockReturnValue(() => undefined);
 });
@@ -140,8 +143,173 @@ afterEach(() => {
 });
 
 describe('KnowledgeBasePageContent first use', () => {
+  it.each([
+    { status: 'loading', complete: false },
+    { status: 'idle', complete: false },
+    { status: 'loading', complete: true },
+    { status: 'idle', complete: true },
+  ])(
+    'waits for $status setup to resolve before choosing the empty state (complete=$complete)',
+    async ({ status, complete }) => {
+      setupState.status = status;
+      setupState.hasData = false;
+      const { rerender } = render(<KnowledgeBasePageContent />);
+      await waitFor(() => expect(useSetupStatus).toHaveBeenLastCalledWith(true));
+      expect(screen.getByRole('heading', { name: 'Loading knowledge base' })).toBeInTheDocument();
+      expect(
+        screen.queryByText('Give your voice assistant clinic answers'),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Set up your clinic, then add its answers'),
+      ).not.toBeInTheDocument();
+      setupState.status = 'ready';
+      setupState.hasData = true;
+      setupState.data.complete = complete;
+      setupState.data.guidanceComplete = complete;
+      setupState.data.completedCount = complete ? 4 : 0;
+      setupState.data.steps.forEach((step) => {
+        step.complete = complete;
+      });
+      rerender(<KnowledgeBasePageContent />);
+      expect(
+        await screen.findByRole('heading', {
+          name: complete
+            ? 'Give your voice assistant clinic answers'
+            : 'Set up your clinic, then add its answers',
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'Loading knowledge base' }),
+      ).not.toBeInTheDocument();
+      expect(mockedFetchEntries).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('keeps the setup guide during a background refresh and exposes retained-data failures without replacing it', async () => {
+    setupState.data.complete = false;
+    setupState.data.guidanceComplete = false;
+    setupState.data.completedCount = 0;
+    setupState.data.steps.forEach((step) => {
+      step.complete = false;
+    });
+    const { rerender } = render(<KnowledgeBasePageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Set up your clinic, then add its answers' }),
+    ).toBeInTheDocument();
+    setupState.status = 'loading';
+    rerender(<KnowledgeBasePageContent />);
+    expect(
+      screen.getByRole('heading', { name: 'Set up your clinic, then add its answers' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Give your voice assistant clinic answers')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading knowledge base')).not.toBeInTheDocument();
+    setupState.status = 'error';
+    rerender(<KnowledgeBasePageContent />);
+    expect(
+      screen.getByRole('heading', { name: 'Set up your clinic, then add its answers' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('We couldn’t check your clinic setup.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry setup check' }));
+    expect(setupState.refresh).toHaveBeenCalledOnce();
+    setupState.status = 'loading';
+    rerender(<KnowledgeBasePageContent />);
+    expect(
+      screen.getByRole('heading', { name: 'Set up your clinic, then add its answers' }),
+    ).toBeInTheDocument();
+  });
+
+  it('returns to the loading view while retrying an initial setup failure', async () => {
+    setupState.status = 'error';
+    setupState.hasData = false;
+    const { rerender } = render(<KnowledgeBasePageContent />);
+    expect(await screen.findByText('We couldn’t check your clinic setup.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Give your voice assistant clinic answers' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry setup check' }));
+    expect(setupState.refresh).toHaveBeenCalledOnce();
+    setupState.status = 'loading';
+    rerender(<KnowledgeBasePageContent />);
+    expect(screen.getByRole('heading', { name: 'Loading knowledge base' })).toBeInTheDocument();
+    expect(screen.queryByText('Give your voice assistant clinic answers')).not.toBeInTheDocument();
+    setupState.status = 'ready';
+    setupState.hasData = true;
+    setupState.data.complete = false;
+    setupState.data.guidanceComplete = false;
+    rerender(<KnowledgeBasePageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Set up your clinic, then add its answers' }),
+    ).toBeInTheDocument();
+  });
+
+  it('preserves an open answer draft while a setup retry has no retained snapshot', async () => {
+    setupState.status = 'error';
+    setupState.hasData = false;
+    const row = knowledgeRow('draft-question');
+    mockedFetchTemplate.mockResolvedValue({
+      source: 'manual-template',
+      sections: [
+        {
+          key: 'custom',
+          title: 'Custom Q&A',
+          questions: [
+            {
+              ...row,
+              section_key: 'custom',
+              exists: true,
+              service_name_required: false,
+              ui_status: 'draft',
+            },
+          ],
+        },
+      ],
+      summary: { total: 1, completed: 1, approved: 0, pending: 1, not_applicable: 0 },
+    });
+    const { rerender } = render(<KnowledgeBasePageContent />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage Knowledge Q&A' }));
+    const answer = await screen.findByDisplayValue(row.answer);
+    fireEvent.change(answer, { target: { value: 'Unsaved answer draft' } });
+    setupState.status = 'loading';
+    rerender(<KnowledgeBasePageContent />);
+    expect(screen.getByDisplayValue('Unsaved answer draft')).toBe(answer);
+    expect(screen.getByRole('heading', { name: 'Manual Knowledge Template' })).toBeInTheDocument();
+    expect(mockedFetchTemplate).toHaveBeenCalledOnce();
+    setupState.status = 'ready';
+    setupState.hasData = true;
+    rerender(<KnowledgeBasePageContent />);
+    expect(screen.getByDisplayValue('Unsaved answer draft')).toBe(answer);
+    expect(mockedFetchTemplate).toHaveBeenCalledOnce();
+  });
+
+  it('never paints the previous clinic’s answers while a new clinic starts loading', async () => {
+    const row = knowledgeRow('previous-clinic');
+    const nextClinic = deferred<KnowledgeEntryApiRow[]>();
+    mockedFetchEntries.mockResolvedValueOnce([row]).mockReturnValueOnce(nextClinic.promise);
+    const firstCommits: string[] = [];
+    function ObserveFirstCommit() {
+      const root = useRef<HTMLDivElement>(null);
+      useLayoutEffect(() => {
+        if (activeClinicId === OTHER_CLINIC_ID) firstCommits.push(root.current?.textContent ?? '');
+      });
+      return (
+        <div ref={root}>
+          <KnowledgeBasePageContent />
+        </div>
+      );
+    }
+    const { rerender } = render(<ObserveFirstCommit />);
+    expect(await screen.findByText(row.question)).toBeInTheDocument();
+    activeClinicId = OTHER_CLINIC_ID;
+    rerender(<ObserveFirstCommit />);
+    expect(firstCommits.length).toBeGreaterThan(0);
+    expect(firstCommits.every((text) => !text.includes(row.question))).toBe(true);
+    expect(screen.getByRole('heading', { name: 'Loading knowledge base' })).toBeInTheDocument();
+    expect(screen.queryByText(row.question)).not.toBeInTheDocument();
+  });
+
   it('guides an empty clinic to its missing setup step without hiding knowledge management', async () => {
     setupState.data.complete = false;
+    setupState.data.guidanceComplete = false;
     setupState.data.completedCount = 0;
     setupState.data.steps.forEach((step) => {
       step.complete = false;
@@ -202,6 +370,7 @@ describe('KnowledgeBasePageContent first use', () => {
 
   it('uses a neutral empty state and retry when setup checking fails', async () => {
     setupState.status = 'error';
+    setupState.hasData = false;
     render(<KnowledgeBasePageContent />);
     expect(await screen.findByText('We couldn’t check your clinic setup.')).toBeInTheDocument();
     expect(screen.queryByText('Set up your clinic, then add its answers')).not.toBeInTheDocument();

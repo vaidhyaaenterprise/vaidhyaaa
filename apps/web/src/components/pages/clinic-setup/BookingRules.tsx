@@ -19,7 +19,6 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { previewBookingRuleChange } from '@/lib/api/clinic-subscription';
 import { conflictsFromApiError, formatScheduleConflicts } from '@/lib/api/conflict-helpers';
-import { fetchClinicSettings, patchClinicSettings } from '@/lib/api/clinic-settings';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
 import { notifyClinicSetupUpdated } from './clinicSetupEvents';
@@ -32,7 +31,6 @@ type DoctorScopedBookingRules = {
   slotDurationMinutes: number;
   capacityPerSlot: number;
   effectiveFrom: string | null;
-  allowDoctorServiceEdit: boolean;
 };
 
 type ConflictModalState = {
@@ -55,7 +53,6 @@ function toScopedRules(
   row: BookingRuleApiRow,
   ruleIds: string[],
   doctorName: string,
-  allowDoctorServiceEdit: boolean,
 ): DoctorScopedBookingRules {
   return {
     ruleIds,
@@ -64,7 +61,6 @@ function toScopedRules(
     slotDurationMinutes: row.slot_duration_minutes,
     capacityPerSlot: row.capacity_per_slot,
     effectiveFrom: row.effective_from ?? null,
-    allowDoctorServiceEdit,
   };
 }
 
@@ -130,7 +126,6 @@ export function BookingRules() {
   const [notice, setNotice] = useState<string | null>(null);
   const [doctorRows, setDoctorRows] = useState<DoctorApiRow[]>([]);
   const [ruleRows, setRuleRows] = useState<BookingRuleApiRow[]>([]);
-  const [allowDoctorServiceEdit, setAllowDoctorServiceEdit] = useState(false);
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
   const [rules, setRules] = useState<DoctorScopedBookingRules | null>(null);
   const [tempRules, setTempRules] = useState<EditableBookingRules | null>(null);
@@ -208,7 +203,6 @@ export function BookingRules() {
       if (request.isCurrent()) {
         setRuleRows([]);
         setDoctorRows([]);
-        setAllowDoctorServiceEdit(false);
         setLoading(false);
       }
       return;
@@ -218,12 +212,8 @@ export function BookingRules() {
     setError(null);
 
     try {
-      const settingsRequest = isAdmin
-        ? fetchClinicSettings(clinicId, request.signal)
-        : Promise.resolve(null);
-      const [bookingRules, settings, doctors] = await Promise.all([
+      const [bookingRules, doctors] = await Promise.all([
         fetchBookingRules(clinicId, request.signal),
-        settingsRequest,
         fetchDoctors(clinicId, request.signal),
       ]);
       if (!request.isCurrent()) {
@@ -231,7 +221,6 @@ export function BookingRules() {
       }
 
       setRuleRows(bookingRules.filter((row) => isAdmin || row.doctor_id === myDoctorId));
-      setAllowDoctorServiceEdit(settings?.allow_doctor_service_edit ?? false);
       setDoctorRows(doctors.filter((row) => isAdmin || row.id === myDoctorId));
     } catch (err) {
       if (!request.isCurrent() || isAbortError(err)) {
@@ -298,7 +287,6 @@ export function BookingRules() {
       row,
       rows.map((rule) => rule.id),
       doctorNameById.get(preferredDoctorId) ?? '',
-      allowDoctorServiceEdit,
     );
 
     setRules(scoped);
@@ -312,7 +300,6 @@ export function BookingRules() {
     myDoctorId,
     rulesByDoctor,
     doctorNameById,
-    allowDoctorServiceEdit,
     isEditing,
   ]);
 
@@ -362,19 +349,6 @@ export function BookingRules() {
           return updated ? { ...row, ...updated } : row;
         }),
       );
-    }
-
-    if (isAdmin && tempRules.allowDoctorServiceEdit !== rules.allowDoctorServiceEdit) {
-      if (!isActive()) {
-        return;
-      }
-      await patchClinicSettings(clinicId, {
-        allow_doctor_service_edit: tempRules.allowDoctorServiceEdit,
-      });
-      if (!isActive()) {
-        return;
-      }
-      setAllowDoctorServiceEdit(tempRules.allowDoctorServiceEdit);
     }
 
     if (!isActive()) {
@@ -620,16 +594,6 @@ export function BookingRules() {
                 {rules.effectiveFrom ?? 'Today'}
               </span>
             </div>
-            {isAdmin && (
-              <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                <span className="text-sm font-semibold text-slate-600">Doctor service edit</span>
-                <span
-                  className={`min-w-0 break-words text-sm font-bold sm:text-right ${rules.allowDoctorServiceEdit ? 'text-green-600' : 'text-slate-500'}`}
-                >
-                  {rules.allowDoctorServiceEdit ? 'Enabled' : 'Disabled'}
-                </span>
-              </div>
-            )}
           </div>
         ) : (
           <div className="space-y-4">
@@ -682,26 +646,6 @@ export function BookingRules() {
                   className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                 />
               </div>
-              {isAdmin && (
-                <div className="flex items-center gap-3 pt-6">
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={tempRules.allowDoctorServiceEdit}
-                      onChange={(event) =>
-                        setTempRules({
-                          ...tempRules,
-                          allowDoctorServiceEdit: event.target.checked,
-                        })
-                      }
-                      className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
-                    />
-                    <span className="text-sm font-semibold text-slate-900">
-                      Allow doctor service edit
-                    </span>
-                  </label>
-                </div>
-              )}
             </div>
 
             <div className="flex gap-2">

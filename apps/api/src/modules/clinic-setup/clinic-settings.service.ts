@@ -31,6 +31,21 @@ export type AgentReadinessResult = {
   missing: string[];
 };
 
+type OnboardingChecklist = Awaited<
+  ReturnType<Repositories['clinics']['findOnboardingChecklist']>
+>[number];
+
+function completedClinicSetupOnce(checklist: OnboardingChecklist | undefined): boolean {
+  return Boolean(
+    checklist?.clinicHoursDone &&
+    checklist.doctorsDone &&
+    checklist.servicesDone &&
+    checklist.doctorServiceMappingDone &&
+    checklist.doctorSchedulesDone &&
+    checklist.bookingRulesDone,
+  );
+}
+
 @Injectable()
 export class ClinicSettingsService {
   private readonly repos: Repositories;
@@ -58,6 +73,34 @@ export class ClinicSettingsService {
       throw new AppError('NOT_FOUND', 'Clinic not found.', { clinic_id: clinicId });
     }
     return profile;
+  }
+
+  async getSetupGuide(clinicId: string) {
+    await this.dbService.findClinicById(clinicId);
+    const [checklist] = await this.repos.clinics.findOnboardingChecklist(clinicId);
+    return { completedOnce: completedClinicSetupOnce(checklist) };
+  }
+
+  async completeSetupGuide(clinicId: string, actorUserId: string) {
+    await this.dbService.findClinicById(clinicId);
+    const result = await this.repos.clinics.completeClinicSetupGuide(clinicId);
+    if (!result.checklist || !completedClinicSetupOnce(result.checklist)) {
+      throw new AppError('INTERNAL_ERROR', 'Failed to save clinic setup completion.');
+    }
+    if (result.completedNow) {
+      await this.dbService.insertAuditLog({
+        clinicId,
+        actorUserId,
+        actorType: 'clinic_admin',
+        eventType: 'clinic.setup_guide.completed',
+        entityType: 'clinic_onboarding_checklist',
+        entityId: clinicId,
+        oldValues: { completed_once: false },
+        newValues: { completed_once: true },
+        source: 'clinic_setup',
+      });
+    }
+    return { completedOnce: true };
   }
 
   async patchClinicProfile(clinicId: string, patch: ClinicProfilePatchInput, actorUserId: string) {

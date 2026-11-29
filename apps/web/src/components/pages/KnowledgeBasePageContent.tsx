@@ -115,6 +115,13 @@ export function KnowledgeBasePageContent() {
     loadedEntries.count === 0,
   );
   const clinicSetup = useClinicSetupStatus(isKnowledgeEmpty);
+  const awaitingSetup =
+    isKnowledgeEmpty &&
+    !clinicSetup.data &&
+    (clinicSetup.status === 'loading' || clinicSetup.status === 'idle');
+  const awaitingKnowledgeContext = Boolean(
+    clinicId && !error && loadedEntries?.clinicId !== clinicId,
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -293,6 +300,23 @@ export function KnowledgeBasePageContent() {
     [],
   );
 
+  // Keep this keyed editor mounted across setup checks so a retry cannot
+  // discard an answer draft that is already open.
+  const manualKnowledgeForm = (
+    <ManualQAForm
+      key={`manual-knowledge-form:${clinicId ?? 'none'}`}
+      isOpen={isManualFormOpen && loadedEntries?.clinicId === clinicId}
+      onClose={() => setIsManualFormOpen(false)}
+      categories={KNOWLEDGE_CATEGORIES}
+      onSaved={() => {
+        const targetClinicId = clinicId;
+        if (isActiveKnowledgeContext(targetClinicId)) {
+          void loadEntries(false);
+        }
+      }}
+    />
+  );
+
   if (!isAdmin) {
     return (
       <>
@@ -307,7 +331,7 @@ export function KnowledgeBasePageContent() {
     );
   }
 
-  if (loading) {
+  if (loading || awaitingSetup || awaitingKnowledgeContext) {
     return (
       <>
         <PageHeader
@@ -318,6 +342,7 @@ export function KnowledgeBasePageContent() {
           title="Loading knowledge base"
           description="Getting your clinic answers ready."
         />
+        {manualKnowledgeForm}
       </>
     );
   }
@@ -593,8 +618,21 @@ export function KnowledgeBasePageContent() {
         </div>
       )}
 
+      {isKnowledgeEmpty && clinicSetup.status === 'error' ? (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <p role="alert">We couldn’t check your clinic setup.</p>
+          <button
+            type="button"
+            onClick={clinicSetup.refresh}
+            className="mt-2 font-bold underline underline-offset-4"
+          >
+            Retry setup check
+          </button>
+        </div>
+      ) : null}
+
       {isKnowledgeEmpty ? (
-        clinicSetup.status === 'ready' && clinicSetup.data && !clinicSetup.data.complete ? (
+        clinicSetup.data && !clinicSetup.data.guidanceComplete ? (
           <ClinicGettingStarted
             data={clinicSetup.data}
             title="Set up your clinic, then add its answers"
@@ -614,22 +652,6 @@ export function KnowledgeBasePageContent() {
             >
               Add your first answers
             </button>
-            {clinicSetup.status === 'error' ? (
-              <div className="mt-4 text-sm text-slate-600">
-                <p role="alert">We couldn’t check your clinic setup.</p>
-                <button
-                  type="button"
-                  onClick={clinicSetup.refresh}
-                  className="mt-2 font-bold text-teal-700 underline"
-                >
-                  Retry setup check
-                </button>
-              </div>
-            ) : clinicSetup.status === 'loading' || clinicSetup.status === 'idle' ? (
-              <p role="status" className="mt-4 text-sm text-slate-500">
-                Checking your clinic setup…
-              </p>
-            ) : null}
           </WorkspaceEmptyState>
         )
       ) : (
@@ -651,17 +673,7 @@ export function KnowledgeBasePageContent() {
         </div>
       )}
 
-      <ManualQAForm
-        isOpen={isManualFormOpen}
-        onClose={() => setIsManualFormOpen(false)}
-        categories={KNOWLEDGE_CATEGORIES}
-        onSaved={() => {
-          const targetClinicId = clinicId;
-          if (isActiveKnowledgeContext(targetClinicId)) {
-            void loadEntries(false);
-          }
-        }}
-      />
+      {manualKnowledgeForm}
     </>
   );
 }

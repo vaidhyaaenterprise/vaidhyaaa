@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
+import * as background from '../src/common/jobs/background-work';
 
 function event(overrides: Record<string, unknown> = {}) {
   return {
@@ -21,11 +22,27 @@ function event(overrides: Record<string, unknown> = {}) {
 function setup(rows: ReturnType<typeof event>[]) {
   const service = Object.create(NotificationOutboxService.prototype) as NotificationOutboxService;
   const releaseStaleProcessing = vi.fn().mockResolvedValue([]);
+  const releaseStaleWhatsAppProcessing = vi.fn().mockResolvedValue([]);
   const listPendingDue = vi.fn().mockResolvedValue(rows);
   const enqueue = vi.fn().mockResolvedValue('queue-job-id');
-  Reflect.set(service, 'repos', { notification: { releaseStaleProcessing, listPendingDue } });
+  const markCancelled = vi.fn().mockResolvedValue({ status: 'cancelled' });
+  Reflect.set(service, 'repos', {
+    notification: {
+      releaseStaleProcessing,
+      releaseStaleWhatsAppProcessing,
+      listPendingDue,
+      markCancelled,
+    },
+  });
   Reflect.set(service, 'queueService', { enqueue });
-  return { service, releaseStaleProcessing, listPendingDue, enqueue };
+  return {
+    service,
+    releaseStaleProcessing,
+    releaseStaleWhatsAppProcessing,
+    listPendingDue,
+    enqueue,
+    markCancelled,
+  };
 }
 
 describe('persisted notification recovery', () => {
@@ -70,5 +87,73 @@ describe('persisted notification recovery', () => {
     listPendingDue.mockRejectedValueOnce(new Error('database unavailable'));
     await expect(service.recoverPending()).rejects.toThrow('database unavailable');
     await expect(service.recoverPending()).resolves.toEqual({ queued: 0, failed: 0 });
+  });
+
+  it('quarantines old WhatsApp types and excludes uncertain or in-flight events from redispatch', async () => {
+    const h = setup([
+      event({ channel: 'whatsapp', templateKey: 'patient.confirmed' }),
+      event({ channel: 'whatsapp', templateKey: 'whatsapp.otp' }),
+      event({ channel: 'whatsapp', templateKey: 'whatsapp.booking.patient', status: 'uncertain' }),
+      event({ channel: 'whatsapp', templateKey: 'whatsapp.booking.patient', status: 'processing' }),
+    ]);
+    await h.service.recoverPending();
+    expect(h.releaseStaleWhatsAppProcessing).toHaveBeenCalledWith(expect.any(Date));
+    expect(h.markCancelled).toHaveBeenCalledTimes(2);
+    expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('persists transactional work using the caller transaction without starting delivery', async () => {
+    const h = setup([]);
+    const insertWithDedup = vi.fn().mockResolvedValue([event()]);
+    Reflect.set(h.service, 'repos', { notification: { insertWithDedup } });
+    const transaction = {} as never;
+    const input = {
+      clinicId: event().clinicId,
+      eventType: 'appointment.created',
+      recipientType: 'patient' as const,
+      recipientPhone: '9876543210',
+      channel: 'whatsapp' as const,
+      templateKey: 'whatsapp.booking.patient',
+      payload: { appointment_id: 'appointment-1' },
+    };
+    const schedule = vi
+      .spyOn(background, 'scheduleBackgroundWork')
+      .mockImplementation(() => undefined);
+    try {
+      await expect(
+        h.service.enqueue(input, { db: transaction, deferQueue: true }),
+      ).resolves.toEqual(event());
+      expect(insertWithDedup).toHaveBeenCalledWith(
+        expect.objectContaining({ eventType: 'appointment.created' }),
+        transaction,
+      );
+      expect(schedule).not.toHaveBeenCalled();
+      expect(h.enqueue).not.toHaveBeenCalled();
+      insertWithDedup.mockRejectedValueOnce(new Error('transaction write failed'));
+      await expect(h.service.enqueue(input, { db: transaction, deferQueue: true })).rejects.toThrow(
+        'transaction write failed',
+      );
+    } finally {
+      schedule.mockRestore();
+    }
+  });
+
+  it('does not persist OTP secrets or extra WhatsApp message types in the outbox', async () => {
+    const h = setup([]);
+    const insertWithDedup = vi.fn();
+    Reflect.set(h.service, 'repos', { notification: { insertWithDedup } });
+    for (const templateKey of ['whatsapp.otp', 'portal.settings_changed', 'patient.confirmed']) {
+      await expect(
+        h.service.enqueue({
+          clinicId: event().clinicId,
+          eventType: 'appointment.created',
+          recipientType: 'patient',
+          channel: 'whatsapp',
+          templateKey,
+          payload: { otp: '123456' },
+        }),
+      ).resolves.toBeNull();
+    }
+    expect(insertWithDedup).not.toHaveBeenCalled();
   });
 });

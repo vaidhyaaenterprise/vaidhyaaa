@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CallInboxPageContent } from '@/components/pages/call-inbox/CallInboxPageContent';
@@ -6,6 +7,7 @@ import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical'
 import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
+let activeClinicId = CLINIC_ID;
 const { auth } = vi.hoisted(() => ({
   auth: {
     effectiveRole: 'admin',
@@ -19,9 +21,11 @@ const { auth } = vi.hoisted(() => ({
 const { setupState, useSetupStatus } = vi.hoisted(() => {
   const state = {
     status: 'ready',
+    hasData: true,
     refresh: vi.fn(),
     data: {
       complete: true,
+      guidanceComplete: true,
       completedCount: 4,
       steps: ['doctors', 'hours', 'schedules', 'booking'].map((id) => ({
         id,
@@ -36,7 +40,7 @@ const { setupState, useSetupStatus } = vi.hoisted(() => {
     setupState: state,
     useSetupStatus: vi.fn((enabled: boolean) => ({
       status: enabled ? state.status : 'idle',
-      data: enabled && state.status === 'ready' ? state.data : null,
+      data: enabled && state.hasData ? state.data : null,
       error: state.status === 'error' ? 'Setup unavailable' : null,
       refresh: state.refresh,
     })),
@@ -49,7 +53,7 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 }));
 
 vi.mock('@/hooks/useActiveClinicId', () => ({
-  useActiveClinicId: () => CLINIC_ID,
+  useActiveClinicId: () => activeClinicId,
 }));
 
 vi.mock('@/lib/api/clinic-clinical', () => ({
@@ -104,8 +108,11 @@ const ROWS: CallInboxApiRow[] = [
 beforeEach(() => {
   useSetupStatus.mockClear();
   setupState.status = 'ready';
+  setupState.hasData = true;
+  activeClinicId = CLINIC_ID;
   setupState.refresh.mockClear();
   setupState.data.complete = true;
+  setupState.data.guidanceComplete = true;
   setupState.data.completedCount = 4;
   setupState.data.steps.forEach((step) => {
     step.complete = true;
@@ -125,9 +132,67 @@ afterEach(() => {
 });
 
 describe('CallInboxPageContent', () => {
+  it.each([false, true])(
+    'keeps the initial loader until setup resolves to complete=%s',
+    async (complete) => {
+      setupState.status = 'loading';
+      setupState.hasData = false;
+      let finishCalls!: (rows: CallInboxApiRow[]) => void;
+      mockedFetchCallInbox.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishCalls = resolve;
+          }),
+      );
+      const { rerender } = render(<CallInboxPageContent />);
+      expect(screen.getByRole('heading', { name: 'Loading calls' })).toBeInTheDocument();
+      await act(async () => finishCalls([]));
+      expect(useSetupStatus).toHaveBeenLastCalledWith(true);
+      expect(screen.getByRole('heading', { name: 'Loading calls' })).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'Your next call will appear here' }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'Get your clinic ready for calls' }),
+      ).not.toBeInTheDocument();
+      setupState.status = 'ready';
+      setupState.hasData = true;
+      setupState.data.complete = complete;
+      setupState.data.guidanceComplete = complete;
+      setupState.data.completedCount = complete ? 4 : 0;
+      setupState.data.steps.forEach((step) => {
+        step.complete = complete;
+      });
+      rerender(<CallInboxPageContent />);
+      expect(screen.queryByRole('heading', { name: 'Loading calls' })).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', {
+          name: complete ? 'Your next call will appear here' : 'Get your clinic ready for calls',
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', {
+          name: complete ? 'Get your clinic ready for calls' : 'Your next call will appear here',
+        }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it('treats an idle setup check as unresolved instead of showing a configured-clinic welcome', async () => {
+    mockedFetchCallInbox.mockResolvedValue([]);
+    setupState.status = 'idle';
+    setupState.hasData = false;
+    render(<CallInboxPageContent />);
+    await waitFor(() => expect(useSetupStatus).toHaveBeenLastCalledWith(true));
+    expect(screen.getByRole('heading', { name: 'Loading calls' })).toBeInTheDocument();
+    expect(screen.queryByText('Your next call will appear here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Get your clinic ready for calls')).not.toBeInTheDocument();
+  });
+
   it('guides a newly configured clinic with no recent calls to the next setup step', async () => {
     mockedFetchCallInbox.mockResolvedValue([]);
     setupState.data.complete = false;
+    setupState.data.guidanceComplete = false;
     setupState.data.completedCount = 0;
     setupState.data.steps.forEach((step) => {
       step.complete = false;
@@ -146,6 +211,43 @@ describe('CallInboxPageContent', () => {
     ).not.toBeInTheDocument();
     expect(useSetupStatus).toHaveBeenLastCalledWith(true);
   });
+
+  it.each([false, true])(
+    'keeps a complete=%s setup snapshot visible during refresh and retryable errors',
+    async (complete) => {
+      mockedFetchCallInbox.mockResolvedValue([]);
+      setupState.data.complete = complete;
+      setupState.data.guidanceComplete = complete;
+      setupState.data.completedCount = complete ? 4 : 0;
+      setupState.data.steps.forEach((step) => {
+        step.complete = complete;
+      });
+      const { rerender } = render(<CallInboxPageContent />);
+      const title = complete
+        ? 'Your next call will appear here'
+        : 'Get your clinic ready for calls';
+      const alternateTitle = complete
+        ? 'Get your clinic ready for calls'
+        : 'Your next call will appear here';
+      await screen.findByRole('heading', { name: title });
+      setupState.status = 'loading';
+      rerender(<CallInboxPageContent />);
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: alternateTitle })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Loading calls' })).not.toBeInTheDocument();
+      setupState.status = 'error';
+      rerender(<CallInboxPageContent />);
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('We couldn’t check your clinic setup.');
+      fireEvent.click(screen.getByRole('button', { name: 'Retry setup check' }));
+      expect(setupState.refresh).toHaveBeenCalledOnce();
+      setupState.status = 'loading';
+      rerender(<CallInboxPageContent />);
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: alternateTitle })).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    },
+  );
 
   it('explains what will appear for a configured clinic and links to assistant settings', async () => {
     mockedFetchCallInbox.mockResolvedValue([]);
@@ -169,11 +271,26 @@ describe('CallInboxPageContent', () => {
   it('uses a neutral state with retry when setup cannot be checked', async () => {
     mockedFetchCallInbox.mockResolvedValue([]);
     setupState.status = 'error';
-    render(<CallInboxPageContent />);
+    setupState.hasData = false;
+    const { rerender } = render(<CallInboxPageContent />);
     expect(await screen.findByText('We couldn’t check your clinic setup.')).toBeInTheDocument();
     expect(screen.queryByText('Get your clinic ready for calls')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry setup check' }));
     expect(setupState.refresh).toHaveBeenCalledOnce();
+    setupState.status = 'loading';
+    rerender(<CallInboxPageContent />);
+    expect(screen.getByRole('heading', { name: 'Loading calls' })).toBeInTheDocument();
+    expect(screen.queryByText('Your next call will appear here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Get your clinic ready for calls')).not.toBeInTheDocument();
+    setupState.status = 'ready';
+    setupState.hasData = true;
+    setupState.data.complete = false;
+    setupState.data.guidanceComplete = false;
+    rerender(<CallInboxPageContent />);
+    expect(
+      screen.getByRole('heading', { name: 'Get your clinic ready for calls' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Your next call will appear here')).not.toBeInTheDocument();
   });
 
   it('keeps failed call loads as errors instead of treating them as a new clinic', async () => {
@@ -182,6 +299,46 @@ describe('CallInboxPageContent', () => {
     expect(await screen.findByText('Could not load calls')).toBeInTheDocument();
     expect(useSetupStatus.mock.calls.some(([enabled]) => enabled)).toBe(false);
     expect(screen.queryByText('Your next call will appear here')).not.toBeInTheDocument();
+  });
+
+  it('never paints the previous clinic’s calls while the next clinic is loading', async () => {
+    const nextClinicId = '00000000-0000-0000-0000-000000000002';
+    const nextClinicFrames: string[] = [];
+    const inbox = () => (
+      <Profiler
+        id="call-inbox"
+        onRender={() => {
+          if (activeClinicId === nextClinicId) {
+            nextClinicFrames.push(document.body.textContent ?? '');
+          }
+        }}
+      >
+        <CallInboxPageContent />
+      </Profiler>
+    );
+    const { rerender } = render(inbox());
+    await screen.findByText('Booked summary');
+    let finishCalls!: (rows: CallInboxApiRow[]) => void;
+    mockedFetchCallInbox.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCalls = resolve;
+        }),
+    );
+
+    activeClinicId = nextClinicId;
+    auth.clinicRole.clinic_id = nextClinicId;
+    rerender(inbox());
+
+    expect(screen.getByRole('heading', { name: 'Loading calls' })).toBeInTheDocument();
+    expect(screen.queryByText('Booked summary')).not.toBeInTheDocument();
+    expect(nextClinicFrames.length).toBeGreaterThan(0);
+    expect(nextClinicFrames.every((frame) => !frame.includes('Booked summary'))).toBe(true);
+    await act(async () => finishCalls([]));
+    expect(
+      screen.getByRole('heading', { name: 'Your next call will appear here' }),
+    ).toBeInTheDocument();
+    expect(nextClinicFrames.every((frame) => !frame.includes('Booked summary'))).toBe(true);
   });
 
   it('does not classify an empty outcome filter as first use and can clear the filter', async () => {

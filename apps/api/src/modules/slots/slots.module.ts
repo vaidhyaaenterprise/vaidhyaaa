@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '../database/database.module';
+import { NotificationModule } from '../notification/notification.module';
 
 import { SlotGenerationService } from './slot-generation.service';
 import { SlotHoldExpiryService } from './slot-hold-expiry.service';
@@ -13,7 +14,7 @@ import { SlotReconciliationService } from './slot-reconciliation.service';
 import { SlotReconciliationController } from './slot-reconciliation.controller';
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [DatabaseModule, NotificationModule],
   controllers: [SlotReconciliationController],
   providers: [
     SlotReconciliationService,

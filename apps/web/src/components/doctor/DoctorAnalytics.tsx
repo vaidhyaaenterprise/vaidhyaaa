@@ -155,28 +155,23 @@ export function AnalyticsDashboard({
 
   return (
     <>
-      <div className="portal-stat-grid mb-5 gap-[14px]">
+      <div
+        data-testid={`${testIdPrefix}-analytics-stats`}
+        className="portal-stat-grid mb-5 gap-[14px]"
+      >
         <StatCard
           label={customRange ? 'Confirmed in Range' : 'Confirmed This Month'}
           value={totalThisMonth}
-          sub={
-            customRange
-              ? 'confirmed appointments in selected range'
-              : 'confirmed appointments, including completed and no-show outcomes'
-          }
+          sub="Includes visits and no-shows"
         />
-        <StatCard label="Newly Confirmed" value={totalNew} sub="new-patient appointments" />
-        <StatCard
-          label="Follow-up Appointments"
-          value={followUps}
-          sub="confirmed follow-up appointments"
-        />
+        <StatCard label="Newly Confirmed" value={totalNew} sub="New-patient appointments" />
+        <StatCard label="Follow-ups" value={followUps} sub="Confirmed follow-ups" />
         <StatCard
           label={customRange ? 'Visited in Range' : 'Visited This Month'}
           value={visited}
-          sub="confirmed appointments completed as visits"
+          sub="Completed consultations"
         />
-        <StatCard label="Avg Confirmed / Day" value={avgPerDay} sub="active appointment days" />
+        <StatCard label="Daily Average" value={avgPerDay} sub="Per active appointment day" />
       </div>
 
       <div className="mb-5 space-y-5">
@@ -464,10 +459,14 @@ function TrendCard({
 
 function StatCard({ label, value, sub }: { label: string; value: number; sub: string }) {
   return (
-    <div className="rounded-[22px] border border-slate-200 bg-white px-5 py-[18px] shadow-sm">
-      <p className="text-xs font-extrabold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-2 text-[32px] font-black text-slate-900">{value}</p>
-      <p className="mt-0.5 text-[13px] text-slate-500">{sub}</p>
+    <div className="flex h-full min-w-0 flex-col gap-3 rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm">
+      <p className="min-h-10 text-xs font-extrabold uppercase leading-5 tracking-wide text-slate-500">
+        {label}
+      </p>
+      <p className="text-[32px] font-black leading-none tracking-tight text-slate-900 tabular-nums">
+        {value}
+      </p>
+      <p className="min-h-10 text-[13px] leading-5 text-slate-500">{sub}</p>
     </div>
   );
 }

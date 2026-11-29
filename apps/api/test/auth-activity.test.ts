@@ -1,3 +1,4 @@
+import type { MessagingProvider } from '@vaidya/shared';
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -28,14 +29,15 @@ function setup(memberships = [adminMembership, doctorMembership]) {
     findUserById: vi.fn().mockResolvedValue([user]),
     listActiveClinicMemberships: vi.fn().mockResolvedValue(memberships),
     touchUserLastLogin: vi.fn().mockResolvedValue([]),
-    findActiveOtpChallenge: vi.fn().mockResolvedValue([{ id: otherClinicId, identifier: user.email, otpHash: hashOtp('123456', 'auth-activity-secret') }]),
-    consumeOtpChallenge: vi.fn().mockResolvedValue([]),
+    findActiveOtpChallenge: vi.fn().mockResolvedValue([{ id: otherClinicId, identifier: user.id, purpose: `login:${user.id}`, otpHash: hashOtp('123456', 'auth-activity-secret') }]),
+    consumeOtpChallenge: vi.fn().mockResolvedValue([{ id: otherClinicId }]),
+    rejectOtpChallengeAttempt: vi.fn().mockResolvedValue([]),
   };
   const otp = {
     findLatestForEmail: vi.fn().mockResolvedValue([{ id: otherClinicId, usedAt: null, attempts: 0, otpHash: hashOtp('123456', 'auth-activity-secret'), expiresAt: new Date(Date.now() + 60_000) }]),
     markVerified: vi.fn().mockResolvedValue([]),
   };
-  const service = new AuthService({ db: {} } as DatabaseConnection, {} as DatabaseService, { JWT_SECRET: 'auth-activity-secret' } as ApiEnv, {} as EmailService);
+  const service = new AuthService({ db: {} } as DatabaseConnection, {} as DatabaseService, { JWT_SECRET: 'auth-activity-secret' } as ApiEnv, {} as EmailService, {} as MessagingProvider);
   (service as unknown as { repos: Repositories }).repos = { auth, otp, portalActivity: { insertAuthEvent } } as unknown as Repositories;
   return { service, auth, otp, insertAuthEvent };
 }

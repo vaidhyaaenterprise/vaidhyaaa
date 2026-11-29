@@ -19,6 +19,7 @@ import {
 } from '@vaidya/shared';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { platformNotificationView } from '../platform/platform-notification-view';
 import { ScheduleChangeImpactService } from '../slots/schedule-change-impact.service';
 import { SlotReconciliationService } from '../slots/slot-reconciliation.service';
 import { recordDoctorRuleActivity, recordPortalMutationActivity, type DoctorActivityActor } from '../audit/doctor-activity-capture';
@@ -1330,20 +1331,7 @@ export class ClinicClinicalService {
 
   async listPlatformNotifications() {
     const rows = await this.repos.clinicalSetup.listNotificationEvents();
-    return rows.map((row) => ({
-      id: row.id,
-      clinic_id: row.clinicId,
-      event_type: row.eventType,
-      channel: row.channel,
-      status: row.status,
-      recipient_phone: row.recipientPhone,
-      recipient_email: row.recipientEmail,
-      scheduled_at: row.scheduledAt?.toISOString() ?? row.createdAt.toISOString(),
-      sent_at: row.sentAt?.toISOString() ?? null,
-      attempt_count: row.attemptCount,
-      last_error: row.lastError,
-      created_at: row.createdAt.toISOString(),
-    }));
+    return rows.map(platformNotificationView);
   }
 
   async listJobHealth() {

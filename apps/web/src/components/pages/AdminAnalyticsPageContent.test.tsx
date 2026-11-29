@@ -93,7 +93,7 @@ describe('AdminAnalyticsPageContent', () => {
     const totalLabel = await screen.findByText('Confirmed This Month');
     expect(within(totalLabel.parentElement!).getByText('5')).toBeInTheDocument();
     expect(screen.getAllByText('Newly Confirmed')[0]).toBeInTheDocument();
-    expect(screen.getAllByText('Follow-up Appointments')[0]).toBeInTheDocument();
+    expect(screen.getByText('Follow-ups')).toBeInTheDocument();
     const visitedLabel = screen.getByText('Visited This Month');
     expect(within(visitedLabel.parentElement!).getByText('2')).toBeInTheDocument();
     expect(screen.getByText('Showing All doctors · Current month')).toBeInTheDocument();

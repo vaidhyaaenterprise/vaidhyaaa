@@ -1,4 +1,4 @@
-import { apiGet, apiPatch } from '@/lib/api/client';
+import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
 
 import type { ClinicProfilePatchInput, ClinicProfileResponse } from '@vaidya/shared';
 
@@ -30,10 +30,7 @@ export type ClinicProfile = ClinicProfileResponse;
 export type ClinicProfilePatch = ClinicProfilePatchInput;
 
 export async function fetchClinicProfile(clinicId: string, signal?: AbortSignal) {
-  const data = await apiGet<{ clinic: ClinicProfile }>(
-    `/v1/clinics/${clinicId}/profile`,
-    signal,
-  );
+  const data = await apiGet<{ clinic: ClinicProfile }>(`/v1/clinics/${clinicId}/profile`, signal);
   return data.clinic;
 }
 
@@ -51,4 +48,25 @@ export async function patchClinicSettings(
     patch,
   );
   return data.settings;
+}
+
+export type ClinicSetupGuideStatus = {
+  completed_once: boolean;
+};
+
+export async function fetchClinicSetupGuideStatus(clinicId: string, signal?: AbortSignal) {
+  const data = await apiGet<{ setup_guide: ClinicSetupGuideStatus }>(
+    `/v1/clinics/${clinicId}/setup-guide`,
+    signal,
+  );
+  return data.setup_guide;
+}
+
+export async function completeClinicSetupGuide(clinicId: string) {
+  const data = await apiPost<{ setup_guide: ClinicSetupGuideStatus }>(
+    `/v1/clinics/${clinicId}/setup-guide`,
+    undefined,
+    { retryTransient: true },
+  );
+  return data.setup_guide;
 }

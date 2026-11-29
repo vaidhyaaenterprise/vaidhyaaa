@@ -15,6 +15,7 @@ import {
   fetchDoctorServices,
   fetchServices,
 } from '@/lib/api/clinic-clinical';
+import { completeClinicSetupGuide, fetchClinicSetupGuideStatus } from '@/lib/api/clinic-settings';
 import { computeClinicSetupProgress, type ClinicSetupProgress } from '@/lib/clinic-setup-status';
 import { getClinicDate } from '@/lib/home-dashboard';
 
@@ -99,13 +100,24 @@ export function useClinicSetupStatus(enabled = true): {
       fetchClinicHours(clinicId, controller.signal),
       fetchAllDoctorSchedules(clinicId, controller.signal),
       fetchBookingRules(clinicId, controller.signal),
+      fetchClinicSetupGuideStatus(clinicId, controller.signal),
     ])
-      .then(([doctors, services, mappings, hours, schedules, rules]) => {
+      .then(async ([doctors, services, mappings, hours, schedules, rules, setupGuide]) => {
         if (controller.signal.aborted || identityRef.current !== identity) return;
         const data = computeClinicSetupProgress(
           { doctors, services, mappings, hours, schedules, rules },
           clinicDate,
+          setupGuide.completed_once,
         );
+        if (data.complete && !setupGuide.completed_once) {
+          try {
+            await completeClinicSetupGuide(clinicId);
+          } catch {
+            // Current setup remains usable. A later refresh will retry the durable,
+            // idempotent milestone without turning a help preference into an outage.
+          }
+        }
+        if (controller.signal.aborted || identityRef.current !== identity) return;
         setState({ identity, status: 'ready', data, error: null });
       })
       .catch(() => {

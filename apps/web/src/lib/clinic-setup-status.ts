@@ -17,6 +17,8 @@ export type ClinicSetupProgress = {
     complete: boolean;
   }>;
   complete: boolean;
+  /** The first-use guide stays complete after the live configuration later changes. */
+  guidanceComplete: boolean;
   completedCount: number;
 };
 type EffectiveWindow = { effective_from?: string | null; effective_to?: string | null };
@@ -124,6 +126,7 @@ function overlapsDates(left: EffectiveWindow, right: EffectiveWindow, today: str
 export function computeClinicSetupProgress(
   input: ClinicSetupSnapshot,
   today: string,
+  completedOnce = false,
 ): ClinicSetupProgress {
   const doctors = new Set(input.doctors.filter((row) => row.active).map((row) => row.id));
   const services = new Set(input.services.filter((row) => row.active).map((row) => row.id));
@@ -168,5 +171,11 @@ export function computeClinicSetupProgress(
     complete: completion[step.id],
   }));
   const completedCount = steps.filter((step) => step.complete).length;
-  return { steps, completedCount, complete: completedCount === steps.length };
+  const complete = completedCount === steps.length;
+  return {
+    steps,
+    completedCount,
+    complete,
+    guidanceComplete: completedOnce || complete,
+  };
 }

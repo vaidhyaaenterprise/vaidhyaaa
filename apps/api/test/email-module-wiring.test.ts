@@ -7,7 +7,9 @@ import { API_ENV } from '../src/config/api-config.module';
 import { DATABASE_CONNECTION } from '../src/modules/database/database.module';
 import { EmailService } from '../src/modules/email/email.service';
 import { NotificationDeliveryService } from '../src/modules/notification/notification-delivery.service';
-import { PortalMajorUpdateService } from '../src/modules/notification/portal-major-update.service';
+import { AppointmentWhatsAppService } from '../src/modules/notification/appointment-whatsapp.service';
+import { NotificationSchedulerService } from '../src/modules/notification/notification-scheduler.service';
+import { AppAnnouncementsService } from '../src/modules/notification/app-announcements.service';
 
 describe('application email module wiring', () => {
   it.each(['BREVO_API_KEY', 'Brevo_apikey'])(
@@ -31,7 +33,9 @@ describe('application email module wiring', () => {
       try {
         expect(app.get(EmailService).providerConfigured).toBe(true);
         expect(app.get(NotificationDeliveryService)).toBeInstanceOf(NotificationDeliveryService);
-        expect(app.get(PortalMajorUpdateService)).toBeInstanceOf(PortalMajorUpdateService);
+        expect(app.get(AppointmentWhatsAppService)).toBeInstanceOf(AppointmentWhatsAppService);
+        expect(app.get(NotificationSchedulerService)).toBeInstanceOf(NotificationSchedulerService);
+        expect(app.get(AppAnnouncementsService)).toBeInstanceOf(AppAnnouncementsService);
       } finally {
         await app.close();
       }

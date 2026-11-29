@@ -29,12 +29,18 @@ function createCancellationHarness(status: 'confirmed' | 'cancelled' = 'confirme
     updateAppointmentStatus: vi.fn().mockResolvedValue([updatedAppointment]),
   };
   let transactionFinished = false;
-  const notifyPatientAppointmentCancelled = vi.fn(async () => {
+  const changed = vi.fn(
+    async (_clinic: string, _appointment: string, _action: string, options: { tx: unknown }) => {
+      expect(transactionFinished).toBe(false);
+      expect(options.tx).toBe(tx);
+    },
+  );
+  const kick = vi.fn(() => {
     expect(transactionFinished).toBe(true);
   });
   const withTransaction = vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) => {
     const result = await callback(tx);
-    expect(notifyPatientAppointmentCancelled).not.toHaveBeenCalled();
+    expect(kick).not.toHaveBeenCalled();
     transactionFinished = true;
     return result;
   });
@@ -44,9 +50,7 @@ function createCancellationHarness(status: 'confirmed' | 'cancelled' = 'confirme
 
   installPrivateDependency(service, 'repos', { appointmentLifecycle, slots });
   installPrivateDependency(service, 'dbService', { withTransaction });
-  installPrivateDependency(service, 'notificationOutbox', {
-    notifyPatientAppointmentCancelled,
-  });
+  installPrivateDependency(service, 'whatsapp', { changed, kick });
 
   return {
     service,
@@ -56,7 +60,8 @@ function createCancellationHarness(status: 'confirmed' | 'cancelled' = 'confirme
     appointmentLifecycle,
     slots,
     withTransaction,
-    notifyPatientAppointmentCancelled,
+    changed,
+    kick,
   };
 }
 
@@ -221,11 +226,10 @@ describe('appointment activity', () => {
       }),
       harness.tx,
     );
-    expect(harness.notifyPatientAppointmentCancelled).toHaveBeenCalledWith({
-      clinicId: 'clinic-1',
-      appointmentId: 'appointment-1',
-      patientPhone: '9876543210',
+    expect(harness.changed).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'cancel', {
+      tx: harness.tx,
     });
+    expect(harness.kick).toHaveBeenCalledOnce();
   });
 
   it('keeps an already-cancelled appointment idempotent while holding the row lock', async () => {
@@ -249,6 +253,7 @@ describe('appointment activity', () => {
       harness.appointmentLifecycle.rejectPendingActionRequestsForAppointment,
     ).not.toHaveBeenCalled();
     expect(harness.appointmentLifecycle.insertAppointmentEvent).not.toHaveBeenCalled();
-    expect(harness.notifyPatientAppointmentCancelled).not.toHaveBeenCalled();
+    expect(harness.changed).not.toHaveBeenCalled();
+    expect(harness.kick).not.toHaveBeenCalled();
   });
 });

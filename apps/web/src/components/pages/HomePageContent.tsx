@@ -765,7 +765,7 @@ export function HomePageContent() {
 
   const showSetupWelcome =
     checkInitialSetup &&
-    ((setup.data && !setup.data.complete) || (setup.status === 'loading' && !setup.data));
+    ((setup.data && !setup.data.guidanceComplete) || (setup.status === 'loading' && !setup.data));
 
   return (
     <>

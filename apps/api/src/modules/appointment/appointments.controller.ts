@@ -322,6 +322,7 @@ export class AppointmentsController {
       appointmentId,
       newSlotId: parsed.data.new_slot_id,
       actorUserId: auth.userId,
+      ...(parsed.data.reason ? { reason: parsed.data.reason } : {}),
     });
     return { appointment };
   }

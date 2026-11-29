@@ -45,8 +45,26 @@ function requestedSection(): ClinicSetupStepId | null {
     : null;
 }
 
-function StepEditor({ step }: { step: ClinicSetupStepId }) {
-  if (step === 'doctors') return <DoctorManagement />;
+function addDoctorRequested(step: ClinicSetupStepId | null): boolean {
+  const values = new URLSearchParams(window.location.search).getAll('action');
+  return step === 'doctors' && values.length === 1 && values[0] === 'add-doctor';
+}
+
+function clearRequestedAction() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('action')) return;
+  url.searchParams.delete('action');
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+function StepEditor({
+  step,
+  addDoctorRequest,
+}: {
+  step: ClinicSetupStepId;
+  addDoctorRequest: number;
+}) {
+  if (step === 'doctors') return <DoctorManagement addDoctorRequest={addDoctorRequest} />;
   if (step === 'hours') return <ClinicHours />;
   if (step === 'schedules') return <DoctorSchedule />;
   return <BookingRules />;
@@ -62,9 +80,11 @@ export function ClinicSetupPageContent() {
     step: ClinicSetupStepId;
   } | null>(null);
   const [optionalSettings, setOptionalSettings] = useState(false);
+  const [addDoctorRequest, setAddDoctorRequest] = useState(0);
   const focusStepRef = useRef(false);
+  const addDoctorIntentClinicRef = useRef<string | null>(null);
   const data = setup.data;
-  const guided = isAdmin && Boolean(data && !data.complete);
+  const guided = isAdmin && Boolean(data && !data.guidanceComplete);
   const activeStep =
     selection?.clinicId === clinicId
       ? selection.step
@@ -81,8 +101,17 @@ export function ClinicSetupPageContent() {
   useEffect(() => {
     setOptionalSettings(false);
     const step = requestedSection();
+    const shouldAddDoctor = addDoctorRequested(step);
     setSelection(step ? { clinicId, step } : null);
     focusStepRef.current = Boolean(step);
+    if (shouldAddDoctor && clinicId) {
+      addDoctorIntentClinicRef.current = clinicId;
+      setAddDoctorRequest(1);
+      clearRequestedAction();
+    } else if (!clinicId || addDoctorIntentClinicRef.current !== clinicId) {
+      addDoctorIntentClinicRef.current = null;
+      setAddDoctorRequest(0);
+    }
   }, [clinicId]);
 
   useEffect(() => {
@@ -90,6 +119,12 @@ export function ClinicSetupPageContent() {
       const step = requestedSection();
       setSelection(step ? { clinicId, step } : null);
       focusStepRef.current = Boolean(step);
+      if (addDoctorRequested(step)) {
+        setAddDoctorRequest((request) => request + 1);
+        clearRequestedAction();
+      } else {
+        setAddDoctorRequest(0);
+      }
     };
     window.addEventListener('popstate', onNavigation);
     return () => window.removeEventListener('popstate', onNavigation);
@@ -108,9 +143,11 @@ export function ClinicSetupPageContent() {
   const selectStep = useCallback(
     (step: ClinicSetupStepId) => {
       focusStepRef.current = true;
+      setAddDoctorRequest(0);
       setSelection({ clinicId, step });
       const url = new URL(window.location.href);
       url.searchParams.set('section', step);
+      url.searchParams.delete('action');
       window.history.replaceState(
         window.history.state,
         '',
@@ -124,6 +161,16 @@ export function ClinicSetupPageContent() {
       }
     },
     [clinicId],
+  );
+
+  const continueStep = useCallback(
+    (step: ClinicSetupStepId) => {
+      selectStep(step);
+      if (step === 'doctors' && !doctorsReady) {
+        setAddDoctorRequest((request) => request + 1);
+      }
+    },
+    [doctorsReady, selectStep],
   );
 
   const normalGrid = (
@@ -191,7 +238,12 @@ export function ClinicSetupPageContent() {
         />
       ) : isAdmin && guided && data ? (
         <div className="space-y-5">
-          <ClinicGettingStarted data={data} onSelectStep={selectStep} activeStepId={activeStep} />
+          <ClinicGettingStarted
+            data={data}
+            onSelectStep={selectStep}
+            onContinueStep={continueStep}
+            activeStepId={activeStep}
+          />
           <section
             id={`clinic-setup-${activeStep}`}
             tabIndex={-1}
@@ -223,7 +275,7 @@ export function ClinicSetupPageContent() {
                 </button>
               </div>
             )}
-            <StepEditor step={activeStep} />
+            <StepEditor step={activeStep} addDoctorRequest={addDoctorRequest} />
           </section>
           <details
             open={optionalSettings}

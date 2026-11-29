@@ -6,6 +6,7 @@ export const NOTIFICATION_EVENT_STATUSES = [
   'sent',
   'failed',
   'cancelled',
+  'uncertain',
 ] as const;
 
 export const NOTIFICATION_CHANNELS = ['whatsapp', 'sms', 'email', 'dashboard'] as const;
@@ -19,6 +20,7 @@ export const NOTIFICATION_RECIPIENT_TYPES = [
 
 /** Platform convention for notification_events.event_type values. */
 export const NOTIFICATION_EVENT_TYPES = [
+  'appointment.created',
   'appointment.pending_confirmation',
   'appointment.confirmed',
   'appointment.cancelled',
@@ -29,6 +31,9 @@ export const NOTIFICATION_EVENT_TYPES = [
   'staff.callback_request',
   'staff.emergency_alert',
   'patient.otp',
+  'clinic.daily_digest',
+  'app.major_update',
+  'portal.major_update',
 ] as const;
 
 export const notificationEventStatusSchema = z.enum(NOTIFICATION_EVENT_STATUSES);
