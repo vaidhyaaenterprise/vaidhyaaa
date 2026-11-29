@@ -155,6 +155,7 @@ export class ClinicUsersService {
           .insert(users)
           .values({
             name: doctor?.name ?? readableNameFromLoginName(input.login_name),
+            ...(input.phone ? { phone: input.phone } : {}),
             username,
             passwordHash: hash,
             passwordSalt: salt,
@@ -267,7 +268,7 @@ export class ClinicUsersService {
         const updates: Partial<
           Pick<
             typeof users.$inferInsert,
-            'name' | 'username' | 'passwordHash' | 'passwordSalt' | 'updatedAt'
+            'name' | 'phone' | 'username' | 'passwordHash' | 'passwordSalt' | 'updatedAt'
           >
         > = { updatedAt: new Date() };
 
@@ -285,6 +286,10 @@ export class ClinicUsersService {
           const { hash, salt } = hashPassword(input.password);
           updates.passwordHash = hash;
           updates.passwordSalt = salt;
+        }
+
+        if (input.phone !== undefined) {
+          updates.phone = input.phone;
         }
 
         const [updatedUser] = await tx
@@ -311,6 +316,7 @@ export class ClinicUsersService {
             username: nextUsername,
             username_changed: input.login_name !== undefined,
             password_changed: input.password !== undefined,
+            phone_changed: input.phone !== undefined,
           },
           source: 'clinic_users',
         });

@@ -33,6 +33,7 @@ type ClinicUser = {
   userId: string;
   name: string;
   email: string;
+  phone: string | null;
   username: string | null;
   role: 'admin' | 'doctor';
   doctorId: string | null;
@@ -50,6 +51,7 @@ function mapUser(row: ClinicUserRow): ClinicUser {
     userId: row.user_id,
     name: row.user.name ?? 'Clinic user',
     email: row.user.email ?? '',
+    phone: row.user.phone,
     username: row.user.username ?? null,
     role: row.role === 'doctor' ? 'doctor' : 'admin',
     doctorId: row.doctor_id,
@@ -490,6 +492,7 @@ export function UserManagement() {
                           username: user.username ?? '',
                           role: user.role,
                           doctorId: user.doctorId,
+                          phone: user.phone,
                         },
                       })
                     }

@@ -275,6 +275,7 @@ export class ClinicUsersController {
       user: {
         id: result.user.id,
         name: result.user.name,
+        phone: result.user.phone,
         username: result.user.username,
         active: result.user.active,
       },
@@ -308,6 +309,7 @@ export class ClinicUsersController {
       user: {
         id: result.user.id,
         name: result.user.name,
+        phone: result.user.phone,
         username: result.user.username,
         active: result.user.active,
       },

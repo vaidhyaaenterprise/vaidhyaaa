@@ -30,8 +30,26 @@ beforeEach(() => {
 describe('clinic user API', () => {
   it('uses clinic-scoped read and mutation paths', async () => {
     vi.mocked(apiGet).mockResolvedValue({ users: [], clinic_login_number: '1003' });
-    vi.mocked(apiPost).mockResolvedValue({ user: {}, membership: {} });
-    vi.mocked(apiPatch).mockResolvedValue({ user: {}, membership: {} });
+    vi.mocked(apiPost).mockResolvedValue({
+      user: {
+        id: 'doctor-user-id',
+        name: 'Dr Priya',
+        phone: '9876543210',
+        username: 'dr.priya.1003',
+        active: true,
+      },
+      membership: {},
+    });
+    vi.mocked(apiPatch).mockResolvedValue({
+      user: {
+        id: 'doctor-user-id',
+        name: 'Dr Priya',
+        phone: '9876543210',
+        username: 'priya.1003',
+        active: true,
+      },
+      membership: {},
+    });
     vi.mocked(apiDelete).mockResolvedValue({
       revoked: true,
       clinic_user_id: CLINIC_USER_ID,
@@ -44,6 +62,7 @@ describe('clinic user API', () => {
       doctor_id: 'doctor-id',
       login_name: 'dr.priya',
       password: 'secret1',
+      phone: '9876543210',
     });
     await updateClinicUserLogin(CLINIC_ID, CLINIC_USER_ID, { login_name: 'priya' });
     await deleteClinicUserLogin(CLINIC_ID, CLINIC_USER_ID);
@@ -56,6 +75,7 @@ describe('clinic user API', () => {
       doctor_id: 'doctor-id',
       login_name: 'dr.priya',
       password: 'secret1',
+      phone: '9876543210',
     });
     expect(apiPatch).toHaveBeenCalledWith(`/v1/clinics/${CLINIC_ID}/users/${CLINIC_USER_ID}`, {
       login_name: 'priya',

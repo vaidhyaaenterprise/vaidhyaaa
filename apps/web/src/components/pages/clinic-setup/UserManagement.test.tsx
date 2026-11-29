@@ -97,7 +97,7 @@ function clinicUsersResponse(): { clinic_login_number: string; users: ClinicUser
           id: DOCTOR_USER_ID,
           name: 'Dr Existing',
           email: null,
-          phone: null,
+          phone: '8778758463',
           username: 'existing.1003',
           active: true,
         },
@@ -131,7 +131,7 @@ function clinicUsersWithDoctorLoginResponse({
           id: NEW_DOCTOR_USER_ID,
           name,
           email: null,
-          phone: null,
+          phone: '9876543210',
           username,
           active: true,
         },
@@ -185,11 +185,23 @@ beforeEach(() => {
     },
   ]);
   mockedCreateClinicUserLogin.mockReset().mockResolvedValue({
-    user: { id: 'new-user', name: 'Dr Priya Kumar', username: 'priya.login.1003', active: true },
+    user: {
+      id: 'new-user',
+      name: 'Dr Priya Kumar',
+      phone: '9876543210',
+      username: 'priya.login.1003',
+      active: true,
+    },
     membership: {},
   });
   mockedUpdateClinicUserLogin.mockReset().mockResolvedValue({
-    user: { id: DOCTOR_USER_ID, name: 'Dr Existing', username: 'updated.1003', active: true },
+    user: {
+      id: DOCTOR_USER_ID,
+      name: 'Dr Existing',
+      phone: '8778758463',
+      username: 'updated.1003',
+      active: true,
+    },
     membership: {},
   });
   mockedDeleteClinicUserLogin.mockReset().mockResolvedValue({
@@ -305,6 +317,7 @@ describe('UserManagement', () => {
       user: {
         id: NEW_DOCTOR_USER_ID,
         name: 'Dr Newly Added',
+        phone: '9876543210',
         username: 'newly.added.1003',
         active: true,
       },
@@ -329,6 +342,9 @@ describe('UserManagement', () => {
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Newly Added' },
     });
+    fireEvent.change(within(dialog).getByLabelText('Doctor mobile number'), {
+      target: { value: '9876543210' },
+    });
     fireEvent.change(within(dialog).getByLabelText('Password'), {
       target: { value: 'secure123' },
     });
@@ -343,6 +359,7 @@ describe('UserManagement', () => {
         login_name: 'newly.added',
         password: 'secure123',
         doctor_id: NEW_DOCTOR_ID,
+        phone: '9876543210',
       });
     });
     expect(
@@ -502,6 +519,10 @@ describe('UserManagement', () => {
     expect(within(dialog).getByLabelText('Username')).toHaveValue('dr.priya.kumar');
     expect(within(dialog).getByText('.1003')).toBeInTheDocument();
 
+    fireEvent.change(within(dialog).getByLabelText('Doctor mobile number'), {
+      target: { value: '9876543210' },
+    });
+
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Priya Login' },
     });
@@ -519,6 +540,7 @@ describe('UserManagement', () => {
         login_name: 'priya.login',
         password: 'secure123',
         doctor_id: UNLINKED_DOCTOR_ID,
+        phone: '9876543210',
       });
     });
     expect(
@@ -549,6 +571,7 @@ describe('UserManagement', () => {
       user: {
         id: NEW_ADMIN_USER_ID,
         name: 'Front Desk Admin',
+        phone: null,
         username: 'front.desk.admin.1003',
         active: true,
       },
@@ -560,6 +583,7 @@ describe('UserManagement', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Add a new login' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Clinic admin' }));
+    expect(within(dialog).queryByLabelText('Doctor mobile number')).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Front Desk Admin' },
     });
@@ -617,6 +641,7 @@ describe('UserManagement', () => {
     const usernameInput = within(dialog).getByLabelText('Username');
     expect(usernameInput).toHaveValue('existing');
     expect(within(dialog).getByText('.1003')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Doctor mobile number')).toHaveValue('8778758463');
 
     fireEvent.change(usernameInput, { target: { value: 'Doctor Updated' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
@@ -624,6 +649,28 @@ describe('UserManagement', () => {
     await waitFor(() => {
       expect(mockedUpdateClinicUserLogin).toHaveBeenCalledWith(CLINIC_ID, DOCTOR_MEMBERSHIP_ID, {
         login_name: 'doctor.updated',
+      });
+    });
+  });
+
+  it('requires a 10-digit doctor mobile number and allows updating it independently', async () => {
+    render(<UserManagement />);
+    await screen.findByText('Dr. Existing');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit credentials for existing.1003' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Edit login credentials' });
+    const phoneInput = within(dialog).getByLabelText('Doctor mobile number');
+    fireEvent.change(phoneInput, { target: { value: '12345' } });
+    expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    fireEvent.submit(phoneInput.closest('form')!);
+    expect(within(dialog).getByText('Enter a valid 10-digit doctor mobile number.')).toBeVisible();
+
+    fireEvent.change(phoneInput, { target: { value: '9988776655' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(mockedUpdateClinicUserLogin).toHaveBeenCalledWith(CLINIC_ID, DOCTOR_MEMBERSHIP_ID, {
+        phone: '9988776655',
       });
     });
   });

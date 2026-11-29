@@ -34,15 +34,23 @@ export type CreateClinicUserLoginPayload = {
   login_name: string;
   password: string;
   doctor_id?: string;
+  phone?: string;
 };
 
 export type UpdateClinicUserLoginPayload = {
   login_name?: string;
   password?: string;
+  phone?: string;
 };
 
 export type ClinicUserLoginMutationResult = {
-  user: { id: string; name: string | null; username: string | null; active: boolean };
+  user: {
+    id: string;
+    name: string | null;
+    phone: string | null;
+    username: string | null;
+    active: boolean;
+  };
   membership: unknown;
 };
 
