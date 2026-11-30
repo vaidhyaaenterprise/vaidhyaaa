@@ -13,15 +13,33 @@ const { repository } = vi.hoisted(() => ({
     markSent: vi.fn(),
     markFailed: vi.fn(),
     markCancelled: vi.fn(),
+    listClinicUsers: vi.fn(),
   },
 }));
-vi.mock('@vaidya/db', () => ({ createRepositories: () => ({ notification: repository }) }));
+vi.mock('@vaidya/db', () => ({
+  createRepositories: () => ({
+    notification: repository,
+    auth: { listClinicUsers: repository.listClinicUsers },
+  }),
+}));
 vi.mock('../src/modules/database/database.module', () => ({
   DATABASE_CONNECTION: Symbol('test-db'),
 }));
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
 const EVENT_ID = '00000000-0000-0000-0000-000000000201';
+function adminRecipient() {
+  return {
+    membership: {
+      clinicId: CLINIC_ID,
+      userId: 'admin-1',
+      role: 'clinic_admin',
+      active: true,
+      deletedAt: null as Date | null,
+    },
+    user: { id: 'admin-1', active: true, email: ' ADMIN@EXAMPLE.TEST ' as string | null },
+  };
+}
 const event = {
   id: EVENT_ID,
   clinicId: CLINIC_ID,
@@ -58,6 +76,7 @@ beforeEach(() => {
     providerResponseJson: providerResponse,
   }));
   repository.markFailed.mockResolvedValue({ ...event, status: 'pending', attemptCount: 1 });
+  repository.listClinicUsers.mockResolvedValue([adminRecipient()]);
   email.sendNotificationEmail.mockResolvedValue({ messageId: '<real-email-provider-id>' });
 });
 
@@ -166,6 +185,128 @@ describe('notification delivery retries and existing channels', () => {
 });
 
 describe('notification email delivery', () => {
+  it('sends a user-management summary with escaped account details and no credential values', async () => {
+    repository.claimForProcessing.mockResolvedValue({
+      ...event,
+      eventType: 'clinic.user_management_updated',
+      templateKey: 'clinic.user_management_updated',
+      payloadJson: {
+        clinicName: 'Care <Clinic>',
+        actorName: 'Admin & Owner',
+        actorRole: 'clinic_admin',
+        summary: 'Portal login details were updated.',
+        occurredAt: '2026-11-30T16:30:00Z',
+        targetName: 'Doctor <Example>',
+        targetUsername: 'example.1007',
+        targetRole: 'doctor',
+        changedFields: [
+          'Username',
+          'Password',
+          'Notification phone',
+          'Username',
+          'PRIVATE_FIELD',
+          { password: 'PRIVATE_PASSWORD' },
+        ],
+        password: 'PRIVATE_PASSWORD',
+        passwordHash: 'PRIVATE_HASH',
+        passwordSalt: 'PRIVATE_SALT',
+        phone: 'PRIVATE_PHONE',
+        otp: 'PRIVATE_OTP',
+        raw_body: { secret: 'PRIVATE_BODY' },
+      },
+    });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    const message = email.sendNotificationEmail.mock.calls[0]![0] as {
+      subject: string;
+      html: string;
+      text: string;
+    };
+    expect(message.subject).toBe('User management update');
+    expect(message.html).toContain('Care &lt;Clinic&gt;');
+    expect(message.html).toContain('Doctor &lt;Example&gt;');
+    expect(message.html).toContain('Admin &amp; Owner');
+    expect(message.text).toContain('Username: example.1007');
+    expect(message.text).toContain('Changed fields: Username, Password, Notification phone');
+    expect(message.text).toContain('Account role: Doctor');
+    expect(message.text).toContain('Portal login details were updated.');
+    expect(message.text).toContain('2026-11-30T16:30:00Z');
+    expect(`${message.html}${message.text}`).not.toContain('PRIVATE_');
+    expect(message.html).not.toContain('<Example>');
+    expect(repository.markSent).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    'paused',
+    'deleted',
+    'disabled',
+    'doctor',
+    'other-clinic',
+    'mismatched-user',
+    'email-changed',
+    'email-removed',
+  ])('cancels a queued user-management email when the recipient is %s', async (condition) => {
+    const recipient = adminRecipient();
+    if (condition === 'paused') recipient.membership.active = false;
+    if (condition === 'deleted') recipient.membership.deletedAt = new Date();
+    if (condition === 'disabled') recipient.user.active = false;
+    if (condition === 'doctor') recipient.membership.role = 'doctor';
+    if (condition === 'other-clinic') recipient.membership.clinicId = 'another-clinic';
+    if (condition === 'mismatched-user') recipient.membership.userId = 'another-user';
+    if (condition === 'email-changed') recipient.user.email = 'another@example.test';
+    if (condition === 'email-removed') recipient.user.email = null;
+    repository.listClinicUsers.mockResolvedValue([recipient]);
+    repository.claimForProcessing.mockResolvedValue({
+      ...event,
+      eventType: 'clinic.user_management_updated',
+      templateKey: 'clinic.user_management_updated',
+    });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(repository.listClinicUsers).toHaveBeenCalledWith(CLINIC_ID);
+    expect(repository.markCancelled).toHaveBeenCalledWith(
+      CLINIC_ID,
+      EVENT_ID,
+      'user_management_email_recipient_no_longer_active',
+    );
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+    expect(repository.markFailed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { eventType: 'portal.major_update', recipientType: 'clinic_admin' },
+    { eventType: 'clinic.user_management_updated', recipientType: 'doctor' },
+  ])('rejects mismatched user-management notification semantics: %j', async (overrides) => {
+    repository.claimForProcessing.mockResolvedValue({
+      ...event,
+      ...overrides,
+      templateKey: 'clinic.user_management_updated',
+    });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(repository.markCancelled).toHaveBeenCalledWith(
+      CLINIC_ID,
+      EVENT_ID,
+      'user_management_email_invalid_recipient_type',
+    );
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+    expect(repository.listClinicUsers).not.toHaveBeenCalled();
+  });
+
+  it('retries a recipient lookup failure without exposing the database error or sending the email', async () => {
+    repository.claimForProcessing.mockResolvedValue({
+      ...event,
+      eventType: 'clinic.user_management_updated',
+      templateKey: 'clinic.user_management_updated',
+    });
+    repository.listClinicUsers.mockRejectedValue(new Error('PRIVATE_DATABASE_DETAILS'));
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+    expect(repository.markFailed).toHaveBeenCalledWith({
+      clinicId: CLINIC_ID,
+      notificationEventId: EVENT_ID,
+      error: 'user_management_email_recipient_check_failed',
+    });
+    expect(repository.markCancelled).not.toHaveBeenCalled();
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+  });
+
   it('uses safe generic copy for unknown template names without serializing arbitrary payload', async () => {
     repository.claimForProcessing.mockResolvedValue({
       ...event,

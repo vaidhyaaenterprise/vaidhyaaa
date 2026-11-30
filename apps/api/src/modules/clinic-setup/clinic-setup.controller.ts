@@ -88,6 +88,7 @@ function mapClinicUserRows(rows: Awaited<ReturnType<ClinicUsersService['listUser
     user_id: row.membership.userId,
     role: row.membership.role,
     doctor_id: row.membership.doctorId,
+    notification_phone: row.membership.notificationPhone,
     active: row.membership.active,
     doctor:
       row.membership.role === 'doctor'
@@ -279,6 +280,7 @@ export class ClinicUsersController {
         username: result.user.username,
         active: result.user.active,
       },
+      notification_phone: result.membership.notificationPhone,
       membership: result.membership,
     };
   }
@@ -313,6 +315,7 @@ export class ClinicUsersController {
         username: result.user.username,
         active: result.user.active,
       },
+      notification_phone: result.membership.notificationPhone,
       membership: result.membership,
     };
   }

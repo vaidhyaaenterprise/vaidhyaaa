@@ -141,11 +141,31 @@ input[type='number']::-webkit-outer-spin-button {
   container-type: inline-size;
 }
 
+.doctor-summary-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.doctor-summary-actions {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.doctor-summary-error {
+  grid-column: 1 / -1;
+}
+
 @container doctors (min-width: 28rem) {
   .doctor-summary-row {
-    flex-direction: row;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
+  }
+
+  .doctor-summary-actions {
+    min-width: 16rem;
+    justify-items: end;
+  }
+
+  .doctor-summary-fee {
+    text-align: right;
   }
 
   .doctor-editor-header {
@@ -164,6 +184,16 @@ input[type='number']::-webkit-outer-spin-button {
 
   .doctor-service-field {
     grid-column: 1 / -1;
+  }
+}
+
+@container doctors (min-width: 42rem) {
+  .doctor-summary-actions {
+    grid-template-columns: auto minmax(13rem, auto);
+    align-items: center;
+    gap: 1.5rem;
+    min-width: 0;
+    justify-items: stretch;
   }
 }
 

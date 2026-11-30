@@ -10,6 +10,9 @@ import { NotificationDeliveryService } from '../src/modules/notification/notific
 import { AppointmentWhatsAppService } from '../src/modules/notification/appointment-whatsapp.service';
 import { NotificationSchedulerService } from '../src/modules/notification/notification-scheduler.service';
 import { AppAnnouncementsService } from '../src/modules/notification/app-announcements.service';
+import { UserManagementEmailService } from '../src/modules/notification/user-management-email.service';
+import { PortalMajorUpdateService } from '../src/modules/notification/portal-major-update.service';
+import { PortalMajorUpdateInterceptor } from '../src/modules/notification/portal-major-update.interceptor';
 
 describe('application email module wiring', () => {
   it.each(['BREVO_API_KEY', 'Brevo_apikey'])(
@@ -36,6 +39,9 @@ describe('application email module wiring', () => {
         expect(app.get(AppointmentWhatsAppService)).toBeInstanceOf(AppointmentWhatsAppService);
         expect(app.get(NotificationSchedulerService)).toBeInstanceOf(NotificationSchedulerService);
         expect(app.get(AppAnnouncementsService)).toBeInstanceOf(AppAnnouncementsService);
+        expect(app.get(UserManagementEmailService)).toBeInstanceOf(UserManagementEmailService);
+        expect(() => app.get(PortalMajorUpdateService)).toThrow();
+        expect(() => app.get(PortalMajorUpdateInterceptor)).toThrow();
       } finally {
         await app.close();
       }

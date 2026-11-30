@@ -84,6 +84,10 @@ export type WhatsAppDailyDigest = {
 
 const doctorUsers = alias(users, 'whatsapp_doctor_user');
 const startUtc = sql`(${appointmentRequests.appointmentStart} AT TIME ZONE ${clinics.timezone})`;
+const portalNotificationPhone = sql<string | null>`coalesce(
+  nullif(btrim(${clinicUsers.notificationPhone}), ''),
+  ${users.phone}
+)`;
 
 export class WhatsAppNotificationRepository {
   constructor(private readonly db: Database) {}
@@ -121,11 +125,13 @@ export class WhatsAppNotificationRepository {
         doctorId: doctors.id,
         doctorName: doctors.name,
         doctorUserId: doctors.userId,
-        doctorPhone: sql<string | null>`CASE WHEN ${doctorUsers.active} = true AND EXISTS (
-        SELECT 1 FROM clinic_users cu WHERE cu.clinic_id = ${clinics.id}
+        doctorPhone: sql<string | null>`CASE WHEN ${doctorUsers.active} = true THEN (
+        SELECT coalesce(nullif(btrim(cu.notification_phone), ''), ${doctorUsers.phone})
+        FROM clinic_users cu WHERE cu.clinic_id = ${clinics.id}
           AND cu.user_id = ${doctorUsers.id} AND cu.doctor_id = ${doctors.id}
           AND cu.role = 'doctor' AND cu.active = true AND cu.deleted_at IS NULL
-      ) THEN ${doctorUsers.phone} ELSE NULL END`,
+        LIMIT 1
+      ) ELSE NULL END`,
         clinicServiceId: clinicServices.id,
         serviceName: clinicServices.serviceName,
       })
@@ -197,7 +203,7 @@ export class WhatsAppNotificationRepository {
 
   listActiveClinicAdmins(clinicId: string, db: Database = this.db) {
     return db
-      .select({ userId: users.id, name: users.name, phone: users.phone })
+      .select({ userId: users.id, name: users.name, phone: portalNotificationPhone })
       .from(clinicUsers)
       .innerJoin(users, eq(users.id, clinicUsers.userId))
       .where(
@@ -220,7 +226,7 @@ export class WhatsAppNotificationRepository {
       .select({
         userId: users.id,
         role: clinicUsers.role,
-        phone: users.phone,
+        phone: portalNotificationPhone,
       })
       .from(clinicUsers)
       .innerJoin(users, eq(users.id, clinicUsers.userId))
@@ -293,7 +299,12 @@ export class WhatsAppNotificationRepository {
 
   async findActivePortalUser(clinicId: string, userId: string) {
     const [row] = await this.db
-      .select({ userId: users.id, name: users.name, phone: users.phone, role: clinicUsers.role })
+      .select({
+        userId: users.id,
+        name: users.name,
+        phone: portalNotificationPhone,
+        role: clinicUsers.role,
+      })
       .from(clinicUsers)
       .innerJoin(users, eq(users.id, clinicUsers.userId))
       .where(
@@ -364,7 +375,11 @@ export class WhatsAppNotificationRepository {
         (SELECT count(*)::integer FROM appointment_requests a WHERE a.clinic_id = c.id
           AND a.status = 'pending_confirmation') AS "pendingCount",
         NULL AS "actualRevenue",
-        coalesce((SELECT jsonb_agg(jsonb_build_object('userId', u.id, 'name', u.name, 'phone', u.phone))
+        coalesce((SELECT jsonb_agg(jsonb_build_object(
+          'userId', u.id,
+          'name', u.name,
+          'phone', coalesce(nullif(btrim(cu.notification_phone), ''), u.phone)
+        ))
           FROM clinic_users cu JOIN users u ON u.id = cu.user_id
           WHERE cu.clinic_id = c.id AND cu.role = 'clinic_admin' AND cu.active = true
             AND cu.deleted_at IS NULL AND u.active = true), '[]'::jsonb) AS admins
@@ -484,13 +499,16 @@ export class WhatsAppNotificationRepository {
       await transaction.execute(sql`
         INSERT INTO whatsapp_announcement_recipients
           (announcement_id, clinic_id, recipient_type, recipient_id, role, name, phone)
-        SELECT ${row.id}::uuid, cu.clinic_id, 'user', u.id, cu.role, u.name, u.phone
+        SELECT ${row.id}::uuid, cu.clinic_id, 'user', u.id, cu.role, u.name,
+          coalesce(nullif(btrim(cu.notification_phone), ''), u.phone)
         FROM whatsapp_notification_preferences p
         JOIN clinic_users cu ON cu.clinic_id = p.clinic_id AND cu.user_id = p.recipient_id
         JOIN users u ON u.id = cu.user_id JOIN clinics c ON c.id = cu.clinic_id
         WHERE p.recipient_type = 'user' AND p.major_updates_opt_in = true
           AND cu.active = true AND cu.deleted_at IS NULL AND u.active = true AND c.active = true
-          AND cu.role IN ('clinic_admin', 'doctor') AND nullif(btrim(u.phone), '') IS NOT NULL
+          AND cu.role IN ('clinic_admin', 'doctor')
+          AND coalesce(nullif(btrim(cu.notification_phone), ''), nullif(btrim(u.phone), ''))
+            IS NOT NULL
           ${input.clinicId ? sql`AND cu.clinic_id = ${input.clinicId}::uuid` : sql``}
         ON CONFLICT (announcement_id, clinic_id, recipient_type, recipient_id) DO NOTHING
       `);
@@ -529,7 +547,7 @@ export class WhatsAppNotificationRepository {
         userId: users.id,
         patientId: sql<null>`NULL`,
         name: users.name,
-        phone: users.phone,
+        phone: portalNotificationPhone,
         role: whatsappAnnouncementRecipients.role,
         notificationEventId: whatsappAnnouncementRecipients.notificationEventId,
       })
@@ -562,7 +580,7 @@ export class WhatsAppNotificationRepository {
           isNull(clinicUsers.deletedAt),
           eq(users.active, true),
           eq(clinics.active, true),
-          sql`nullif(btrim(${users.phone}), '') IS NOT NULL`,
+          sql`nullif(btrim(${portalNotificationPhone}), '') IS NOT NULL`,
         ),
       )
       .orderBy(whatsappAnnouncementRecipients.id)
@@ -599,7 +617,8 @@ export class WhatsAppNotificationRepository {
         WHERE r.announcement_id = ${announcementId}::uuid AND r.notification_event_id IS NULL
           AND p.major_updates_opt_in = true AND cu.active = true AND cu.deleted_at IS NULL
           AND cu.role IN ('clinic_admin', 'doctor') AND u.active = true AND c.active = true
-          AND nullif(btrim(u.phone), '') IS NOT NULL
+          AND coalesce(nullif(btrim(cu.notification_phone), ''), nullif(btrim(u.phone), ''))
+            IS NOT NULL
       )`,
         ),
       )

@@ -173,11 +173,13 @@ describe('clinic login provisioning with JWT authentication', () => {
     });
     expect(createDoctorLogin.statusCode).toBe(201);
     const doctorLoginCreated = apiSuccessBodySchema.parse(createDoctorLogin.json()).data as {
-      user: { id: string; phone: string; username: string };
+      user: { id: string; phone: string | null; username: string };
+      notification_phone: string;
       membership: { doctorId: string; role: string };
     };
     expect(doctorLoginCreated.user.username).toBe('fresh.jwt.doctor.1000');
-    expect(doctorLoginCreated.user.phone).toBe('9876543210');
+    expect(doctorLoginCreated.user.phone).toBeNull();
+    expect(doctorLoginCreated.notification_phone).toBe('9876543210');
     expect(doctorLoginCreated.membership).toMatchObject({
       role: 'doctor',
       doctorId: freshDoctorId,

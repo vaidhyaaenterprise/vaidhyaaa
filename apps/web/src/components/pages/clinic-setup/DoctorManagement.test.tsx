@@ -251,6 +251,13 @@ describe('DoctorManagement predefined services', () => {
     expect(availability).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByText('Accept appointments')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Consultation fee')).toBeInTheDocument();
+
+    const row = screen.getByText('Dr. Merp').closest('.doctor-summary-row');
+    expect(row).not.toBeNull();
+    expect(row).toHaveClass('grid', 'items-center');
+    expect(row?.querySelector('.doctor-summary-details')).toHaveClass('min-w-0');
+    expect(row?.querySelector('.doctor-summary-actions')).toHaveClass('grid', 'min-w-0');
   });
 
   it('prevents duplicate availability updates and refreshes the paused state without a card loader', async () => {

@@ -76,6 +76,10 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
     'Clinic portal update',
     'An important change was saved in your clinic portal.',
   ],
+  'clinic.user_management_updated': [
+    'User management update',
+    'A user-management change was saved in your clinic portal.',
+  ],
 };
 
 function escapeHtml(value: string): string {
@@ -98,8 +102,9 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
     : ['Clinic notification', 'A new update is available in the clinic portal.'];
   // Allow only operational details. Never serialize the event payload, patient
   // concerns, diagnoses, examination notes or arbitrary HTML into email.
+  const userManagement = templateKey === 'clinic.user_management_updated';
   const fields: Array<readonly [string, string]> =
-    templateKey === 'portal.major_update'
+    templateKey === 'portal.major_update' || userManagement
       ? [
           ['clinicName', 'Clinic'],
           ['actorName', 'Updated by'],
@@ -117,9 +122,31 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
     const value = payload[key];
     return typeof value === 'string' && value.trim() ? [[label, value.trim()] as const] : [];
   });
-  if (templateKey === 'portal.major_update') {
+  if (templateKey === 'portal.major_update' || userManagement) {
     if (payload.actorRole === 'doctor') details.push(['Role', 'Doctor']);
     if (payload.actorRole === 'clinic_admin') details.push(['Role', 'Clinic admin']);
+  }
+  if (userManagement) {
+    for (const [key, label] of [
+      ['targetName', 'Login account'],
+      ['targetUsername', 'Username'],
+    ] as const) {
+      const value = payload[key];
+      if (typeof value === 'string' && value.trim()) details.push([label, value.trim()]);
+    }
+    if (payload.targetRole === 'doctor') details.push(['Account role', 'Doctor']);
+    if (payload.targetRole === 'clinic_admin') details.push(['Account role', 'Clinic admin']);
+    const allowedFields = new Set(['Username', 'Password', 'Notification phone', 'Display name']);
+    const changedFields = Array.isArray(payload.changedFields)
+      ? [
+          ...new Set(
+            payload.changedFields.filter(
+              (value): value is string => typeof value === 'string' && allowedFields.has(value),
+            ),
+          ),
+        ]
+      : [];
+    if (changedFields.length > 0) details.push(['Changed fields', changedFields.join(', ')]);
   }
   const closing = 'Open the clinic portal to review the full details.';
   return {
@@ -202,6 +229,45 @@ export class NotificationDeliveryService {
           throw new AppError('VALIDATION_ERROR', 'A valid recipient email address is required.');
         }
         recipient = emailRecipient.data;
+        if (templateKey === 'clinic.user_management_updated') {
+          if (
+            claimed.eventType !== 'clinic.user_management_updated' ||
+            claimed.recipientType !== 'clinic_admin'
+          ) {
+            return this.repos.notification.markCancelled(
+              clinicId,
+              notificationEventId,
+              'user_management_email_invalid_recipient_type',
+            );
+          }
+          let eligible: boolean;
+          try {
+            const members = await this.repos.auth.listClinicUsers(clinicId);
+            eligible = members.some(
+              ({ membership, user }) =>
+                membership.clinicId === clinicId &&
+                membership.userId === user.id &&
+                membership.role === 'clinic_admin' &&
+                membership.active &&
+                membership.deletedAt === null &&
+                user.active &&
+                user.email?.trim().toLowerCase() === recipient.toLowerCase(),
+            );
+          } catch {
+            return this.repos.notification.markFailed({
+              clinicId,
+              notificationEventId,
+              error: 'user_management_email_recipient_check_failed',
+            });
+          }
+          if (!eligible) {
+            return this.repos.notification.markCancelled(
+              clinicId,
+              notificationEventId,
+              'user_management_email_recipient_no_longer_active',
+            );
+          }
+        }
       }
 
       const providerResult = await this.sendViaChannel(

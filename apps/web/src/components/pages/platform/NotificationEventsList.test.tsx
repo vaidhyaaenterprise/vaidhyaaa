@@ -75,7 +75,12 @@ describe('platform notification delivery monitoring', () => {
     ]);
     render(<NotificationEventsList />);
     await screen.findByText('2 of 2 events');
-    for (const name of ['appointment.created', 'clinic.daily_digest', 'app.major_update'])
+    for (const name of [
+      'appointment.created',
+      'clinic.daily_digest',
+      'app.major_update',
+      'clinic.user_management_updated',
+    ])
       expect(screen.getByRole('option', { name })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Filter by status' }), {
       target: { value: 'uncertain' },

@@ -25,6 +25,7 @@ import { AppAnnouncementsService } from './app-announcements.service';
 import { AppAnnouncementsController } from './app-announcements.controller';
 import { EvolutionWebhookService } from './evolution-webhook.service';
 import { EvolutionWebhookController } from './evolution-webhook.controller';
+import { UserManagementEmailService } from './user-management-email.service';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { EvolutionWebhookController } from './evolution-webhook.controller';
     AppAnnouncementsController,
   ],
   providers: [
+    UserManagementEmailService,
     EvolutionWebhookService,
     AppointmentWhatsAppService,
     NotificationSchedulerService,
@@ -56,6 +58,7 @@ import { EvolutionWebhookController } from './evolution-webhook.controller';
     NotificationJobsRegistrar,
   ],
   exports: [
+    UserManagementEmailService,
     AppointmentWhatsAppService,
     NotificationSchedulerService,
     NotificationOutboxService,

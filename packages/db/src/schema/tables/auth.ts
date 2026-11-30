@@ -35,6 +35,7 @@ export const clinicUsers = pgTable(
     userId: uuid('user_id').notNull(),
     role: text('role').notNull(),
     doctorId: uuid('doctor_id'),
+    notificationPhone: text('notification_phone'),
     active: boolean('active').notNull().default(true),
     invitedByUserId: uuid('invited_by_user_id'),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),

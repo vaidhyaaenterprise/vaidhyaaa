@@ -38,6 +38,8 @@ describe('WhatsApp scheduling queries', () => {
       "cu.role = 'doctor' AND cu.active = true AND cu.deleted_at IS NULL",
     );
     expect(query.sql).toContain('cu.doctor_id = "doctors"."id"');
+    expect(query.sql).toContain('cu.notification_phone');
+    expect(query.sql).toContain('coalesce(nullif(btrim(cu.notification_phone)');
     expect(query.sql).toContain("'appointment.created_manual', 'appointment.rescheduled'");
     expect(query.sql).toContain("AT TIME ZONE 'UTC'");
     expect(query.sql).not.toContain("'appointment.patient_name_updated'");
@@ -62,6 +64,8 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain('"clinic_users"."deleted_at" is null');
     expect(query.sql).toContain('"users"."active" =');
     expect(query.sql).toContain('"phone"');
+    expect(query.sql).toContain('"clinic_users"."notification_phone"');
+    expect(query.sql).toContain('coalesce(');
     expect(query.sql).not.toContain('username');
     expect(query.sql).not.toContain('password');
   });
@@ -75,6 +79,8 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain('"clinic_users"."deleted_at" is null');
     expect(query.sql).toContain('"users"."active" =');
     expect(query.sql).toContain('"clinic_users"."user_id" =');
+    expect(query.sql).toContain('"clinic_users"."notification_phone"');
+    expect(query.sql).toMatch(/coalesce\(\s*nullif\(btrim\(/);
   });
 
   it('reports calendar-day counts and explicitly unavailable revenue, never prices', async () => {
@@ -86,6 +92,8 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain("e.event_type = 'appointment.cancelled'");
     expect(query.sql).toContain('NULL AS "actualRevenue"');
     expect(query.sql).toContain("a.status = 'pending_confirmation'");
+    expect(query.sql).toContain('cu.notification_phone');
+    expect(query.sql).toContain('coalesce(nullif(btrim(cu.notification_phone)');
     expect(query.sql).not.toMatch(/consultation_fee|followup_fee|sum\(/);
     expect(query.params).toContain('2026-11-26');
   });
@@ -103,6 +111,8 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain('"major_updates_opt_in" =');
     expect(query.sql).toContain('"users"."active" =');
     expect(query.sql).toContain('"clinic_users"."deleted_at" is null');
+    expect(query.sql).toContain('"clinic_users"."notification_phone"');
+    expect(query.sql).toContain('coalesce(');
     expect(query.sql).toContain(
       '"whatsapp_notification_preferences"."clinic_id" = "whatsapp_announcement_recipients"."clinic_id"',
     );
@@ -377,6 +387,8 @@ describe('announcement publication', () => {
       'cu.active = true AND cu.deleted_at IS NULL AND u.active = true AND c.active = true',
     );
     expect(query.sql).toContain('AND cu.clinic_id =');
+    expect(query.sql).toContain('cu.notification_phone');
+    expect(query.sql).toContain('coalesce(nullif(btrim(cu.notification_phone)');
     expect(query.sql).toContain('ON CONFLICT');
     expect(query.sql).not.toContain('JOIN patients');
     expect(query.params).toContain('clinic-a');

@@ -88,6 +88,7 @@ const EVENT_TYPE_OPTIONS = [
   'staff.emergency_alert',
   'patient.otp',
   'clinic.daily_digest',
+  'clinic.user_management_updated',
   'app.major_update',
 ];
 

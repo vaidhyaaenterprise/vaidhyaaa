@@ -8,6 +8,7 @@ export const clinicUserResponseSchema = z.object({
   user_id: uuidSchema,
   role: z.enum(['clinic_admin', 'doctor']),
   doctor_id: uuidSchema.nullable(),
+  notification_phone: z.string().nullable(),
   active: z.boolean(),
   user: z.object({
     id: uuidSchema,

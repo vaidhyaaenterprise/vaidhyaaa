@@ -31,20 +31,20 @@ describe('clinic user API', () => {
   it('uses clinic-scoped read and mutation paths', async () => {
     vi.mocked(apiGet).mockResolvedValue({ users: [], clinic_login_number: '1003' });
     vi.mocked(apiPost).mockResolvedValue({
+      notification_phone: '9876543210',
       user: {
         id: 'doctor-user-id',
         name: 'Dr Priya',
-        phone: '9876543210',
         username: 'dr.priya.1003',
         active: true,
       },
       membership: {},
     });
     vi.mocked(apiPatch).mockResolvedValue({
+      notification_phone: '9876543210',
       user: {
         id: 'doctor-user-id',
         name: 'Dr Priya',
-        phone: '9876543210',
         username: 'priya.1003',
         active: true,
       },

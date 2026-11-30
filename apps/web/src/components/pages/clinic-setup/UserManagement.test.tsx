@@ -72,6 +72,7 @@ function clinicUsersResponse(): { clinic_login_number: string; users: ClinicUser
         user_id: ADMIN_USER_ID,
         role: 'clinic_admin' as const,
         doctor_id: null,
+        notification_phone: null,
         active: true,
         user: {
           id: ADMIN_USER_ID,
@@ -88,6 +89,7 @@ function clinicUsersResponse(): { clinic_login_number: string; users: ClinicUser
         user_id: DOCTOR_USER_ID,
         role: 'doctor' as const,
         doctor_id: DOCTOR_ID,
+        notification_phone: '8778758463',
         active: true,
         doctor: {
           qualification: 'MD',
@@ -97,7 +99,7 @@ function clinicUsersResponse(): { clinic_login_number: string; users: ClinicUser
           id: DOCTOR_USER_ID,
           name: 'Dr Existing',
           email: null,
-          phone: '8778758463',
+          phone: '9999999999',
           username: 'existing.1003',
           active: true,
         },
@@ -126,12 +128,13 @@ function clinicUsersWithDoctorLoginResponse({
         user_id: NEW_DOCTOR_USER_ID,
         role: 'doctor' as const,
         doctor_id: doctorId,
+        notification_phone: '9876543210',
         active: true,
         user: {
           id: NEW_DOCTOR_USER_ID,
           name,
           email: null,
-          phone: '9876543210',
+          phone: null,
           username,
           active: true,
         },
@@ -152,6 +155,7 @@ function clinicUsersWithAdminLoginResponse() {
         user_id: NEW_ADMIN_USER_ID,
         role: 'clinic_admin' as const,
         doctor_id: null,
+        notification_phone: null,
         active: true,
         user: {
           id: NEW_ADMIN_USER_ID,
@@ -185,20 +189,20 @@ beforeEach(() => {
     },
   ]);
   mockedCreateClinicUserLogin.mockReset().mockResolvedValue({
+    notification_phone: '9876543210',
     user: {
       id: 'new-user',
       name: 'Dr Priya Kumar',
-      phone: '9876543210',
       username: 'priya.login.1003',
       active: true,
     },
     membership: {},
   });
   mockedUpdateClinicUserLogin.mockReset().mockResolvedValue({
+    notification_phone: '8778758463',
     user: {
       id: DOCTOR_USER_ID,
       name: 'Dr Existing',
-      phone: '8778758463',
       username: 'updated.1003',
       active: true,
     },
@@ -314,10 +318,10 @@ describe('UserManagement', () => {
         },
       ]);
     mockedCreateClinicUserLogin.mockResolvedValueOnce({
+      notification_phone: '9876543210',
       user: {
         id: NEW_DOCTOR_USER_ID,
         name: 'Dr Newly Added',
-        phone: '9876543210',
         username: 'newly.added.1003',
         active: true,
       },
@@ -568,10 +572,10 @@ describe('UserManagement', () => {
       .mockResolvedValueOnce(clinicUsersResponse())
       .mockResolvedValue(clinicUsersWithAdminLoginResponse());
     mockedCreateClinicUserLogin.mockResolvedValueOnce({
+      notification_phone: null,
       user: {
         id: NEW_ADMIN_USER_ID,
         name: 'Front Desk Admin',
-        phone: null,
         username: 'front.desk.admin.1003',
         active: true,
       },

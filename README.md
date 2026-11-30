@@ -97,7 +97,9 @@ Use a Brevo **API key** for HTTP delivery. Brevo SMTP uses its own SMTP key in `
 
 If email fails, inspect the response's `error.details.reason` and the API log for its request ID. Email failures distinguish missing provider/sender configuration, rejected credentials or sender, rate limits, and uncertain delivery such as timeouts. Only fixed messages and allowlisted diagnostic fields reach the browser; credentials, verification codes, recipient addresses, and raw provider responses are excluded. Configuration, authentication, sender, and request rejections invalidate the unsent code so the caller can retry after correcting the cause. Provider rate limits retain the resend cooldown to avoid repeated requests while sending is throttled. When delivery is uncertain, the code and cooldown remain valid because the email may still arrive.
 
-Email verification continues through Brevo. Password-reset codes also use WhatsApp when enabled and a phone is saved. Routine portal/settings edits no longer trigger update announcements; the WhatsApp matrix below governs notifications.
+Email verification continues through Brevo. Password-reset codes also use WhatsApp when enabled and a phone is saved.
+
+User management additionally emails all active clinic administrators with a valid saved email in the same clinic when a login is created, login details/credentials are changed, or a doctor's access is paused. Messages identify the clinic, account, action, actor, time, and changed field names; passwords, password hashes, salts, OTPs, and phone values are excluded. Events are saved to the existing notification outbox after the user change commits, then sent through the configured email provider. Failed or unchanged edits and repeated pauses do not create emails. Email failures do not undo a saved change. These emails require no additional migration beyond the existing email outbox schema. Clinic-profile, schedule, holiday, and other settings edits remain outside this targeted email feature; WhatsApp follows its separate matrix below.
 
 ## WhatsApp notifications (Evolution API 2.3.8)
 

@@ -16,6 +16,7 @@ describe('notification compatibility', () => {
       'appointment.rescheduled',
       'appointment.reminder',
       'clinic.daily_digest',
+      'clinic.user_management_updated',
       'app.major_update',
       'portal.major_update',
       'patient.otp',

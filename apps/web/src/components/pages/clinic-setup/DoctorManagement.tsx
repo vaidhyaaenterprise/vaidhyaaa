@@ -670,11 +670,11 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                 return (
                   <div
                     key={doctor.id}
-                    className={`doctor-summary-row flex min-w-0 flex-col gap-3 rounded-lg border p-3 ${
+                    className={`doctor-summary-row grid min-w-0 items-center gap-4 rounded-xl border p-4 ${
                       doctor.active ? 'border-slate-200 bg-white' : 'border-amber-200 bg-amber-50'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="doctor-summary-details min-w-0">
                       <p className="break-words font-bold text-slate-900">{doctorName}</p>
                       <p className="break-words text-sm text-slate-500">
                         {doctor.specialization || 'No qualification'}
@@ -683,10 +683,17 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                         Service: {displayServiceName(doctor.serviceKey, doctor.serviceName)}
                       </p>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 sm:justify-end">
-                      <span className="text-sm font-bold text-slate-900">Rs.{doctor.fee}</span>
-                      <div className="flex items-center gap-3">
-                        <span className="text-right">
+                    <div className="doctor-summary-actions grid min-w-0 gap-3">
+                      <span className="doctor-summary-fee block min-w-[7rem]">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          Consultation fee
+                        </span>
+                        <span className="block whitespace-nowrap text-base font-bold tabular-nums text-slate-900">
+                          Rs.{doctor.fee}
+                        </span>
+                      </span>
+                      <div className="doctor-summary-availability flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2">
+                        <span className="min-w-0">
                           <span className="block text-xs font-bold text-slate-700">
                             Accept appointments
                           </span>
@@ -734,7 +741,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                       <p
                         id={errorId}
                         role="alert"
-                        className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
+                        className="doctor-summary-error rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
                       >
                         {rowError}
                       </p>
