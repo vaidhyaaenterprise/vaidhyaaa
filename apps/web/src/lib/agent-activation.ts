@@ -1,7 +1,6 @@
 import { ApiRequestError } from '@/lib/api/client';
 
 const SETUP_LABELS: Record<string, string> = {
-  fallback_phone: 'a staff contact number in Settings → Agent settings',
   active_doctor: 'an active doctor',
   active_clinic_service: 'an active clinic service',
   doctor_service_mapping: 'a service assigned to a doctor',

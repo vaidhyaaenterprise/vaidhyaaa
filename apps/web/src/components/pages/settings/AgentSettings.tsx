@@ -40,16 +40,6 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
 
   const handleSave = async () => {
     if (saveInProgress.current) return;
-    const phone = tempSettings.fallbackPhone?.replace(/[\s().-]/g, '');
-    const contactChanged = tempSettings.fallbackPhone !== settings.fallbackPhone;
-    if (
-      phone &&
-      (contactChanged || tempSettings.agentEnabled) &&
-      !/^\+?[1-9]\d{7,14}$/.test(phone)
-    ) {
-      setSaveError('Enter a valid staff contact number.');
-      return;
-    }
     saveInProgress.current = true;
     setSaving(true);
     setSaveError(null);
@@ -162,31 +152,6 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
                 )}
               </div>
             </label>
-          </div>
-
-          <div>
-            <label
-              htmlFor="agent-staff-phone"
-              className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500"
-            >
-              Staff contact number
-            </label>
-            <input
-              id="agent-staff-phone"
-              type="tel"
-              autoComplete="tel"
-              value={tempSettings.fallbackPhone ?? ''}
-              onChange={(event) =>
-                setTempSettings({ ...tempSettings, fallbackPhone: event.target.value })
-              }
-              disabled={saving}
-              placeholder="+91 98765 43210"
-              aria-describedby="agent-staff-phone-help"
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-            />
-            <p id="agent-staff-phone-help" className="mt-1 text-xs text-slate-500">
-              Required to enable the agent. Used when clinic staff need to assist a caller.
-            </p>
           </div>
 
           <div>

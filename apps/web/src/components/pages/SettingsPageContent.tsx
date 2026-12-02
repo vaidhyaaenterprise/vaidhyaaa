@@ -43,7 +43,6 @@ function mapSettingsToAgent(
     bookingMode: settings.booking_mode as AgentSettingsType['bookingMode'],
     language,
     onboardingComplete: true,
-    fallbackPhone: settings.fallback_phone,
   };
 }
 
@@ -280,9 +279,6 @@ export function SettingsPageContent() {
         ? { agent_enabled: next.agentEnabled }
         : {}),
       ...(next.bookingMode !== agentSettings.bookingMode ? { booking_mode: next.bookingMode } : {}),
-      ...((next.fallbackPhone?.trim() || null) !== (agentSettings.fallbackPhone?.trim() || null)
-        ? { fallback_phone: next.fallbackPhone?.trim() || null }
-        : {}),
     };
     const settingsChanged = Object.keys(patch).length > 0;
     let confirmed = agentSettings;

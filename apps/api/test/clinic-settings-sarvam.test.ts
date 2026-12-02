@@ -59,62 +59,38 @@ function actualReadinessSetup(fallbackPhone: string | null) {
   return { service, current, limit, apply, updateClinicSettings, insertAuditLog };
 }
 
-describe('agent readiness with proposed staff contact changes', () => {
-  it('keeps a missing saved contact as an activation prerequisite', async () => {
-    const h = actualReadinessSetup(null);
+describe('agent activation without a required staff contact', () => {
+  it.each([null, '', '   '])('reports ready with saved fallback contact %s', async (value) => {
+    const h = actualReadinessSetup(value);
     await expect(h.service.assessAgentReadiness('clinic-1')).resolves.toEqual({
-      ready: false,
-      missing: ['fallback_phone'],
+      ready: true,
+      missing: [],
     });
     expect(h.limit).toHaveBeenCalledTimes(7);
   });
 
-  it('uses the supplied contact and keeps the unsaved database snapshot unchanged', async () => {
-    const h = actualReadinessSetup(null);
-    await expect(
-      h.service.assessAgentReadiness('clinic-1', { fallback_phone: '9876543210' }),
-    ).resolves.toEqual({ ready: true, missing: [] });
-    expect(h.current.fallbackPhone).toBeNull();
-    expect(h.updateClinicSettings).not.toHaveBeenCalled();
-  });
-
-  it.each([null, ''])(
-    'rejects an explicit contact clear of %s despite a saved contact',
+  it.each([null, '', '   '])(
+    'activates through Sarvam with saved fallback contact %s',
     async (value) => {
-      const h = actualReadinessSetup('9876543210');
+      const h = actualReadinessSetup(value);
       await expect(
-        h.service.assessAgentReadiness('clinic-1', { fallback_phone: value }),
-      ).resolves.toEqual({ ready: false, missing: ['fallback_phone'] });
+        h.service.patchSettings('clinic-1', { agent_enabled: true }, 'actor-1'),
+      ).resolves.toMatchObject({ agentEnabled: true, fallbackPhone: value });
+      expect(h.apply).toHaveBeenCalledWith(
+        'clinic-1',
+        true,
+        {
+          agentEnabled: true,
+          updatedByUserId: 'actor-1',
+        },
+        'actor-1',
+      );
+      expect(h.current).toMatchObject({ agentEnabled: false, fallbackPhone: value });
+      expect(h.updateClinicSettings).not.toHaveBeenCalled();
     },
   );
 
-  it('allows setting the contact and enabling in one provider-confirmed save', async () => {
-    const h = actualReadinessSetup(null);
-    await expect(
-      h.service.patchSettings(
-        'clinic-1',
-        {
-          agent_enabled: true,
-          fallback_phone: '9876543210',
-        },
-        'actor-1',
-      ),
-    ).resolves.toMatchObject({ agentEnabled: true, fallbackPhone: '9876543210' });
-    expect(h.apply).toHaveBeenCalledWith(
-      'clinic-1',
-      true,
-      {
-        agentEnabled: true,
-        fallbackPhone: '9876543210',
-        updatedByUserId: 'actor-1',
-      },
-      'actor-1',
-    );
-    expect(h.current).toMatchObject({ agentEnabled: false, fallbackPhone: null });
-    expect(h.updateClinicSettings).not.toHaveBeenCalled();
-  });
-
-  it('blocks activating and clearing the contact together before invoking Sarvam', async () => {
+  it('keeps the optional legacy fallback field compatible while activating', async () => {
     const h = actualReadinessSetup('9876543210');
     await expect(
       h.service.patchSettings(
@@ -125,15 +101,21 @@ describe('agent readiness with proposed staff contact changes', () => {
         },
         'actor-1',
       ),
-    ).rejects.toMatchObject({
-      code: 'CLINIC_SETUP_INCOMPLETE',
-      details: { missing: ['fallback_phone'] },
-    });
-    expect(h.apply).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({ agentEnabled: true, fallbackPhone: null });
+    expect(h.apply).toHaveBeenCalledWith(
+      'clinic-1',
+      true,
+      {
+        agentEnabled: true,
+        fallbackPhone: null,
+        updatedByUserId: 'actor-1',
+      },
+      'actor-1',
+    );
     expect(h.updateClinicSettings).not.toHaveBeenCalled();
   });
 
-  it('still blocks other missing prerequisites when a contact is supplied', async () => {
+  it('still blocks other missing clinic setup prerequisites', async () => {
     const h = actualReadinessSetup(null);
     h.limit.mockResolvedValueOnce([]);
     await expect(
@@ -141,7 +123,6 @@ describe('agent readiness with proposed staff contact changes', () => {
         'clinic-1',
         {
           agent_enabled: true,
-          fallback_phone: '9876543210',
         },
         'actor-1',
       ),
@@ -152,7 +133,7 @@ describe('agent readiness with proposed staff contact changes', () => {
     expect(h.apply).not.toHaveBeenCalled();
   });
 
-  it('does not save a proposed contact or flag after a rejected activation', async () => {
+  it('does not save the flag after a rejected activation without a staff contact', async () => {
     const h = actualReadinessSetup(null);
     const error = new SarvamDeploymentError('authentication_failed');
     h.apply.mockRejectedValueOnce(error);
@@ -161,7 +142,6 @@ describe('agent readiness with proposed staff contact changes', () => {
         'clinic-1',
         {
           agent_enabled: true,
-          fallback_phone: '9876543210',
         },
         'actor-1',
       ),

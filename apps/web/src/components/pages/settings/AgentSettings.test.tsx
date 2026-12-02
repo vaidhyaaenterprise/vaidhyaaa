@@ -19,13 +19,12 @@ function deferred() {
 }
 
 describe('AgentSettings', () => {
-  it('allows pausing an existing agent without forcing an unrelated legacy contact correction', async () => {
+  it('allows pausing an existing agent without a staff contact field', async () => {
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
     render(
       <AgentSettings
         settings={{
           agentEnabled: true,
-          fallbackPhone: 'old-invalid-number',
           bookingMode: 'pending_confirmation',
           language: 'english',
           onboardingComplete: true,
@@ -38,7 +37,7 @@ describe('AgentSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(onUpdateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ agentEnabled: false, fallbackPhone: 'old-invalid-number' }),
+        expect.objectContaining({ agentEnabled: false }),
       ),
     );
   });
@@ -70,7 +69,6 @@ describe('AgentSettings', () => {
     expect(screen.getByRole('checkbox', { name: 'Enable voice agent' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Booking mode' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Agent language' })).toBeDisabled();
-    expect(screen.getByRole('textbox', { name: 'Staff contact number' })).toBeDisabled();
     expect(screen.queryByText('Active')).not.toBeInTheDocument();
     await act(async () => {
       save.resolve();
@@ -127,7 +125,7 @@ describe('AgentSettings', () => {
     },
   );
 
-  it('edits the language and required staff contact without exposing answering modes', async () => {
+  it('edits language and booking mode without exposing staff contact or answering controls', async () => {
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
 
     render(
@@ -151,10 +149,8 @@ describe('AgentSettings', () => {
     expect(screen.queryByText('Answering mode')).not.toBeInTheDocument();
     expect(screen.queryByText('Rings before overflow')).not.toBeInTheDocument();
     expect(screen.queryByText(/Fallback phone/)).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Staff contact number' })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Staff contact number' }), {
-      target: { value: '+919876543210' },
-    });
+    expect(screen.queryByRole('textbox', { name: 'Staff contact number' })).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('+91 98765 43210')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Booking mode' }), {
@@ -171,30 +167,7 @@ describe('AgentSettings', () => {
         bookingMode: 'auto_confirm',
         language: 'english',
         onboardingComplete: true,
-        fallbackPhone: '+919876543210',
       });
     });
-  });
-
-  it('keeps an invalid staff contact in the form instead of starting activation', async () => {
-    const onUpdateSettings = vi.fn();
-    render(
-      <AgentSettings
-        settings={{
-          agentEnabled: false,
-          bookingMode: 'pending_confirmation',
-          language: 'english',
-          onboardingComplete: true,
-        }}
-        onUpdateSettings={onUpdateSettings}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Staff contact number' }), {
-      target: { value: '123' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid staff contact number.');
-    expect(onUpdateSettings).not.toHaveBeenCalled();
   });
 });

@@ -152,7 +152,7 @@ afterEach(() => {
 });
 
 describe('SettingsPageContent navigation safety', () => {
-  it('saves a new staff contact and activation together', async () => {
+  it('activates with no saved staff contact and sends only the agent change', async () => {
     mockedFetchClinicSettings.mockResolvedValue({
       ...clinicSettings(FIRST_CLINIC_ID),
       agent_enabled: false,
@@ -160,15 +160,12 @@ describe('SettingsPageContent navigation safety', () => {
     render(<SettingsPageContent />);
     await screen.findByText('Agent settings');
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Staff contact number' }), {
-      target: { value: '+919876543210' },
-    });
+    expect(screen.queryByRole('textbox', { name: 'Staff contact number' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(mockedPatchClinicSettings).toHaveBeenCalledWith(FIRST_CLINIC_ID, {
         agent_enabled: true,
-        fallback_phone: '+919876543210',
       }),
     );
     expect(await screen.findByText('Active')).toBeInTheDocument();

@@ -3,7 +3,7 @@ import { ApiRequestError } from './api/client';
 import { formatAgentActivationError } from './agent-activation';
 
 describe('agent activation errors', () => {
-  it('explains missing prerequisites and where the staff contact can be set', () => {
+  it('explains current prerequisites without asking for a staff contact', () => {
     expect(
       formatAgentActivationError(
         new ApiRequestError({
@@ -14,9 +14,7 @@ describe('agent activation errors', () => {
           },
         }),
       ),
-    ).toBe(
-      'Before enabling the voice agent, configure a staff contact number in Settings → Agent settings, an active doctor.',
-    );
+    ).toBe('Before enabling the voice agent, configure an active doctor.');
   });
   it('handles a readiness error without a usable missing list', () => {
     expect(

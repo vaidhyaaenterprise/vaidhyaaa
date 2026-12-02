@@ -173,18 +173,8 @@ export class ClinicSettingsService {
     return updated;
   }
 
-  async assessAgentReadiness(
-    clinicId: string,
-    overrides: Pick<ClinicSettingsPatchInput, 'fallback_phone'> = {},
-  ): Promise<AgentReadinessResult> {
+  async assessAgentReadiness(clinicId: string): Promise<AgentReadinessResult> {
     const missing: string[] = [];
-    const [settings] = await this.repos.clinics.findClinicSettings(clinicId);
-    const fallbackPhone =
-      overrides.fallback_phone === undefined ? settings?.fallbackPhone : overrides.fallback_phone;
-    if (!fallbackPhone) {
-      missing.push('fallback_phone');
-    }
-
     const db = this.dbService.database;
     const activeDoctors = await db
       .select({ id: doctors.id })
@@ -261,12 +251,7 @@ export class ClinicSettingsService {
 
   async patchSettings(clinicId: string, patch: ClinicSettingsPatchInput, actorUserId: string) {
     if (patch.agent_enabled === true) {
-      // Readiness uses the proposed contact number without saving any settings
-      // before the deployment provider confirms activation.
-      const readiness =
-        patch.fallback_phone === undefined
-          ? await this.assessAgentReadiness(clinicId)
-          : await this.assessAgentReadiness(clinicId, { fallback_phone: patch.fallback_phone });
+      const readiness = await this.assessAgentReadiness(clinicId);
       if (!readiness.ready) {
         await this.dbService.insertAuditLog({
           clinicId,

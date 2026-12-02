@@ -15,7 +15,6 @@ export interface AgentSettings {
   bookingMode: BookingMode;
   language: AgentLanguage;
   onboardingComplete: boolean;
-  fallbackPhone?: string | null;
 }
 
 export interface NotificationSettings {

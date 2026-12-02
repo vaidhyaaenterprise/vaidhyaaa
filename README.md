@@ -123,7 +123,7 @@ The existing clinic-readiness validation still runs before activation. The API p
 
 If creation times out or its response cannot be verified, its result is uncertain: the code blocks another create until the existing deployment is checked in Sarvam. Known deployment IDs remain available for pause/resume reconciliation. Credentials and full provider responses (including `created_by`/`updated_by`, which may contain keys) are never stored or exposed. Current API failures show only fixed, allowlisted diagnostics.
 
-The Home dashboard's **AI Voice Agent** switch reads the current saved status and uses the same activation API as Settings. It shows progress and errors and updates only after the API acknowledges the change. Successful changes synchronize the status controls within the current tab. A required staff contact can be entered in **Settings → Agent settings → Staff contact number** and saved together with activation; other clinic-readiness prerequisites remain enforced.
+The Home dashboard's **AI Voice Agent** switch reads the current saved status and uses the same activation API as Settings. It shows progress and errors and updates only after the API acknowledges the change. Successful changes synchronize the status controls within the current tab. Agent settings do not display or submit a staff contact number, and Sarvam activation does not require one. Other clinic-readiness prerequisites remain enforced.
 
 Inspect deployment state with a read-only query:
 
