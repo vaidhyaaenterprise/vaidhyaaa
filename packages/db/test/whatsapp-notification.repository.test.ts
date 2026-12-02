@@ -28,6 +28,10 @@ describe('WhatsApp scheduling queries', () => {
     const now = new Date('2026-11-27T02:30:00Z');
     const query = repository.listReminderCandidates(now).toSQL();
     expect(query.sql).toContain('AT TIME ZONE "clinics"."timezone"');
+    expect(query.sql).toContain("nullif(concat_ws(', ',");
+    for (const column of ['address_line1', 'address_line2', 'city', 'state', 'postal_code']) {
+      expect(query.sql).toContain(`nullif(btrim("clinics"."${column}"), '')`);
+    }
     expect(query.sql).toContain("interval '24 hours'");
     expect(query.params).toContain('confirmed');
     expect(query.params).not.toContain('pending_confirmation');

@@ -20,7 +20,11 @@ import {
   searchPatientHistory,
   type CallbackRequestApiRow,
 } from '@/lib/api/clinic-clinical';
-import { fetchClinicProfile, fetchClinicSettings } from '@/lib/api/clinic-settings';
+import {
+  fetchClinicProfile,
+  fetchClinicSettings,
+  subscribeClinicSettings,
+} from '@/lib/api/clinic-settings';
 import { ApiRequestError } from '@/lib/api/client';
 import { getClinicDate } from '@/lib/home-dashboard';
 import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
@@ -128,6 +132,8 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
 vi.mock('@/lib/api/clinic-settings', () => ({
   fetchClinicSettings: vi.fn(),
   fetchClinicProfile: vi.fn(),
+  patchClinicSettings: vi.fn(),
+  subscribeClinicSettings: vi.fn(() => () => undefined),
 }));
 
 function shiftDate(date: string, days: number): string {
@@ -209,6 +215,9 @@ const mockedFetchClinicSettings = vi.mocked(fetchClinicSettings);
 const mockedFetchClinicProfile = vi.mocked(fetchClinicProfile);
 
 beforeEach(() => {
+  vi.mocked(subscribeClinicSettings)
+    .mockReset()
+    .mockImplementation(() => () => undefined);
   refreshSetup.mockReset();
   vi.mocked(useClinicSetupStatus).mockReturnValue({
     status: 'ready',
@@ -278,7 +287,21 @@ beforeEach(() => {
   ]);
   mockedFetchHolidays.mockReset().mockResolvedValue([]);
   mockedSearchPatientHistory.mockReset().mockResolvedValue([]);
-  mockedFetchClinicSettings.mockReset().mockRejectedValue(new Error('Settings unavailable'));
+  mockedFetchClinicSettings.mockReset().mockResolvedValue({
+    clinic_id: '00000000-0000-0000-0000-000000000001',
+    agent_enabled: false,
+    answering_mode: 'always_on',
+    fallback_phone: '+919876543210',
+    overflow_after_rings: null,
+    booking_mode: 'pending_confirmation',
+    max_concurrent_calls: 3,
+    recording_retention_days: 10,
+    transcript_retention_days: 30,
+    notify_staff_on_pending_appointment: true,
+    pending_appointment_notification_channel: null,
+    allow_doctor_service_edit: false,
+    allow_patient_auto_cancel: false,
+  });
   mockedFetchClinicProfile.mockReset().mockResolvedValue({
     name: 'Test Clinic',
     clinic_unique_number: 100001,
@@ -298,6 +321,30 @@ afterEach(() => {
 });
 
 describe('HomePage dashboard', () => {
+  it('keeps the header switch and dashboard status synchronized after an acknowledged change', async () => {
+    const listeners = new Set<Parameters<typeof subscribeClinicSettings>[0]>();
+    vi.mocked(subscribeClinicSettings).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    });
+    const saved = await mockedFetchClinicSettings(CLINIC_ID);
+    render(<HomePageContent />);
+    await screen.findByText('Agent: inactive');
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeEnabled(),
+    );
+    act(() => {
+      for (const listener of listeners) listener(CLINIC_ID, { ...saved, agent_enabled: true });
+    });
+    expect(screen.getByText('Agent: active')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+  });
+
   it('renders the portal home heading and agent toggle for admin', async () => {
     render(<HomePageContent />);
 

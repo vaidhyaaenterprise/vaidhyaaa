@@ -152,40 +152,73 @@ export function renderWhatsAppMessage(
   const patient = text(payload, 'patient_name');
   const doctor = `Dr. ${text(payload, 'doctor_name').replace(/^(?:dr\.?\s+)+/i, '')}`;
   const when = appointmentWhen(payload);
+  const location =
+    typeof payload.clinic_address === 'string' && payload.clinic_address.trim()
+      ? text(payload, 'clinic_address', 1500)
+      : '';
+  const whenAt = `${when}${location ? ` at ${location}` : ''}`;
+  const patientRecipient = templateKey.endsWith('.patient');
+  const doctorRecipient = templateKey.endsWith('.doctor');
+  const greeting = `Hi ${patientRecipient ? patient : doctorRecipient ? doctor : 'Admin'}, `;
+  const subject = patientRecipient
+    ? `your appointment with ${clinic}`
+    : `the appointment for ${patient}${doctorRecipient ? '' : ` with ${doctor}`} at ${clinic}`;
+  const request = patientRecipient
+    ? `your appointment request with ${clinic}`
+    : `the appointment request for ${patient}${doctorRecipient ? '' : ` with ${doctor}`} at ${clinic}`;
   const reference =
     payload.appointment_id === undefined
       ? ''
-      : `\nReference: ${text(payload, 'appointment_id', 120)}`;
-  const details = `Patient: ${patient}\nDoctor: ${doctor}\nWhen: ${when}${reference}`;
+      : `Booking ID: ${text(payload, 'appointment_id', 120)}`;
+  const message = (body: string, extra: string[] = []) =>
+    [
+      `${greeting}${body}`,
+      ...(patientRecipient ? [`Doctor: ${doctor}`] : []),
+      ...extra,
+      ...(!location ? ['Location: Please contact the clinic for the address.'] : []),
+      reference,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  const reason = () =>
+    `Reason: ${typeof payload.reason === 'string' && payload.reason.trim() ? text(payload, 'reason', 1000) : 'Not provided'}`;
   if (templateKey === 'whatsapp.reminder.patient') {
     const hours = count(payload, 'reminder_hours');
     if (hours !== 1 && hours !== 24) invalid();
-    return `${clinic}\nUpcoming appointment reminder\n${details}`;
+    return message(`this is a reminder that ${subject} is scheduled for ${whenAt}.`);
   }
   if (templateKey.startsWith('whatsapp.reschedule.')) {
     const previous =
       payload.previous_appointment_start === undefined
-        ? ''
-        : `\nPrevious: ${appointmentWhen(payload, true)}`;
-    return `${clinic}\nAppointment rescheduled\n${details}${previous}\nReason: ${typeof payload.reason === 'string' && payload.reason.trim() ? text(payload, 'reason', 1000) : 'Not provided'}`;
+        ? []
+        : [`Previous appointment: ${appointmentWhen(payload, true)}`];
+    return message(`${subject} has been rescheduled to ${whenAt}.`, [...previous, reason()]);
   }
   if (templateKey.startsWith('whatsapp.cancel.'))
-    return `${clinic}\nAppointment cancelled\n${details}\nReason: ${typeof payload.reason === 'string' && payload.reason.trim() ? text(payload, 'reason', 1000) : 'Not provided'}`;
+    return message(`${subject} scheduled for ${whenAt} has been cancelled.`, [reason()]);
   if (templateKey.startsWith('whatsapp.confirmed.'))
-    return `${clinic}\nAppointment confirmed\n${details}`;
-  if (templateKey.startsWith('whatsapp.pending.'))
-    return `${clinic}\nAppointment awaiting confirmation\n${details}`;
+    return message(`${subject} is confirmed for ${whenAt}.`);
+  if (templateKey.startsWith('whatsapp.pending.') || templateKey.startsWith('whatsapp.booking.')) {
+    // Legacy queued booking templates also use the refreshed, current status.
+    if (templateKey.startsWith('whatsapp.booking.') && payload.booking_status === 'confirmed')
+      return message(`${subject} is confirmed for ${whenAt}.`);
+    return message(
+      `${request} for ${whenAt} ${patientRecipient ? 'has been received and is' : 'is'} awaiting clinic confirmation.`,
+    );
+  }
   if (templateKey.startsWith('whatsapp.visited.'))
-    return `${clinic}\nPatient marked visited\n${details}`;
+    return message(`${subject} on ${whenAt} has been marked as visited.`);
   if (templateKey.startsWith('whatsapp.missed_action.'))
-    return `${clinic}\nMissed appointment action\n${details}\nThis appointment still needs review in the clinic portal.`;
+    return message(
+      `${request} for ${whenAt} still needs review. Please review it in the clinic portal.`,
+    );
   if (templateKey.startsWith('whatsapp.action_request.')) {
     const requestType = text(payload, 'request_type', 20);
     if (requestType !== 'reschedule' && requestType !== 'cancel')
       invalid('A valid appointment request type is required.');
-    return `${clinic}\nAppointment ${requestType} request\n${details}\nReview this request in the clinic portal.`;
+    return message(
+      `a ${requestType === 'cancel' ? 'cancellation' : 'reschedule'} request has been received for ${subject} on ${whenAt}. Please review it in the clinic portal.`,
+    );
   }
-  if (templateKey === 'whatsapp.booking.admin')
-    return `${clinic}\nNew booking: ${patient} with ${doctor} on ${when}\n${details}`;
-  return `${clinic}\n${templateKey === 'whatsapp.booking.patient' ? 'Appointment booking received' : 'New appointment booking'}\n${details}`;
+  return invalid('This WhatsApp notification type is not supported.');
 }

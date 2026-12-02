@@ -35,6 +35,142 @@ function setup(enabled = false) {
   };
 }
 
+function actualReadinessSetup(fallbackPhone: string | null) {
+  const current = { clinicId: 'clinic-1', agentEnabled: false, fallbackPhone };
+  const limit = vi.fn().mockResolvedValue([{ id: 'configured-row' }]);
+  const query = { from: vi.fn(), where: vi.fn(), limit };
+  query.from.mockReturnValue(query);
+  query.where.mockReturnValue(query);
+  const database = { select: vi.fn().mockReturnValue(query) };
+  const findClinicSettings = vi.fn().mockResolvedValue([current]);
+  const updateClinicSettings = vi.fn();
+  const insertAuditLog = vi.fn().mockResolvedValue(undefined);
+  const apply = vi
+    .fn()
+    .mockImplementation(async (_id, next, patch) => ({ ...current, ...patch, agentEnabled: next }));
+  const service = new ClinicSettingsService(
+    { db: {} } as DatabaseConnection,
+    { database, insertAuditLog } as unknown as DatabaseService,
+    { apply } as unknown as ClinicAgentDeploymentService,
+  );
+  Object.defineProperty(service, 'repos', {
+    value: { clinics: { findClinicSettings, updateClinicSettings } },
+  });
+  return { service, current, limit, apply, updateClinicSettings, insertAuditLog };
+}
+
+describe('agent readiness with proposed staff contact changes', () => {
+  it('keeps a missing saved contact as an activation prerequisite', async () => {
+    const h = actualReadinessSetup(null);
+    await expect(h.service.assessAgentReadiness('clinic-1')).resolves.toEqual({
+      ready: false,
+      missing: ['fallback_phone'],
+    });
+    expect(h.limit).toHaveBeenCalledTimes(7);
+  });
+
+  it('uses the supplied contact and keeps the unsaved database snapshot unchanged', async () => {
+    const h = actualReadinessSetup(null);
+    await expect(
+      h.service.assessAgentReadiness('clinic-1', { fallback_phone: '9876543210' }),
+    ).resolves.toEqual({ ready: true, missing: [] });
+    expect(h.current.fallbackPhone).toBeNull();
+    expect(h.updateClinicSettings).not.toHaveBeenCalled();
+  });
+
+  it.each([null, ''])(
+    'rejects an explicit contact clear of %s despite a saved contact',
+    async (value) => {
+      const h = actualReadinessSetup('9876543210');
+      await expect(
+        h.service.assessAgentReadiness('clinic-1', { fallback_phone: value }),
+      ).resolves.toEqual({ ready: false, missing: ['fallback_phone'] });
+    },
+  );
+
+  it('allows setting the contact and enabling in one provider-confirmed save', async () => {
+    const h = actualReadinessSetup(null);
+    await expect(
+      h.service.patchSettings(
+        'clinic-1',
+        {
+          agent_enabled: true,
+          fallback_phone: '9876543210',
+        },
+        'actor-1',
+      ),
+    ).resolves.toMatchObject({ agentEnabled: true, fallbackPhone: '9876543210' });
+    expect(h.apply).toHaveBeenCalledWith(
+      'clinic-1',
+      true,
+      {
+        agentEnabled: true,
+        fallbackPhone: '9876543210',
+        updatedByUserId: 'actor-1',
+      },
+      'actor-1',
+    );
+    expect(h.current).toMatchObject({ agentEnabled: false, fallbackPhone: null });
+    expect(h.updateClinicSettings).not.toHaveBeenCalled();
+  });
+
+  it('blocks activating and clearing the contact together before invoking Sarvam', async () => {
+    const h = actualReadinessSetup('9876543210');
+    await expect(
+      h.service.patchSettings(
+        'clinic-1',
+        {
+          agent_enabled: true,
+          fallback_phone: null,
+        },
+        'actor-1',
+      ),
+    ).rejects.toMatchObject({
+      code: 'CLINIC_SETUP_INCOMPLETE',
+      details: { missing: ['fallback_phone'] },
+    });
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(h.updateClinicSettings).not.toHaveBeenCalled();
+  });
+
+  it('still blocks other missing prerequisites when a contact is supplied', async () => {
+    const h = actualReadinessSetup(null);
+    h.limit.mockResolvedValueOnce([]);
+    await expect(
+      h.service.patchSettings(
+        'clinic-1',
+        {
+          agent_enabled: true,
+          fallback_phone: '9876543210',
+        },
+        'actor-1',
+      ),
+    ).rejects.toMatchObject({
+      code: 'CLINIC_SETUP_INCOMPLETE',
+      details: { missing: ['active_doctor'] },
+    });
+    expect(h.apply).not.toHaveBeenCalled();
+  });
+
+  it('does not save a proposed contact or flag after a rejected activation', async () => {
+    const h = actualReadinessSetup(null);
+    const error = new SarvamDeploymentError('authentication_failed');
+    h.apply.mockRejectedValueOnce(error);
+    await expect(
+      h.service.patchSettings(
+        'clinic-1',
+        {
+          agent_enabled: true,
+          fallback_phone: '9876543210',
+        },
+        'actor-1',
+      ),
+    ).rejects.toBe(error);
+    expect(h.current).toMatchObject({ agentEnabled: false, fallbackPhone: null });
+    expect(h.updateClinicSettings).not.toHaveBeenCalled();
+  });
+});
+
 describe('clinic settings routing through Sarvam deployment orchestration', () => {
   it.each([false, true])(
     'routes explicit enable through Sarvam even when the saved flag is %s',

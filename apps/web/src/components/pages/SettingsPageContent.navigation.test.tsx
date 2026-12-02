@@ -100,6 +100,7 @@ vi.mock('@/hooks/useActiveClinicId', () => ({
 vi.mock('@/lib/api/clinic-settings', () => ({
   fetchClinicSettings: vi.fn(),
   patchClinicSettings: vi.fn(),
+  subscribeClinicSettings: vi.fn(() => () => undefined),
 }));
 
 vi.mock('@/lib/api/clinic-subscription', () => ({
@@ -151,6 +152,28 @@ afterEach(() => {
 });
 
 describe('SettingsPageContent navigation safety', () => {
+  it('saves a new staff contact and activation together', async () => {
+    mockedFetchClinicSettings.mockResolvedValue({
+      ...clinicSettings(FIRST_CLINIC_ID),
+      agent_enabled: false,
+    });
+    render(<SettingsPageContent />);
+    await screen.findByText('Agent settings');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Staff contact number' }), {
+      target: { value: '+919876543210' },
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(mockedPatchClinicSettings).toHaveBeenCalledWith(FIRST_CLINIC_ID, {
+        agent_enabled: true,
+        fallback_phone: '+919876543210',
+      }),
+    );
+    expect(await screen.findByText('Active')).toBeInTheDocument();
+  });
+
   it('loads required clinic settings first and caps optional request concurrency', async () => {
     const requiredSettings = deferred<ClinicSettingsResponse>();
     const subscription = deferred<Awaited<ReturnType<typeof fetchClinicSubscription>>>();

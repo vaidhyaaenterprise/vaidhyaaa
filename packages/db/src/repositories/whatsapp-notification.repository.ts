@@ -97,6 +97,13 @@ export class WhatsAppNotificationRepository {
       .select({
         clinicId: clinics.id,
         clinicName: clinics.name,
+        clinicAddress: sql<string | null>`nullif(concat_ws(', ',
+          nullif(btrim(${clinics.addressLine1}), ''),
+          nullif(btrim(${clinics.addressLine2}), ''),
+          nullif(btrim(${clinics.city}), ''),
+          nullif(btrim(${clinics.state}), ''),
+          nullif(btrim(${clinics.postalCode}), '')
+        ), '')`,
         clinicTimezone: clinics.timezone,
         clinicPhone: clinics.primaryPhone,
         appointmentId: appointmentRequests.id,

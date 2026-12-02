@@ -107,6 +107,7 @@ export class NotificationSchedulerService implements OnModuleDestroy {
           templateKey: 'whatsapp.reminder.patient',
           payload: {
             clinic_name: appointment.clinicName,
+            clinic_address: appointment.clinicAddress,
             clinic_timezone: appointment.clinicTimezone,
             appointment_id: appointment.appointmentId,
             appointment_start: appointment.appointmentStart,

@@ -13,6 +13,7 @@ const now = new Date('2026-11-27T02:30:00.000Z');
 const appointment = {
   clinicId: 'clinic-1',
   clinicName: 'Clinic One',
+  clinicAddress: '24 Park Street, Chennai, Tamil Nadu, 600002',
   clinicTimezone: 'Asia/Kolkata',
   appointmentId: 'appointment-1',
   appointmentStart: '2026-11-28 08:00:00',
@@ -147,6 +148,9 @@ describe('scheduled WhatsApp notifications', () => {
         recipientType: 'patient',
         templateKey: 'whatsapp.reminder.patient',
         payload: expect.objectContaining({
+          clinic_address: appointment.clinicAddress,
+          appointment_start: appointment.appointmentStart,
+          clinic_timezone: appointment.clinicTimezone,
           schedule_version: appointment.scheduleVersion,
           doctor_id: 'doctor-1',
           clinic_service_id: 'service-1',

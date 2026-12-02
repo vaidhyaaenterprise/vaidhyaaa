@@ -8,6 +8,7 @@ import {
 
 const appointment = {
   clinic_name: 'Care Clinic',
+  clinic_address: '12 Lake Road, Chennai, Tamil Nadu, 600097',
   patient_name: 'Rajan',
   doctor_name: 'Dr. Asha',
   appointment_id: 'appointment-1',
@@ -90,6 +91,114 @@ describe('fixed WhatsApp notification templates', () => {
     expect(() => renderWhatsAppMessage('whatsapp.otp', { otp: '12345<script>' })).toThrow();
   });
 
+  it('matches the requested patient confirmation format, retaining doctor and booking ID', () => {
+    expect(renderWhatsAppMessage('whatsapp.confirmed.patient', appointment)).toBe(
+      'Hi Rajan, your appointment with Care Clinic is confirmed for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.\nDoctor: Dr. Asha\nBooking ID: appointment-1',
+    );
+  });
+
+  it.each([
+    [
+      'whatsapp.booking.patient',
+      'Hi Rajan, your appointment request with Care Clinic for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been received and is awaiting clinic confirmation.',
+    ],
+    [
+      'whatsapp.pending.doctor',
+      'Hi Dr. Asha, the appointment request for Rajan at Care Clinic for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 is awaiting clinic confirmation.',
+    ],
+    [
+      'whatsapp.pending.admin',
+      'Hi Admin, the appointment request for Rajan with Dr. Asha at Care Clinic for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 is awaiting clinic confirmation.',
+    ],
+    [
+      'whatsapp.confirmed.doctor',
+      'Hi Dr. Asha, the appointment for Rajan at Care Clinic is confirmed for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
+    ],
+    [
+      'whatsapp.confirmed.admin',
+      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic is confirmed for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
+    ],
+    [
+      'whatsapp.reschedule.patient',
+      'Hi Rajan, your appointment with Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
+    ],
+    [
+      'whatsapp.reschedule.doctor',
+      'Hi Dr. Asha, the appointment for Rajan at Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
+    ],
+    [
+      'whatsapp.reschedule.admin',
+      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
+    ],
+    [
+      'whatsapp.cancel.patient',
+      'Hi Rajan, your appointment with Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled.',
+    ],
+    [
+      'whatsapp.cancel.doctor',
+      'Hi Dr. Asha, the appointment for Rajan at Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled.',
+    ],
+    [
+      'whatsapp.cancel.admin',
+      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled.',
+    ],
+    [
+      'whatsapp.visited.doctor',
+      'Hi Dr. Asha, the appointment for Rajan at Care Clinic on 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been marked as visited.',
+    ],
+    [
+      'whatsapp.visited.admin',
+      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic on 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been marked as visited.',
+    ],
+    [
+      'whatsapp.missed_action.doctor',
+      'Hi Dr. Asha, the appointment request for Rajan at Care Clinic for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 still needs review. Please review it in the clinic portal.',
+    ],
+    [
+      'whatsapp.missed_action.admin',
+      'Hi Admin, the appointment request for Rajan with Dr. Asha at Care Clinic for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 still needs review. Please review it in the clinic portal.',
+    ],
+  ])('uses the action-specific message for %s', (key, expected) => {
+    const result = renderWhatsAppMessage(key, appointment);
+    expect(result.split('\n')[0]).toBe(expected);
+    expect(result).toContain('Booking ID: appointment-1');
+    expect(result).not.toContain('Dr. Dr.');
+  });
+
+  it.each(['patient', 'doctor', 'admin'])(
+    'uses confirmed copy for an older queued %s booking after the clinic confirms it',
+    (role) => {
+      const result = renderWhatsAppMessage(`whatsapp.booking.${role}`, {
+        ...appointment,
+        booking_status: 'confirmed',
+      });
+      expect(result).toContain('is confirmed for 01/12/2026 at 09:30');
+      expect(result).not.toContain('awaiting');
+    },
+  );
+
+  it.each([undefined, null, '', ' \n '])(
+    'asks the patient to contact the clinic when its saved address is %s',
+    (address) => {
+      const result = renderWhatsAppMessage('whatsapp.confirmed.patient', {
+        ...appointment,
+        clinic_address: address,
+      });
+      expect(result).toBe(
+        'Hi Rajan, your appointment with Care Clinic is confirmed for 01/12/2026 at 09:30.\nDoctor: Dr. Asha\nLocation: Please contact the clinic for the address.\nBooking ID: appointment-1',
+      );
+    },
+  );
+
+  it('normalizes a multiline saved address into the appointment sentence', () => {
+    expect(
+      renderWhatsAppMessage('whatsapp.confirmed.patient', {
+        ...appointment,
+        clinic_address: '12 Lake Road,\n Chennai,\t600097',
+      }),
+    ).toContain('at 12 Lake Road, Chennai, 600097.');
+  });
+
   it.each(['patient', 'doctor', 'admin'])(
     'renders only booking details for %s without claiming a confirmation or including clinical notes',
     (audience) => {
@@ -99,27 +208,27 @@ describe('fixed WhatsApp notification templates', () => {
         examination_notes: 'Private examination',
         diagnosis: 'Private diagnosis',
       });
-      expect(result).toContain(
-        'Patient: Rajan\nDoctor: Dr. Asha\nWhen: 01/12/2026 at 09:30\nReference: appointment-1',
-      );
+      expect(result).toContain('01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097');
+      expect(result).toContain('Booking ID: appointment-1');
+      expect(result).toContain('awaiting clinic confirmation');
       expect(result).not.toContain('Private');
       expect(result.toLowerCase()).not.toContain('confirmed');
     },
   );
 
   it.each([
-    ['whatsapp.pending.admin', 'Appointment awaiting confirmation'],
-    ['whatsapp.confirmed.doctor', 'Appointment confirmed'],
-    ['whatsapp.visited.admin', 'Patient marked visited'],
-    ['whatsapp.missed_action.doctor', 'Missed appointment action'],
-  ])('renders the fixed staff appointment copy for %s', (templateKey, heading) => {
+    ['whatsapp.pending.admin', 'is awaiting clinic confirmation.'],
+    ['whatsapp.confirmed.doctor', 'is confirmed for'],
+    ['whatsapp.visited.admin', 'has been marked as visited.'],
+    ['whatsapp.missed_action.doctor', 'still needs review.'],
+  ])('renders the fixed staff appointment copy for %s', (templateKey, copy) => {
     const result = renderWhatsAppMessage(templateKey, {
       ...appointment,
       reason_for_visit: 'Private visit concern',
       diagnosis: 'Private diagnosis',
     });
-    expect(result).toContain(heading);
-    expect(result).toContain('Patient: Rajan');
+    expect(result).toContain(copy);
+    expect(result).toContain('for Rajan');
     expect(result).not.toContain('Private');
   });
 
@@ -129,8 +238,12 @@ describe('fixed WhatsApp notification templates', () => {
       request_type: requestType,
       reason: 'Private request detail',
     });
-    expect(result).toContain(`Appointment ${requestType} request`);
-    expect(result).toContain('Review this request in the clinic portal.');
+    expect(result).toContain(
+      `a ${requestType === 'cancel' ? 'cancellation' : 'reschedule'} request has been received`,
+    );
+    expect(result).toContain('Please review it in the clinic portal.');
+    expect(result).not.toContain('has been rescheduled');
+    expect(result).not.toContain('has been cancelled');
     expect(result).not.toContain('Private');
   });
 
@@ -159,7 +272,8 @@ describe('fixed WhatsApp notification templates', () => {
           reason_for_visit: 'Private visit concern',
         }),
       ).toContain('Reason: Not provided');
-      if (action === 'reschedule') expect(result).toContain('Previous: 30/11/2026 at 10:00');
+      if (action === 'reschedule')
+        expect(result).toContain('Previous appointment: 30/11/2026 at 10:00');
     },
   );
 
@@ -171,7 +285,7 @@ describe('fixed WhatsApp notification templates', () => {
         date: '2026-12-01',
         time: '09:30',
       }),
-    ).toContain('When: 01/12/2026 at 09:30');
+    ).toContain('for 01/12/2026 at 09:30');
   });
 
   it('accepts the full reason length allowed by the reschedule API', () => {
@@ -186,7 +300,9 @@ describe('fixed WhatsApp notification templates', () => {
       ...appointment,
       reminder_hours: hours,
     });
-    expect(result).toContain('Upcoming appointment reminder');
+    expect(result).toContain(
+      'Hi Rajan, this is a reminder that your appointment with Care Clinic is scheduled for',
+    );
     expect(result).toContain('01/12/2026 at 09:30');
     expect(result).not.toContain(`in ${hours} hour`);
   });

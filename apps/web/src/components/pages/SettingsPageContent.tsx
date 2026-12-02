@@ -20,6 +20,7 @@ import {
 import {
   fetchClinicSettings,
   patchClinicSettings,
+  subscribeClinicSettings,
   type ClinicSettingsResponse,
 } from '@/lib/api/clinic-settings';
 import type {
@@ -42,6 +43,7 @@ function mapSettingsToAgent(
     bookingMode: settings.booking_mode as AgentSettingsType['bookingMode'],
     language,
     onboardingComplete: true,
+    fallbackPhone: settings.fallback_phone,
   };
 }
 
@@ -144,6 +146,22 @@ export function SettingsPageContent() {
     postMutationReadAbortRef.current?.abort();
     postMutationReadAbortRef.current = null;
   }, [clinicId]);
+
+  useEffect(() => {
+    if (!isAdmin || !clinicId) return;
+    return subscribeClinicSettings((changedClinicId, saved) => {
+      if (
+        isAdmin &&
+        changedClinicId === clinicId &&
+        activeClinicIdRef.current === clinicId &&
+        mountedRef.current
+      ) {
+        setAgentSettings((previous) =>
+          previous ? mapSettingsToAgent(saved, previous.language) : previous,
+        );
+      }
+    });
+  }, [clinicId, isAdmin]);
 
   const loadSettings = useCallback(async () => {
     activeLoadControllerRef.current?.abort();
@@ -262,6 +280,9 @@ export function SettingsPageContent() {
         ? { agent_enabled: next.agentEnabled }
         : {}),
       ...(next.bookingMode !== agentSettings.bookingMode ? { booking_mode: next.bookingMode } : {}),
+      ...((next.fallbackPhone?.trim() || null) !== (agentSettings.fallbackPhone?.trim() || null)
+        ? { fallback_phone: next.fallbackPhone?.trim() || null }
+        : {}),
     };
     const settingsChanged = Object.keys(patch).length > 0;
     let confirmed = agentSettings;

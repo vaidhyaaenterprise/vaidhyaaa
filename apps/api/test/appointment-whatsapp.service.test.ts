@@ -23,6 +23,7 @@ vi.mock('../src/common/jobs/background-work', () => ({
 const appointment = {
   clinicId: 'clinic-1',
   clinicName: 'Care Clinic',
+  clinicAddress: '12 Main Road, Chennai, Tamil Nadu, 600001',
   clinicTimezone: 'Asia/Kolkata',
   appointmentId: 'appointment-1',
   appointmentStart: '2026-12-01 09:30:00',
@@ -116,6 +117,7 @@ describe('appointment WhatsApp fan-out', () => {
           appointment_start: appointment.appointmentStart,
           appointment_end: appointment.appointmentEnd,
           clinic_name: 'Care Clinic',
+          clinic_address: appointment.clinicAddress,
           clinic_timezone: 'Asia/Kolkata',
           patient_id: 'patient-1',
           patient_name: appointment.patientName,

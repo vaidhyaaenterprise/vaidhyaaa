@@ -18,6 +18,17 @@ export type ClinicSettingsResponse = {
   allow_patient_auto_cancel: boolean;
 };
 
+type SettingsListener = (clinicId: string, settings: ClinicSettingsResponse) => void;
+const settingsListeners = new Set<SettingsListener>();
+
+/** Share acknowledged changes between controls in this tab without caching auth data. */
+export function subscribeClinicSettings(listener: SettingsListener): () => void {
+  settingsListeners.add(listener);
+  return () => {
+    settingsListeners.delete(listener);
+  };
+}
+
 export async function fetchClinicSettings(clinicId: string, signal?: AbortSignal) {
   const data = await apiGet<{ settings: ClinicSettingsResponse }>(
     `/v1/clinics/${clinicId}/settings`,
@@ -47,6 +58,7 @@ export async function patchClinicSettings(
     `/v1/clinics/${clinicId}/settings`,
     patch,
   );
+  for (const listener of settingsListeners) listener(clinicId, data.settings);
   return data.settings;
 }
 

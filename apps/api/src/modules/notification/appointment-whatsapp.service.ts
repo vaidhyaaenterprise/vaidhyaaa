@@ -185,6 +185,7 @@ export class AppointmentWhatsAppService {
       appointment_start: appointment.appointmentStart,
       appointment_end: appointment.appointmentEnd,
       clinic_name: appointment.clinicName,
+      clinic_address: appointment.clinicAddress,
       clinic_timezone: appointment.clinicTimezone,
       patient_name: appointment.patientName,
       patient_id: appointment.patientId,

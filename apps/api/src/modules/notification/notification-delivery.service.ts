@@ -592,6 +592,7 @@ export class NotificationDeliveryService {
       recipient,
       payload: {
         clinic_name: current.clinicName,
+        clinic_address: current.clinicAddress,
         clinic_timezone: current.clinicTimezone,
         appointment_id: current.appointmentId,
         appointment_start: current.appointmentStart,

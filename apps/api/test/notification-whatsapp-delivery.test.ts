@@ -56,6 +56,7 @@ function makeEvent(overrides: Partial<NotificationEventRow> = {}): NotificationE
       schedule_version: 'schedule-1',
       date: '1999-01-01',
       time: '00:00',
+      clinic_address: 'Old clinic address',
       examination_notes: 'Private notes',
     },
     deduplicationKey: 'created:appointment-1:patient',
@@ -80,6 +81,7 @@ function appointment(overrides: Record<string, unknown> = {}) {
   return {
     clinicId: CLINIC,
     clinicName: 'Current Clinic',
+    clinicAddress: '12 Lake Road, Chennai, Tamil Nadu, 600097',
     clinicTimezone: 'Asia/Kolkata',
     appointmentId: 'appointment-1',
     appointmentStart: '2026-11-27 13:30:00',
@@ -171,12 +173,14 @@ describe('WhatsApp send policy', () => {
       payload: expect.objectContaining({
         patient_name: 'Current Patient',
         clinic_name: 'Current Clinic',
+        clinic_address: '12 Lake Road, Chennai, Tamil Nadu, 600097',
         appointment_start: '2026-11-27 13:30:00',
       }),
     });
     const sent = messaging.sendWhatsApp.mock.calls[0]?.[0].payload;
     expect(sent).not.toHaveProperty('date');
     expect(sent).not.toHaveProperty('examination_notes');
+    expect(sent.clinic_address).not.toBe('Old clinic address');
     expect(repository.markSent).toHaveBeenCalledWith(
       CLINIC,
       EVENT,

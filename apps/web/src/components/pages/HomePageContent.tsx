@@ -30,7 +30,7 @@ import {
   fetchServices,
   type CallbackRequestApiRow,
 } from '@/lib/api/clinic-clinical';
-import { fetchClinicSettings } from '@/lib/api/clinic-settings';
+import { fetchClinicSettings, subscribeClinicSettings } from '@/lib/api/clinic-settings';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import {
   filterAppointmentsBookedOnClinicDate,
@@ -359,6 +359,17 @@ export function HomePageContent() {
   } | null>(null);
   const manualReferenceCacheRef = useRef(new Map<string, ManualReferenceData>());
   const activeClinicIdRef = useRef(clinicId);
+  const agentSettingsRevisionRef = useRef(0);
+
+  useEffect(() => {
+    if (!isAdmin || !clinicId) return;
+    return subscribeClinicSettings((changedClinicId, saved) => {
+      if (isAdmin && changedClinicId === clinicId && activeClinicIdRef.current === clinicId) {
+        agentSettingsRevisionRef.current += 1;
+        setAgentStatus(saved.agent_enabled ? 'active' : 'inactive');
+      }
+    });
+  }, [clinicId, isAdmin]);
 
   // Call inbox / emergency stats require backend endpoints not yet implemented (P04/P08).
   const todayCalls = 0;
@@ -367,6 +378,7 @@ export function HomePageContent() {
   const loadDashboard = useCallback(
     async (includeSettings = true, signal?: AbortSignal) => {
       const loadSequence = ++dashboardLoadSequenceRef.current;
+      const agentRevision = agentSettingsRevisionRef.current;
       if (!clinicId) {
         setActiveAppointments([]);
         setCallbackRequests([]);
@@ -377,6 +389,7 @@ export function HomePageContent() {
 
       if (includeSettings) {
         setLoading(true);
+        setAgentStatus('unknown');
         setActiveAppointments([]);
         setCallbackRequests([]);
       }
@@ -406,7 +419,9 @@ export function HomePageContent() {
         setActiveAppointments(appointments.map(mapAppointmentRow));
         setCallbackRequests(callbacks);
         if (settings) {
-          setAgentStatus(settings.agent_enabled ? 'active' : 'inactive');
+          if (agentRevision === agentSettingsRevisionRef.current) {
+            setAgentStatus(settings.agent_enabled ? 'active' : 'inactive');
+          }
           setBookingRules({
             ...DEFAULT_BOOKING_RULES,
             allowDoctorServiceEdit: settings.allow_doctor_service_edit,
