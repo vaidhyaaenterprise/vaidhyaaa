@@ -710,6 +710,121 @@ describe('api client', () => {
 
   it.each([
     {
+      reason: 'configuration_missing',
+      uncertain: false,
+      message: 'Voice agent deployment is not configured. Please contact support.',
+    },
+    {
+      reason: 'timeout',
+      uncertain: true,
+      message:
+        'The voice agent change could not be confirmed. Please check its status before retrying.',
+    },
+    {
+      reason: 'persistence_failed',
+      uncertain: true,
+      message:
+        'The voice agent change could not be fully saved. Please check its status before retrying.',
+    },
+  ])(
+    'keeps a safe voice agent $reason actionable while discarding the Sarvam response',
+    async ({ reason, uncertain, message }) => {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: 'PROVIDER_FAILURE',
+                message: 'PRIVATE_RESPONSE_MESSAGE',
+                request_id: 'req_sarvam_safe',
+                details: {
+                  provider: 'sarvam_deployment',
+                  reason,
+                  outcomeUncertain: uncertain,
+                  retryable: false,
+                  created_by: 'api-key:PRIVATE_API_KEY',
+                  updated_by: 'api-key:PRIVATE_API_KEY',
+                  phone: 'PRIVATE_PHONE',
+                  response: { deployment_id: 'PRIVATE_DEPLOYMENT_ID', api_key: 'PRIVATE_API_KEY' },
+                },
+              },
+            }),
+            { status: 502 },
+          ),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const failure = await apiPost('/v1/clinics/clinic-1/settings', { agent_enabled: true }).catch(
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(ApiRequestError);
+      expect((failure as ApiRequestError).apiError).toEqual({
+        code: 'PROVIDER_FAILURE',
+        message,
+        requestId: 'req_sarvam_safe',
+        details: {
+          provider: 'sarvam_deployment',
+          reason,
+          outcomeUncertain: uncertain,
+          retryable: false,
+        },
+      });
+      expect(JSON.stringify(failure)).not.toContain('PRIVATE_');
+      expect(fetchMock).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    { code: 'PROVIDER_FAILURE', provider: 'sarvam', reason: 'timeout', outcomeUncertain: true },
+    {
+      code: 'PROVIDER_FAILURE',
+      provider: 'sarvam_deployment',
+      reason: 'PRIVATE_UNKNOWN_REASON',
+      outcomeUncertain: true,
+    },
+    {
+      code: 'PROVIDER_FAILURE',
+      provider: 'sarvam_deployment',
+      reason: 'timeout',
+      outcomeUncertain: 'true',
+    },
+    {
+      code: 'INTERNAL_ERROR',
+      provider: 'sarvam_deployment',
+      reason: 'timeout',
+      outcomeUncertain: true,
+    },
+  ])('keeps unsupported voice-agent diagnostics masked: %j', async ({ code, ...details }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code,
+                message: 'PRIVATE_RESPONSE_MESSAGE',
+                details: { ...details, created_by: 'PRIVATE_API_KEY' },
+                request_id: 'req_sarvam_masked',
+              },
+            }),
+            { status: 502 },
+          ),
+      ),
+    );
+    await expect(
+      apiPost('/v1/clinics/clinic-1/settings', { agent_enabled: true }),
+    ).rejects.toMatchObject({
+      apiError: {
+        code,
+        message: 'The service is temporarily unavailable. Please try again shortly.',
+        details: {},
+        requestId: 'req_sarvam_masked',
+      },
+    });
+  });
+
+  it.each([
+    {
       code: 'PROVIDER_FAILURE',
       details: { channel: 'email', provider: 'brevo', reason: 'unknown_reason' },
     },

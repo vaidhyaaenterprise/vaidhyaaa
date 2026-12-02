@@ -253,6 +253,100 @@ describe('AllExceptionsFilter', () => {
   });
 
   it.each([
+    {
+      reason: 'configuration_missing',
+      uncertain: false,
+      message: 'Voice agent deployment is not configured. Please contact support.',
+    },
+    {
+      reason: 'authentication_failed',
+      uncertain: false,
+      message: 'The voice agent service could not authenticate. Please contact support.',
+    },
+    {
+      reason: 'timeout',
+      uncertain: true,
+      message:
+        'The voice agent change could not be confirmed. Please check its status before retrying.',
+    },
+    {
+      reason: 'persistence_failed',
+      uncertain: true,
+      message:
+        'The voice agent change could not be fully saved. Please check its status before retrying.',
+    },
+  ])(
+    'projects only fixed Sarvam deployment diagnostics for $reason',
+    ({ reason, uncertain, message }) => {
+      const { filter, logError } = createFilter();
+      const { host, reply } = createHost('req_sarvam_safe');
+      const error = new AppError('PROVIDER_FAILURE', 'PRIVATE_RESPONSE_MESSAGE', {
+        provider: 'sarvam_deployment',
+        reason,
+        outcomeUncertain: uncertain,
+        retryable: false,
+        created_by: 'api-key:PRIVATE_API_KEY',
+        updated_by: 'api-key:PRIVATE_API_KEY',
+        response: { connection_configs: [{ phone_numbers: ['PRIVATE_PHONE'] }] },
+      });
+      error.stack = 'PRIVATE_STACK';
+      filter.catch(error, host);
+      const safeDetails = {
+        provider: 'sarvam_deployment',
+        reason,
+        outcomeUncertain: uncertain,
+        retryable: false,
+      };
+      expect(getSentBody(reply)).toEqual({
+        error: {
+          code: 'PROVIDER_FAILURE',
+          message,
+          details: safeDetails,
+          request_id: 'req_sarvam_safe',
+        },
+      });
+      expect(reply.status).toHaveBeenCalledWith(HttpStatus.BAD_GATEWAY);
+      expect(logError).toHaveBeenCalledWith(
+        `[req_sarvam_safe] ${message} ${JSON.stringify(safeDetails)}`,
+        undefined,
+        'AllExceptionsFilter',
+      );
+      expect(JSON.stringify([getSentBody(reply), logError.mock.calls])).not.toContain('PRIVATE_');
+    },
+  );
+
+  it.each([
+    { code: 'PROVIDER_FAILURE' as const, reason: 'PRIVATE_UNKNOWN_REASON' },
+    { code: 'INTERNAL_ERROR' as const, reason: 'authentication_failed' },
+  ])(
+    'does not disclose malformed or misclassified Sarvam deployment errors: %j',
+    ({ code, reason }) => {
+      const { filter, logError } = createFilter();
+      const { host, reply } = createHost('req_sarvam_unknown');
+      const error = new AppError(code, 'PRIVATE_RESPONSE_MESSAGE', {
+        provider: 'sarvam_deployment',
+        reason,
+        outcomeUncertain: false,
+        created_by: 'PRIVATE_API_KEY',
+      });
+      error.stack = 'PRIVATE_STACK';
+      filter.catch(error, host);
+      expect(getSentBody(reply).error).toEqual({
+        code,
+        message: SAFE_INTERNAL_ERROR_MESSAGE,
+        details: {},
+        request_id: 'req_sarvam_unknown',
+      });
+      expect(logError).toHaveBeenCalledWith(
+        `[req_sarvam_unknown] ${SAFE_INTERNAL_ERROR_MESSAGE}`,
+        undefined,
+        'AllExceptionsFilter',
+      );
+      expect(JSON.stringify([getSentBody(reply), logError.mock.calls])).not.toContain('PRIVATE_');
+    },
+  );
+
+  it.each([
     { channel: 'email', provider: 'brevo', reason: 'unknown_provider_diagnostic' },
     { channel: 'database', provider: 'brevo', reason: 'sender_missing' },
     { channel: 'email', provider: 'unknown_provider', reason: 'sender_missing' },

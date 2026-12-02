@@ -257,36 +257,55 @@ export function SettingsPageContent() {
     }
     const targetClinicId = clinicId;
     const next = { ...agentSettings, ...settings };
-    const [saved, savedLanguages] = await Promise.all([
-      patchClinicSettings(targetClinicId, {
-        agent_enabled: next.agentEnabled,
-        booking_mode: next.bookingMode,
-      }),
-      next.language !== agentSettings.language
-        ? replaceClinicLanguages(targetClinicId, {
-            default_language_code: next.language,
-            languages: [
-              {
-                language_code: 'ta_tanglish',
-                enabled: true,
-                is_default: next.language === 'ta_tanglish',
-              },
-              {
-                language_code: 'english',
-                enabled: true,
-                is_default: next.language === 'english',
-              },
-            ],
-          })
-        : Promise.resolve(null),
-    ]);
-    if (mountedRef.current && activeClinicIdRef.current === targetClinicId) {
-      setAgentSettings(
-        mapSettingsToAgent(
-          saved,
-          normalizeAgentLanguage(savedLanguages?.default_language_code ?? next.language),
-        ),
-      );
+    const patch: Partial<ClinicSettingsResponse> = {
+      ...(next.agentEnabled !== agentSettings.agentEnabled
+        ? { agent_enabled: next.agentEnabled }
+        : {}),
+      ...(next.bookingMode !== agentSettings.bookingMode ? { booking_mode: next.bookingMode } : {}),
+    };
+    const settingsChanged = Object.keys(patch).length > 0;
+    let confirmed = agentSettings;
+    if (settingsChanged) {
+      const saved = await patchClinicSettings(targetClinicId, patch);
+      confirmed = mapSettingsToAgent(saved, agentSettings.language);
+      if (mountedRef.current && activeClinicIdRef.current === targetClinicId) {
+        // The toggle may already have changed the live agent. Preserve the
+        // acknowledged status even if the separate language save later fails.
+        setAgentSettings(confirmed);
+      }
+    }
+
+    if (!mountedRef.current || activeClinicIdRef.current !== targetClinicId) return;
+    if (next.language !== agentSettings.language) {
+      try {
+        const savedLanguages = await replaceClinicLanguages(targetClinicId, {
+          default_language_code: next.language,
+          languages: [
+            {
+              language_code: 'ta_tanglish',
+              enabled: true,
+              is_default: next.language === 'ta_tanglish',
+            },
+            {
+              language_code: 'english',
+              enabled: true,
+              is_default: next.language === 'english',
+            },
+          ],
+        });
+        if (mountedRef.current && activeClinicIdRef.current === targetClinicId) {
+          setAgentSettings({
+            ...confirmed,
+            language: normalizeAgentLanguage(savedLanguages.default_language_code),
+          });
+        }
+      } catch (error) {
+        if (!settingsChanged) throw error;
+        const message = error instanceof Error ? error.message : 'Please try again.';
+        throw new Error(
+          `Agent settings were saved, but the language could not be updated. ${message}`,
+        );
+      }
     }
   };
 

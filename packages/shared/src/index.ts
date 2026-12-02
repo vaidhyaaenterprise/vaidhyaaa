@@ -18,6 +18,12 @@ export {
   type EmailProviderFailureReason,
   type SafeEmailProviderErrorDetails,
 } from './errors/email-provider-error';
+export {
+  SARVAM_DEPLOYMENT_FAILURE_REASONS,
+  getSafeSarvamDeploymentError,
+  type SarvamDeploymentPublicFailureReason,
+  type SafeSarvamDeploymentErrorDetails,
+} from './errors/sarvam-deployment-error';
 
 export {
   apiSuccessBodySchema,

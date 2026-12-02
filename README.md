@@ -101,6 +101,38 @@ Email verification continues through Brevo. Password-reset codes also use WhatsA
 
 User management additionally emails all active clinic administrators with a valid saved email in the same clinic when a login is created, login details/credentials are changed, or a doctor's access is paused. Messages identify the clinic, account, action, actor, time, and changed field names; passwords, password hashes, salts, OTPs, and phone values are excluded. Events are saved to the existing notification outbox after the user change commits, then sent through the configured email provider. Failed or unchanged edits and repeated pauses do not create emails. Email failures do not undo a saved change. These emails require no additional migration beyond the existing email outbox schema. Clinic-profile, schedule, holiday, and other settings edits remain outside this targeted email feature; WhatsApp follows its separate matrix below.
 
+## Sarvam AI voice agent deployment
+
+Apply `packages/db/migrations/034_sarvam_agent_deployments.sql` before deploying this integration. Configure these case-sensitive, server-only variables on the API project and redeploy:
+
+```dotenv
+sarvam_org_id=<organization-id>
+sarvam_workspace_id=<workspace-id>
+sarvam_api_key=<app-authoring-api-key>
+sarvam_app_id=<app-id>
+sarvam_app_version=22
+```
+
+The lowercase `sarvam_api_key` is the **app-authoring credential**. It is independent of the existing uppercase `SARVAM_API_KEY` used for model/STT/TTS requests. Setting one does not substitute for the other. Optional `sarvam_connection_id` overrides the shared connection; by default the integration uses the supplied `5bc23980-75-29d4b79e-28de` connection for all clinics. No client-side environment variables are needed.
+
+In **Settings → Agent settings**, save **Active** to create the clinic's first deployment with `POST /api/app-authoring/v1/orgs/{org}/workspaces/{workspace}/deployments`. The clinic name and `clinics.primary_phone` supply its name and inbound number; phones are normalized to E.164. Sarvam deployment names use supported characters, retain the phone suffix, and fit the provider's 50-character limit. Inbound hours are `00:00:00–23:59:59`, all seven days, in the clinic timezone (normally `Asia/Kolkata`). The description is `Inbound support line`.
+
+The returned deployment ID is saved in the backend-only `clinic_agent_deployments` table. Later **Inactive** saves use `PUT .../deployments/{stored-id}/status` with `{"action":"pause"}`; later activations use `{"action":"resume"}` and reuse the same ID. Pause/resume require only organization, workspace and authoring key; they do not recreate the app or require creation-only app/version/connection settings. Saving an unchanged toggle or changing language alone does not contact Sarvam. Turning off a clinic with no managed deployment does not create one.
+
+The existing clinic-readiness validation still runs before activation. The API publishes the new Active/Inactive setting only after Sarvam confirms the requested state. Short database transactions and token-guarded operation leases serialize changes without holding a database connection during HTTP requests. Provider calls time out after ten seconds and are never automatically repeated. Concurrent saves receive a conflict instead of creating another deployment. A definitive rejection can be corrected and retried; a successful provider response with a failed local save retains the known ID for recovery.
+
+If creation times out or its response cannot be verified, its result is uncertain: the code blocks another create until the existing deployment is checked in Sarvam. Known deployment IDs remain available for pause/resume reconciliation. Credentials and full provider responses (including `created_by`/`updated_by`, which may contain keys) are never stored or exposed. Current API failures show only fixed, allowlisted diagnostics.
+
+Inspect deployment state with a read-only query:
+
+```sql
+SELECT clinic_id, deployment_id, state, last_error_code, updated_at
+FROM public.clinic_agent_deployments
+ORDER BY updated_at DESC;
+```
+
+Existing manually created deployments are not discovered automatically. Name, phone, app ID and app version configure new deployments; pause/resume continues using the saved identity rather than replacing an existing deployment when those values change. See Sarvam's [create-deployment](https://docs.sarvam.ai/voice-agents/api/deployments/create) and [status-update](https://docs.sarvam.ai/voice-agents/api/deployments/update-status) API references.
+
 ## WhatsApp notifications (Evolution API 2.3.8)
 
 Apply `packages/db/migrations/029_whatsapp_notifications.sql` before deploying the API. It preserves notification history and adds delivery leases/receipts, opt-in preferences, announcement audiences, and user-bound OTP purposes. Keep these variables on the API/worker only:

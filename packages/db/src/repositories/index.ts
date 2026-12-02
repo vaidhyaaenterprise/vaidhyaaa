@@ -22,6 +22,7 @@ import { AppointmentLifecycleRepository } from './appointment-lifecycle.reposito
 import { AuthRepository } from './auth.repository';
 import { NotificationRepository } from './notification.repository';
 import { WhatsAppNotificationRepository } from './whatsapp-notification.repository';
+import { SarvamDeploymentRepository } from './sarvam-deployment.repository';
 import { OtpRepository } from './otp.repository';
 import { PlatformOpsRepository } from './platform-ops.repository';
 import { KnowledgeRepository } from './knowledge.repository';
@@ -84,6 +85,7 @@ export { ClinicalSetupRepository } from './clinical-setup.repository';
 export { SlotsRepository } from './slots.repository';
 export { AppointmentLifecycleRepository } from './appointment-lifecycle.repository';
 export { NotificationRepository, type NotificationEventRow } from './notification.repository';
+export { SarvamDeploymentRepository, type SarvamDeploymentRow, type SarvamDeploymentOperation, type SarvamDeploymentClaim } from './sarvam-deployment.repository';
 export {
   APPOINTMENT_NOTIFICATION_EVENT_KEYS,
   APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES,
@@ -580,6 +582,7 @@ export function createRepositories(db: Database) {
     messageIdempotency: new MessageIdempotencyRepository(db),
     appointmentLifecycle: new AppointmentLifecycleRepository(db),
     notification: new NotificationRepository(db),
+    sarvamDeployments: new SarvamDeploymentRepository(db),
     whatsappNotifications: new WhatsAppNotificationRepository(db),
     platformOps: new PlatformOpsRepository(db),
     knowledge: new KnowledgeRepository(db),

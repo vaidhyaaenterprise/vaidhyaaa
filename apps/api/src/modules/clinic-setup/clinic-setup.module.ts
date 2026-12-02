@@ -4,6 +4,7 @@ import { ClinicAdminGuard } from '../../common/guards/role.guards';
 import { DatabaseModule } from '../database/database.module';
 import { SlotsModule } from '../slots/slots.module';
 import { NotificationModule } from '../notification/notification.module';
+import { SarvamDeploymentProvider } from '../../common/adapters/sarvam-deployment.provider';
 
 import { ClinicClinicalController } from './clinic-clinical.controller';
 import { ClinicClinicalService } from './clinic-clinical.service';
@@ -22,6 +23,7 @@ import {
 import { ClinicSettingsService } from './clinic-settings.service';
 import { ClinicUsersService } from './clinic-users.service';
 import { DoctorHistoryService } from './doctor-history.service';
+import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
 
 @Module({
   imports: [DatabaseModule, SlotsModule, NotificationModule],
@@ -36,6 +38,8 @@ import { DoctorHistoryService } from './doctor-history.service';
     SupportedLanguagesController,
   ],
   providers: [
+    SarvamDeploymentProvider,
+    ClinicAgentDeploymentService,
     ClinicSettingsService,
     ClinicUsersService,
     ClinicClinicalService,

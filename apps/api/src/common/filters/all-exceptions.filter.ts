@@ -12,6 +12,7 @@ import {
   AppError,
   type ApiErrorCode,
   getSafeEmailProviderError,
+  getSafeSarvamDeploymentError,
   REQUEST_ID_HEADER,
   toApiErrorBody,
 } from '@vaidya/shared';
@@ -98,21 +99,32 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
-      // Reconstruct the narrow email contract before logging or responding.
+      // Reconstruct narrow provider contracts before logging or responding.
       // Provider exception messages and stacks may contain private diagnostics.
       const emailFailure =
         exception instanceof AppError && code === 'PROVIDER_FAILURE'
           ? getSafeEmailProviderError(details)
           : null;
-      const logMessage = emailFailure
-        ? `${emailFailure.message} ${JSON.stringify(emailFailure.details)}`
-        : getExceptionLogMessage(exception, message);
-      const trace = !emailFailure && exception instanceof Error ? exception.stack : undefined;
+      const deploymentFailure =
+        exception instanceof AppError && code === 'PROVIDER_FAILURE'
+          ? getSafeSarvamDeploymentError(details)
+          : null;
+      const safeFailure = emailFailure ?? deploymentFailure;
+      const deploymentError = details?.provider === 'sarvam_deployment';
+      const logMessage = safeFailure
+        ? `${safeFailure.message} ${JSON.stringify(safeFailure.details)}`
+        : deploymentError
+          ? SAFE_INTERNAL_ERROR_MESSAGE
+          : getExceptionLogMessage(exception, message);
+      const trace =
+        !safeFailure && !deploymentError && exception instanceof Error
+          ? exception.stack
+          : undefined;
 
       this.logger.error(`[${requestId}] ${logMessage}`, trace, 'AllExceptionsFilter');
 
-      message = emailFailure?.message ?? SAFE_INTERNAL_ERROR_MESSAGE;
-      details = emailFailure ? { ...emailFailure.details } : {};
+      message = safeFailure?.message ?? SAFE_INTERNAL_ERROR_MESSAGE;
+      details = safeFailure ? { ...safeFailure.details } : {};
     }
 
     const body = toApiErrorBody(code, message, requestId, details);

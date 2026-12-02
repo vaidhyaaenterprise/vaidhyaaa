@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import type { AgentLanguage, AgentSettings, BookingMode } from './types';
 
@@ -20,21 +20,26 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
   const [isEditing, setIsEditing] = useState(false);
   const [tempSettings, setTempSettings] = useState<AgentSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const saveInProgress = useRef(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const handleEdit = () => {
+    if (saveInProgress.current) return;
     setTempSettings(settings);
     setSaveError(null);
     setIsEditing(true);
   };
 
   const handleCancel = () => {
+    if (saveInProgress.current) return;
     setIsEditing(false);
     setTempSettings(settings);
     setSaveError(null);
   };
 
   const handleSave = async () => {
+    if (saveInProgress.current) return;
+    saveInProgress.current = true;
     setSaving(true);
     setSaveError(null);
     try {
@@ -43,6 +48,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Failed to save agent settings.');
     } finally {
+      saveInProgress.current = false;
       setSaving(false);
     }
   };
@@ -126,7 +132,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
           )}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-4" aria-busy={saving}>
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <label className="flex cursor-pointer items-center gap-3">
               <input
@@ -135,7 +141,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
                 onChange={(e) =>
                   setTempSettings({ ...tempSettings, agentEnabled: e.target.checked })
                 }
-                disabled={!tempSettings.onboardingComplete}
+                disabled={saving || !tempSettings.onboardingComplete}
                 className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
               />
               <div>
@@ -156,6 +162,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
             </label>
             <select
               id="agent-booking-mode"
+              disabled={saving}
               value={tempSettings.bookingMode}
               onChange={(e) =>
                 setTempSettings({ ...tempSettings, bookingMode: e.target.value as BookingMode })
@@ -176,6 +183,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
             </label>
             <select
               id="agent-language"
+              disabled={saving}
               value={tempSettings.language}
               onChange={(event) =>
                 setTempSettings({
@@ -192,7 +200,9 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
 
           <div className="flex gap-2">
             {saveError && (
-              <p className="self-center text-xs font-semibold text-red-600">{saveError}</p>
+              <p role="alert" className="self-center text-xs font-semibold text-red-600">
+                {saveError}
+              </p>
             )}
             <button
               onClick={() => void handleSave()}

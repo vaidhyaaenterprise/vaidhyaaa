@@ -1,0 +1,271 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { type ApiEnv } from '@vaidya/config';
+import { AppError } from '@vaidya/shared';
+import { API_ENV } from '../../config/api-config.module';
+
+export type SarvamDeploymentFailureReason =
+  | 'configuration_missing'
+  | 'configuration_invalid'
+  | 'invalid_input'
+  | 'authentication_failed'
+  | 'access_denied'
+  | 'not_found'
+  | 'conflict'
+  | 'rate_limited'
+  | 'request_rejected'
+  | 'provider_unavailable'
+  | 'timeout'
+  | 'network_error'
+  | 'invalid_response'
+  | 'response_mismatch';
+const MESSAGES: Record<SarvamDeploymentFailureReason, string> = {
+  configuration_missing: 'Voice deployment is not configured.',
+  configuration_invalid: 'Voice deployment configuration is invalid.',
+  invalid_input: 'Voice deployment details are invalid.',
+  authentication_failed: 'Voice deployment provider authentication failed.',
+  access_denied: 'Voice deployment provider access was denied.',
+  not_found: 'The voice deployment resource was not found.',
+  conflict: 'The voice deployment request conflicts with the provider state.',
+  rate_limited: 'Voice deployment requests are temporarily limited.',
+  request_rejected: 'The voice deployment provider rejected the request.',
+  provider_unavailable: 'The voice deployment provider is temporarily unavailable.',
+  timeout: 'The voice deployment change could not be confirmed before timeout.',
+  network_error: 'The voice deployment change could not be confirmed.',
+  invalid_response: 'The provider did not confirm the voice deployment change.',
+  response_mismatch: 'The provider response did not match the requested voice deployment change.',
+};
+export class SarvamDeploymentError extends AppError {
+  constructor(
+    readonly reason: SarvamDeploymentFailureReason,
+    readonly outcomeUncertain = false,
+    readonly retryable = false,
+  ) {
+    super('PROVIDER_FAILURE', MESSAGES[reason], {
+      provider: 'sarvam_deployment',
+      reason,
+      outcomeUncertain,
+      retryable,
+    });
+  }
+}
+export type SarvamDeploymentConfiguration = {
+  orgId: string;
+  workspaceId: string;
+  appId: string;
+  appVersion: number;
+  connectionId: string;
+};
+export const SARVAM_DEPLOYMENT_TIMEOUT_MS = 10_000;
+export const DEFAULT_SARVAM_CONNECTION_ID = '5bc23980-75-29d4b79e-28de';
+const BASE_URL = 'https://apps.sarvam.ai/api/app-authoring/v1';
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function identifier(
+  value: unknown,
+  reason: 'configuration_missing' | 'configuration_invalid' | 'invalid_input' | 'invalid_response',
+): string {
+  if (typeof value !== 'string' || !value.trim())
+    throw new SarvamDeploymentError(reason, reason === 'invalid_response');
+  const result = value.trim();
+  if (result.length > 256 || /[\p{Cc}\s]/u.test(result) || result === '.' || result === '..')
+    throw new SarvamDeploymentError(
+      reason === 'configuration_missing' ? 'configuration_invalid' : reason,
+      reason === 'invalid_response',
+    );
+  return result;
+}
+
+function clinicPhone(raw: string): string {
+  if (typeof raw !== 'string' || raw.length > 64 || !/^\+?[\d\s().-]+$/.test(raw.trim()))
+    throw new SarvamDeploymentError('invalid_input');
+  let digits = raw.trim().replace(/[\s().-]/g, '');
+  const international = digits.startsWith('+') || digits.startsWith('00');
+  digits = digits.replace(/^\+|^00/, '');
+  if (!international && digits.length !== 10 && !(digits.length === 12 && digits.startsWith('91')))
+    throw new SarvamDeploymentError('invalid_input');
+  if (!international && digits.length === 10) digits = `91${digits}`;
+  if (
+    !/^[1-9]\d{7,14}$/.test(digits) ||
+    (digits.startsWith('91') && !/^91[1-9]\d{9}$/.test(digits))
+  )
+    throw new SarvamDeploymentError('invalid_input');
+  return `+${digits}`;
+}
+
+function responseFailure(status: number): SarvamDeploymentError {
+  if (status === 401) return new SarvamDeploymentError('authentication_failed');
+  if (status === 403) return new SarvamDeploymentError('access_denied');
+  if (status === 404) return new SarvamDeploymentError('not_found');
+  if (status === 409) return new SarvamDeploymentError('conflict');
+  if (status === 408) return new SarvamDeploymentError('timeout', true);
+  if (status === 429) return new SarvamDeploymentError('rate_limited', false, true);
+  if (status >= 500) return new SarvamDeploymentError('provider_unavailable', true);
+  return new SarvamDeploymentError('request_rejected');
+}
+
+@Injectable()
+export class SarvamDeploymentProvider {
+  constructor(@Inject(API_ENV) private readonly env: ApiEnv) {}
+
+  getScope(): { orgId: string; workspaceId: string } {
+    const { orgId, workspaceId } = this.authoringConfiguration();
+    return { orgId, workspaceId };
+  }
+
+  getConfiguration(): SarvamDeploymentConfiguration {
+    const { orgId, workspaceId } = this.getScope();
+    const appId = identifier(this.env.sarvam_app_id, 'configuration_missing');
+    const rawVersion = this.env.sarvam_app_version;
+    if (typeof rawVersion !== 'string' || !/^[1-9]\d*$/.test(rawVersion.trim()))
+      throw new SarvamDeploymentError(
+        rawVersion ? 'configuration_invalid' : 'configuration_missing',
+      );
+    const appVersion = Number(rawVersion.trim());
+    if (!Number.isSafeInteger(appVersion)) throw new SarvamDeploymentError('configuration_invalid');
+    return {
+      orgId,
+      workspaceId,
+      appId,
+      appVersion,
+      connectionId: this.env.sarvam_connection_id
+        ? identifier(this.env.sarvam_connection_id, 'configuration_invalid')
+        : DEFAULT_SARVAM_CONNECTION_ID,
+    };
+  }
+
+  private authoringConfiguration() {
+    const orgId = identifier(this.env.sarvam_org_id, 'configuration_missing');
+    const workspaceId = identifier(this.env.sarvam_workspace_id, 'configuration_missing');
+    const apiKey = this.env.sarvam_api_key;
+    if (!apiKey?.trim()) throw new SarvamDeploymentError('configuration_missing');
+    if (apiKey.length > 4096 || /\p{Cc}/u.test(apiKey))
+      throw new SarvamDeploymentError('configuration_invalid');
+    return { orgId, workspaceId, apiKey };
+  }
+
+  async create(input: {
+    clinicName: string;
+    clinicPhone: string;
+    timezone?: string;
+  }): Promise<{ deploymentId: string; status: 'active' }> {
+    const configuration = this.getConfiguration();
+    const phone = clinicPhone(input.clinicPhone);
+    if (
+      typeof input.clinicName !== 'string' ||
+      !input.clinicName.trim() ||
+      input.clinicName.length > 500
+    )
+      throw new SarvamDeploymentError('invalid_input');
+    const suffix = `_${phone.slice(1)}`;
+    const prefix =
+      input.clinicName
+        .normalize('NFKC')
+        .replace(/[^\w -]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Clinic';
+    const name = `${prefix.slice(0, 50 - suffix.length).trim()}${suffix}`;
+    if (input.timezone !== undefined && typeof input.timezone !== 'string')
+      throw new SarvamDeploymentError('invalid_input');
+    const timezone = input.timezone === undefined ? 'Asia/Kolkata' : input.timezone.trim();
+    try {
+      if (!timezone || timezone.length > 100) throw new Error('Invalid timezone');
+      new Intl.DateTimeFormat('en', { timeZone: timezone }).format();
+    } catch {
+      throw new SarvamDeploymentError('invalid_input');
+    }
+    const response = await this.request('POST', '', {
+      name,
+      description: 'Inbound support line',
+      app_id: configuration.appId,
+      app_version: configuration.appVersion,
+      connection_configs: [{ connection_id: configuration.connectionId, phone_numbers: [phone] }],
+      inbound_config: {
+        start_time: '00:00:00',
+        end_time: '23:59:59',
+        allowed_days: [...DAYS],
+        timezone,
+      },
+    });
+    const deploymentId = identifier(response.deployment_id, 'invalid_response');
+    if (
+      response.status !== 'active' ||
+      response.app_id !== configuration.appId ||
+      response.app_version !== configuration.appVersion
+    )
+      throw new SarvamDeploymentError('response_mismatch', true);
+    if (
+      !Array.isArray(response.connection_configs) ||
+      !response.connection_configs.some((item: unknown) => {
+        if (!item || typeof item !== 'object') return false;
+        const connection = item as Record<string, unknown>;
+        return (
+          connection.connection_id === configuration.connectionId &&
+          Array.isArray(connection.phone_numbers) &&
+          connection.phone_numbers.includes(phone)
+        );
+      })
+    )
+      throw new SarvamDeploymentError('response_mismatch', true);
+    return { deploymentId, status: 'active' };
+  }
+
+  async setStatus(
+    deploymentId: string,
+    action: 'pause' | 'resume',
+  ): Promise<{ deploymentId: string; status: 'active' | 'paused' }> {
+    const id = identifier(deploymentId, 'invalid_input');
+    if (action !== 'pause' && action !== 'resume') throw new SarvamDeploymentError('invalid_input');
+    const response = await this.request('PUT', `/${encodeURIComponent(id)}/status`, { action });
+    const responseId = identifier(response.deployment_id, 'invalid_response');
+    const expectedStatus = action === 'pause' ? 'paused' : 'active';
+    if (responseId !== id || response.status !== expectedStatus)
+      throw new SarvamDeploymentError('response_mismatch', true);
+    return { deploymentId: id, status: expectedStatus };
+  }
+
+  private async request(
+    method: 'POST' | 'PUT',
+    suffix: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const { orgId, workspaceId, apiKey } = this.authoringConfiguration();
+    const url = `${BASE_URL}/orgs/${encodeURIComponent(orgId)}/workspaces/${encodeURIComponent(workspaceId)}/deployments${suffix}`;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new SarvamDeploymentError('timeout', true));
+        }, SARVAM_DEPLOYMENT_TIMEOUT_MS);
+      });
+      const send = async () => {
+        const response = await fetch(url, {
+          method,
+          redirect: 'error',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-API-Key': apiKey,
+          },
+          body: JSON.stringify(body),
+        });
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => undefined);
+          throw responseFailure(response.status);
+        }
+        const payload: unknown = await response.json().catch(() => null);
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload))
+          throw new SarvamDeploymentError('invalid_response', true);
+        return payload as Record<string, unknown>;
+      };
+      return await Promise.race([send(), timeout]);
+    } catch (error) {
+      if (error instanceof SarvamDeploymentError) throw error;
+      throw new SarvamDeploymentError('network_error', true);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}

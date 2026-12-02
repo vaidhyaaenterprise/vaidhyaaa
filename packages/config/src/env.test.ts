@@ -17,6 +17,50 @@ const validApiEnv: Record<string, string> = {
 };
 
 describe('parseApiEnv', () => {
+  it('keeps optional lowercase Sarvam authoring credentials separate from the model API key', () => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      SARVAM_API_KEY: 'model-test-key',
+      sarvam_api_key: 'authoring-test-key',
+      sarvam_org_id: 'org-test',
+      sarvam_workspace_id: 'workspace-test',
+      sarvam_app_id: 'app-test',
+      sarvam_app_version: '3',
+      sarvam_connection_id: 'connection-test',
+    });
+    expect(env).toMatchObject({
+      SARVAM_API_KEY: 'model-test-key',
+      sarvam_api_key: 'authoring-test-key',
+      sarvam_org_id: 'org-test',
+      sarvam_workspace_id: 'workspace-test',
+      sarvam_app_id: 'app-test',
+      sarvam_app_version: '3',
+      sarvam_connection_id: 'connection-test',
+    });
+  });
+
+  it('defers incomplete or invalid Sarvam deployment setup validation to deployment operations', () => {
+    expect(parseApiEnv(validApiEnv).sarvam_api_key).toBeUndefined();
+    const env = parseApiEnv({ ...validApiEnv, sarvam_org_id: '', sarvam_app_version: 'not-ready' });
+    expect(env.sarvam_app_version).toBe('not-ready');
+    expect(env.sarvam_connection_id).toBeUndefined();
+    expect(
+      parseApiEnv({ ...validApiEnv, SARVAM_API_KEY: 'model-only' }).sarvam_api_key,
+    ).toBeUndefined();
+    expect(
+      parseApiEnv({ ...validApiEnv, sarvam_api_key: 'authoring-only' }).SARVAM_API_KEY,
+    ).toBeUndefined();
+  });
+
+  it('preserves a malformed explicit Sarvam connection for request-time rejection instead of a silent shared default', () => {
+    expect(parseApiEnv({ ...validApiEnv, sarvam_connection_id: '\n' }).sarvam_connection_id).toBe(
+      '\n',
+    );
+    expect(
+      parseApiEnv({ ...validApiEnv, sarvam_connection_id: '   ' }).sarvam_connection_id,
+    ).toBeUndefined();
+  });
+
   it('defaults Evolution off and the WhatsApp country code to 91', () => {
     const env = parseApiEnv(validApiEnv);
     expect(env.EVOLUTION_ENABLED).toBe(false);

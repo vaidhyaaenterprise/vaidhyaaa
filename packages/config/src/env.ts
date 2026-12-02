@@ -163,6 +163,14 @@ export const apiEnvSchema = z
     LLM_SERVICE_ROUTER_MEMORY_CACHE_TTL_SEC: z.coerce.number().int().nonnegative().default(3600),
     LLM_LOG_RAW: z.preprocess((value) => value === 'true' || value === '1', z.boolean()),
     SARVAM_API_KEY: z.string().optional(),
+    // Workspace authoring credentials are separate from the model API key above.
+    // Optional at startup; deployment operations validate the complete configuration.
+    sarvam_org_id: z.string().optional(),
+    sarvam_workspace_id: z.string().optional(),
+    sarvam_api_key: z.string().optional(),
+    sarvam_app_id: z.string().optional(),
+    sarvam_app_version: z.string().optional(),
+    sarvam_connection_id: z.string().optional(),
     SARVAM_AUTH_MODE: z.enum(['subscription', 'bearer', 'api_key', 'auto']).default('auto'),
     STT_PROVIDER: providerSchema.default('mock'),
     TTS_PROVIDER: providerSchema.default('mock'),
@@ -467,6 +475,11 @@ function normalizeApiEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const normalized = normalizeReceptionistAgentEnv(env);
+  // Malformed explicit connections must not silently select a different shared
+  // connection. Preserve controls for request-time deployment validation.
+  if (typeof env.sarvam_connection_id === 'string' && /\p{Cc}/u.test(env.sarvam_connection_id)) {
+    normalized.sarvam_connection_id = env.sarvam_connection_id;
+  }
   // Preserve the exact Vercel name already used by existing deployments.
   // Blank canonical values are unset above, so a configured alias still works.
   if (!normalized.BREVO_API_KEY && normalized.Brevo_apikey) {
