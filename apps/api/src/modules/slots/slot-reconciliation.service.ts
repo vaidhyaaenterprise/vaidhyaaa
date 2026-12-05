@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { flushAllLogs } from '@vaidya/logging';
 import {
   backgroundJobs,
   createRepositories,
@@ -122,11 +123,19 @@ export class SlotReconciliationService implements OnModuleDestroy {
     if (this.timer) return;
     this.timer = setInterval(() => {
       void this.drain().catch((error: unknown) => {
-        this.logger.error(String(error), undefined, 'SlotReconciliation');
+        this.logger.error(
+          error instanceof Error ? error : new Error('Slot reconciliation failed'),
+          { event: 'slot_reconciliation_failed' },
+          'SlotReconciliation',
+        );
       });
     }, 5_000);
     void this.drain().catch((error: unknown) => {
-      this.logger.error(String(error), undefined, 'SlotReconciliation');
+      this.logger.error(
+        error instanceof Error ? error : new Error('Slot reconciliation failed'),
+        { event: 'slot_reconciliation_failed' },
+        'SlotReconciliation',
+      );
     });
   }
 
@@ -140,6 +149,16 @@ export class SlotReconciliationService implements OnModuleDestroy {
       const owner = randomUUID();
       const job = await this.claim(owner, clinicId);
       if (!job) break;
+      const startedAt = performance.now();
+      this.logger.log(
+        JSON.stringify({
+          event: 'job_started',
+          job_id: job.id,
+          job_type: SLOT_RECONCILIATION_JOB,
+          attempt: job.attemptCount,
+        }),
+        'SlotReconciliation',
+      );
       try {
         const scope = job.payloadJson as SlotReconciliationScope;
         // The generator reconciles all effective rule versions atomically. Never
@@ -160,6 +179,16 @@ export class SlotReconciliationService implements OnModuleDestroy {
             updatedAt: new Date(),
           })
           .where(and(eq(backgroundJobs.id, job.id), eq(backgroundJobs.lockedBy, owner)));
+        this.logger.log(
+          JSON.stringify({
+            event: 'job_completed',
+            job_id: job.id,
+            job_type: SLOT_RECONCILIATION_JOB,
+            attempt: job.attemptCount,
+            execution_time: Math.max(0, performance.now() - startedAt),
+          }),
+          'SlotReconciliation',
+        );
       } catch (error) {
         const exhausted = job.attemptCount >= job.maxAttempts;
         await this.connection.db
@@ -175,9 +204,18 @@ export class SlotReconciliationService implements OnModuleDestroy {
           .where(and(eq(backgroundJobs.id, job.id), eq(backgroundJobs.lockedBy, owner)));
         this.logger.error(
           `Slot update ${job.id} failed (attempt ${job.attemptCount}).`,
-          error instanceof Error ? error.stack : undefined,
+          {
+            event: 'job_failed',
+            job_id: job.id,
+            job_type: SLOT_RECONCILIATION_JOB,
+            attempt: job.attemptCount,
+            execution_time: Math.max(0, performance.now() - startedAt),
+            error: error instanceof Error ? error : new Error('Slot reconciliation failed'),
+          },
           'SlotReconciliation',
         );
+      } finally {
+        await flushAllLogs();
       }
     }
     return processed;

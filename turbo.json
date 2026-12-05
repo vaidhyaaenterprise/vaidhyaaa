@@ -1,5 +1,12 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalPassThroughEnv": [
+    "NEW_RELIC_LICENSE_KEY",
+    "VERCEL_ENV",
+    "VERCEL",
+    "VERCEL_REGION",
+    "VERCEL_GIT_COMMIT_SHA"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

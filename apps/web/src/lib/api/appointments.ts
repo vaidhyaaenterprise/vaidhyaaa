@@ -40,6 +40,10 @@ export type AppointmentActionRequestApiRow = {
   requested_date: string | null;
   requested_time_preference: string | null;
   requested_new_slot_id: string | null;
+  appointment_start?: string;
+  appointment_end?: string;
+  requested_appointment_start?: string | null;
+  requested_appointment_end?: string | null;
   reason: string | null;
   action_type: 'cancel' | 'reschedule';
   status: string;

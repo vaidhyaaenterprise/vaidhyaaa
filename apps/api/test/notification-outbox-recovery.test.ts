@@ -21,6 +21,7 @@ function event(overrides: Record<string, unknown> = {}) {
 
 function setup(rows: ReturnType<typeof event>[]) {
   const service = Object.create(NotificationOutboxService.prototype) as NotificationOutboxService;
+  Reflect.set(service, 'logger', { log: vi.fn(), warn: vi.fn() });
   const releaseStaleProcessing = vi.fn().mockResolvedValue([]);
   const releaseStaleWhatsAppProcessing = vi.fn().mockResolvedValue([]);
   const listPendingDue = vi.fn().mockResolvedValue(rows);
@@ -93,12 +94,13 @@ describe('persisted notification recovery', () => {
     const h = setup([
       event({ channel: 'whatsapp', templateKey: 'patient.confirmed' }),
       event({ channel: 'whatsapp', templateKey: 'whatsapp.otp' }),
+      event({ channel: 'whatsapp', templateKey: 'whatsapp.major_update' }),
       event({ channel: 'whatsapp', templateKey: 'whatsapp.booking.patient', status: 'uncertain' }),
       event({ channel: 'whatsapp', templateKey: 'whatsapp.booking.patient', status: 'processing' }),
     ]);
     await h.service.recoverPending();
     expect(h.releaseStaleWhatsAppProcessing).toHaveBeenCalledWith(expect.any(Date));
-    expect(h.markCancelled).toHaveBeenCalledTimes(2);
+    expect(h.markCancelled).toHaveBeenCalledTimes(3);
     expect(h.enqueue).not.toHaveBeenCalled();
   });
 
@@ -142,7 +144,12 @@ describe('persisted notification recovery', () => {
     const h = setup([]);
     const insertWithDedup = vi.fn();
     Reflect.set(h.service, 'repos', { notification: { insertWithDedup } });
-    for (const templateKey of ['whatsapp.otp', 'portal.settings_changed', 'patient.confirmed']) {
+    for (const templateKey of [
+      'whatsapp.otp',
+      'whatsapp.major_update',
+      'portal.settings_changed',
+      'patient.confirmed',
+    ]) {
       await expect(
         h.service.enqueue({
           clinicId: event().clinicId,

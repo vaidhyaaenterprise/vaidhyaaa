@@ -264,6 +264,10 @@ Require an empty error, submitted=true and a non-empty ID. No inserted record no
 
 POST `/record-call`, inputs `clinic_id`, `outcome`, `summary`; include known `session_id`, `patient_phone`, and each actual measured `started_at`, `ended_at`, `duration_seconds` when available. Omit unknown values and unrelated booking/search fields. Use `patient_phone`, not `phone`.
 
+Send `summary` as nonblank plain text. Prefer `appointment_booked`, `appointment_cancelled`, `appointment_rescheduled`, `general_inquiry`, `callback_requested`, or `emergency` for `outcome`; use `other` when no category accurately describes the call. A pending reschedule/cancellation request is not a completed change. Existing summaries with missing or unrecognized outcomes remain visible as **Other call**. The inbox shows the last 30 days using the actual call start, or its saved creation time when the start is missing or its stored value is later than creation. This fallback also applies to the 45-day database retention window. Refresh the inbox after new summaries arrive.
+
+Timing fields describe the call, never the appointment. Keep the measured values supplied by the call integration; omit unknown values. The inbox API provides a separate `occurred_at_local` display value, for example `2026-12-03T21:54:00`. The UI displays this as 9:54 PM on December 3 without applying another timezone shift. Supplied IST clock values stored later than receipt keep their original date/time for display; the receipt fallback is used only for filtering and retention. Properly offset timestamps and server receipt times are formatted once in IST.
+
 | Response field | Save into variable |
 | --- | --- |
 | `error` | `record_error` |

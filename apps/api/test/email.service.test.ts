@@ -75,6 +75,7 @@ beforeEach(() => {
   smtpCreateTransport.mockReturnValue({ sendMail: smtpSend });
   vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -101,6 +102,15 @@ describe('EmailService Brevo delivery', () => {
         idempotencyKey: 'notification-event-1',
       }),
     ).resolves.toEqual({ messageId: '<brevo-message-id@example.test>' });
+    expect(JSON.parse(vi.mocked(Logger.prototype.log).mock.calls[0]![0] as string)).toEqual({
+      event: 'provider_request_completed',
+      provider: 'brevo',
+      operation: 'send_email',
+      execution_time: expect.any(Number),
+    });
+    expect(JSON.stringify(vi.mocked(Logger.prototype.log).mock.calls)).not.toMatch(
+      /patient@example|Appointment confirmed|brevo-message-id|test-brevo-key/,
+    );
     expect(fetchMock).toHaveBeenCalledWith('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: {

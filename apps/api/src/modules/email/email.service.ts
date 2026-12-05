@@ -331,6 +331,7 @@ export class EmailService {
   }
 
   private async send(input: NotificationEmailInput): Promise<{ messageId: string }> {
+    const startedAt = performance.now();
     if (this.provider === 'dev') {
       if (this.env.NODE_ENV !== 'production') {
         this.logger.warn(
@@ -351,6 +352,14 @@ export class EmailService {
       if (typeof messageId !== 'string' || !messageId.trim()) {
         throw emailFailure(this.provider, 'invalid_response');
       }
+      this.logger.log(
+        JSON.stringify({
+          event: 'provider_request_completed',
+          provider: this.provider,
+          operation: 'send_email',
+          execution_time: Math.max(0, performance.now() - startedAt),
+        }),
+      );
       return { messageId };
     } catch (error) {
       const failure = classifyEmailFailure(error, this.provider);

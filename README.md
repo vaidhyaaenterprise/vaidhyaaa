@@ -79,6 +79,35 @@ The doctor appointment dashboard reads confirmed/visited appointments for its se
 
 Tests are the only supported local-database workflow. Set `NODE_ENV=test`/`APP_ENV=local` and use `TEST_DATABASE_URL` for the test Postgres container.
 
+## Centralized logging (New Relic US)
+
+Set **`NEW_RELIC_LICENSE_KEY`** as a **server-only** secret on both Vercel projects (API and web) and on any separate worker. Select Production, Preview and Development as appropriate, then redeploy. Never use a `NEXT_PUBLIC_` name or add this key to `next.config`'s `env` object. Missing configuration emits a server warning and keeps the application working with structured stdout logs. `LOG_LEVEL` controls `debug`, `info`, `warn`, or `error`; the default is `info`. `VERCEL_ENV` takes precedence over `NODE_ENV`, so previews are labelled `preview`.
+
+The Node-only `@vaidya/logging` package is shared by Nest, the worker, database health diagnostics, and the Next server. Logs include `application_name=Vaidhyaa`, uppercase `level`, environment, service name, timestamp and a stable `log_id`. Request logs include request ID, route, method, status and duration; server failures add sanitized error fields and stack frames. Service names distinguish `vaidhyaa-backend`, `vaidhyaa-worker`, `vaidhyaa-web`, `vaidhyaa-browser` and `vaidhyaa-database`. Nest framework/module logs use the existing `AppLogger` wrapper. Startup, shutdown, HTTP failures, failed authorization/validation, jobs and provider diagnostics use the same pipeline. No SQL parameters, request/response bodies, auth headers, OTPs or raw conversational/audit payloads are intentionally collected.
+
+The forwarder posts sanitized batches to the [New Relic US Log API](https://docs.newrelic.com/docs/logs/log-api/introduction-log-api/), authenticating with the server-side key in an HTTP header. Batches stay below the 1 MB API limit. Delivery has a 1.5-second request timeout, at most three attempts for transient failures, exponential backoff and a bounded flush budget. Vercel API requests attach delivery to the runtime request lifecycle; Next routes use [`after()`](https://nextjs.org/docs/app/api-reference/functions/after). Workers and CLI commands flush before shutdown. No idle timer or warm serverless instance is required.
+
+Each sanitized application event is also written once to stdout. Exhausted retries or a full buffer emit an explicit delivery warning, while the original event remains in Vercel/runtime logs. This is a bounded, best-effort HTTP forwarder, not a durable queue: forced function termination and outages longer than its retry budget cannot guarantee remote delivery. For durable platform-managed export, configure a [Vercel Drain](https://vercel.com/docs/drains) with the appropriate retention/retry policy. Restrict its source to sanitized application events; unstructured framework/platform logs need their own redaction before export. Use only one New Relic forwarding path per event to avoid duplicate ingestion; do not add a second drain over events already sent by this forwarder without adjusting that configuration.
+
+Browser JavaScript exceptions, unhandled promise rejections, render errors and terminal critical API failures send restricted metadata to the same-origin `/api/telemetry/browser` route. Only the server forwards those reports to New Relic. Raw error messages, user inputs, response bodies, cookies and authorization headers are excluded. Browser reports have client-side deduplication/rate limits; ingestion checks origin, type, body size and bounded per-instance limits. Instance limits are not a substitute for Vercel firewall/rate controls against distributed traffic. This provides browser error logs; full New Relic Browser performance/session monitoring would require separate Browser account/application settings, not the private server license key.
+
+After building, run the safe verification command from a trusted environment with the server key configured:
+
+```bash
+pnpm logs:verify
+```
+
+It sends one INFO, WARN and ERROR event with a shared `verification_run_id`, verifies the ingestion HTTP acknowledgement, and prints that ID without printing the key. In New Relic, run:
+
+```sql
+SELECT * FROM Log
+WHERE application_name = 'Vaidhyaa'
+  AND verification_run_id = '<printed verification_run_id>'
+SINCE 30 minutes ago
+```
+
+Check all three levels and the ERROR's `error_name`, `error_message` and `stack_trace`. Then open the deployed portal, make an API request, and search its `x-request-id` in `request_id` across web/backend logs. Filter by `environment`, `service_name`, `endpoint` and `error_name` as needed. A successful POST acknowledges acceptance; account-side query results and deployed request logs must still be checked after deployment. Unit tests mock ingestion to verify redaction, retries, timeouts, missing configuration, concurrent request contexts, and browser-report restrictions without using a real license key.
+
 ## Verification and password-reset email
 
 Email delivery selects the Brevo transactional HTTP API when `BREVO_API_KEY` is configured, then a complete SMTP configuration, then Resend. Provider selection happens at startup. Brevo uses the existing `EMAIL_PROVIDER_TIMEOUT_MS` setting (default 10 seconds).
@@ -155,13 +184,12 @@ The connected instance sends text through `POST /message/sendText/{instance}` wi
 | Trigger                                    | Recipients                                     | Details                                                                  |
 | ------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------ |
 | Login, phone verification, password reset  | User                                           | OTP; existing email verification remains enabled                         |
-| Booking created                            | Patient, assigned doctor, active clinic admins | Doctor, date/time, clinic, booking ID; admin gets patient/doctor summary |
+| Booking created                            | Patient, assigned doctor, active clinic admins | Doctor, date/time, clinic and location; admin gets patient/doctor summary |
 | Appointment actually rescheduled/cancelled | Patient, assigned doctor, active clinic admins | Updated booking and action reason (or “Not provided”)                    |
 | 24-hour and 1-hour reminder                | Patient                                        | Current confirmed appointment only                                       |
 | Daily digest, 08:00 IST                    | Active clinic admins                           | Previous IST day's bookings/cancellations, pending approvals, revenue    |
-| Explicit app announcement                  | Opted-in active portal users                   | Release, feature, policy/T&C, maintenance, downtime                      |
 
-There is no payment ledger, so digest revenue reads **Not recorded**. Patients receive their own appointment notifications; app announcements target opted-in admins/doctors. Reads, visited/no-show changes, settings edits, and temporary queue skips do not send extra WhatsApp messages. Missing/invalid recipient numbers are skipped; there are no invented destinations. Admins/doctors can verify their WhatsApp phone and opt into app updates in their portal settings. Platform admins publish announcements at `/internal/platform/announcements`.
+There is no payment ledger, so digest revenue reads **Not recorded**. Patients receive their own appointment notifications. Reads, settings edits, and temporary queue skips do not send extra WhatsApp messages. Missing/invalid recipient numbers are skipped; there are no invented destinations. Admins and doctors can update their notification number after WhatsApp OTP verification. The admin number control is included in appointment notification settings. WhatsApp app-update announcements and opt-ins are disabled; previously queued announcements are cancelled rather than delivered. Existing appointment notifications, OTPs, reminders, and digests continue through their current policies.
 
 **Scheduling must run continuously.** Start the built API worker (`pnpm --filter @vaidya/api worker`) with the same database/provider environment, or call `GET /internal/jobs/notifications` every minute with `Authorization: Bearer <CRON_SECRET>`. The worker scans schedules every minute and recovers persisted delivery jobs every five seconds. Reminders allow five minutes of scheduling delay, then expire instead of sending a misleading late reminder. Concurrent runs use database deduplication and delivery leases.
 

@@ -117,6 +117,7 @@ export class EvolutionMessagingProvider implements MessagingProvider {
   }
 
   async sendWhatsApp(input: MessagingSendInput): Promise<{ providerMessageId: string }> {
+    const startedAt = performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (!this.env.EVOLUTION_ENABLED) throw new EvolutionFailure('provider_disabled');
@@ -175,7 +176,16 @@ export class EvolutionMessagingProvider implements MessagingProvider {
           throw new EvolutionFailure('invalid_response');
         return { providerMessageId: id };
       };
-      return await Promise.race([send(), timeout]);
+      const result = await Promise.race([send(), timeout]);
+      this.logger.log(
+        JSON.stringify({
+          event: 'provider_request_completed',
+          provider: 'evolution',
+          operation: 'send_whatsapp',
+          execution_time: Math.max(0, performance.now() - startedAt),
+        }),
+      );
+      return result;
     } catch (error) {
       if (error instanceof AppError && error.code === 'VALIDATION_ERROR') throw error;
       const failure =

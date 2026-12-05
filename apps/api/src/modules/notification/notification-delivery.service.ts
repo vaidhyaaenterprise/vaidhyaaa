@@ -420,47 +420,13 @@ export class NotificationDeliveryService {
       );
     const reminder = templateKey === 'whatsapp.reminder.patient';
     const digest = templateKey === 'whatsapp.digest.admin';
-    const announcement = templateKey === 'whatsapp.major_update';
-    if (!appointmentTemplate && !reminder && !digest && !announcement) return null;
+    // App-update broadcasts are disabled, including events queued before removal.
+    if (templateKey === 'whatsapp.major_update' || event.eventType === 'app.major_update')
+      return null;
+    if (!appointmentTemplate && !reminder && !digest) return null;
     const [clinic] = await this.repos.clinics.findClinicById(event.clinicId);
     if (!clinic?.active) return null;
     const userId = typeof payload.recipient_user_id === 'string' ? payload.recipient_user_id : null;
-    if (announcement) {
-      if (
-        event.eventType !== 'app.major_update' ||
-        !userId ||
-        !['clinic_admin', 'doctor'].includes(event.recipientType) ||
-        typeof payload.announcement_id !== 'string'
-      )
-        return null;
-      const preferences = await this.repos.whatsappNotifications.getUserPreferences(
-        event.clinicId,
-        userId,
-      );
-      if (!preferences?.majorUpdatesOptIn) return null;
-      const user = await this.repos.whatsappNotifications.findActivePortalUser(
-        event.clinicId,
-        userId,
-      );
-      if (!user || user.role !== event.recipientType || this.phone(user.phone) !== recipient)
-        return null;
-      const item = await this.repos.whatsappNotifications.findAnnouncement(payload.announcement_id);
-      if (
-        !item ||
-        (item.clinicId !== null && item.clinicId !== event.clinicId) ||
-        !['published', 'completed'].includes(item.status)
-      )
-        return null;
-      return {
-        recipient,
-        payload: {
-          clinic_name: clinic.name,
-          announcement_category: item.category,
-          title: item.title,
-          message: item.message,
-        },
-      };
-    }
     if (digest) {
       if (
         event.eventType !== 'clinic.daily_digest' ||

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppointmentsPageContent } from '@/components/pages/AppointmentsPageContent';
 import type { AppointmentActivityApiRow, AppointmentApiRow } from '@/lib/api/appointments';
+import type { AppointmentActionRequest } from '@/components/pages/appointments/types';
 import {
   fetchAppointments,
   fetchAppointmentActionRequests,
@@ -11,6 +12,7 @@ import {
   markAppointmentVisited,
   rescheduleAppointment,
   updateAppointmentPatientName,
+  resolveAppointmentActionRequest,
 } from '@/lib/api/appointments';
 import { fetchDoctorServices, fetchDoctors, fetchServices } from '@/lib/api/clinic-clinical';
 import { fetchClinicSettings } from '@/lib/api/clinic-settings';
@@ -158,13 +160,33 @@ vi.mock('@/components/pages/appointments/RescheduleCancelRequests', () => ({
   RescheduleCancelRequests: ({
     activities,
     requests,
+    onRejectRequest,
+    onApproveReschedule,
   }: {
     activities: Array<{ id: string; patientName: string }>;
-    requests: Array<{ id: string; patientName: string }>;
+    requests: AppointmentActionRequest[];
+    onRejectRequest: (id: string) => Promise<void>;
+    onApproveReschedule: (id: string, date: string, time: string) => Promise<void>;
   }) => (
     <section aria-label="Appointment requests">
       {requests.map((request) => (
-        <p key={request.id}>{request.patientName}</p>
+        <div key={request.id}>
+          <p>{request.patientName}</p>
+          <button onClick={() => void onRejectRequest(request.id).catch(() => undefined)}>
+            Reject {request.patientName}
+          </button>
+          <button
+            onClick={() =>
+              void onApproveReschedule(
+                request.id,
+                request.requestedSlotDate || request.requestedDate,
+                request.requestedSlotTime || request.requestedTime,
+              ).catch(() => undefined)
+            }
+          >
+            Approve {request.patientName}
+          </button>
+        </div>
       ))}
       {activities.map((activity) => (
         <p key={activity.id}>{activity.patientName}</p>
@@ -268,6 +290,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  vi.mocked(resolveAppointmentActionRequest).mockReset().mockResolvedValue({ action_request: {} });
   refreshSetup.mockReset();
   vi.mocked(useClinicSetupStatus).mockReturnValue({
     status: 'ready',
@@ -321,6 +344,139 @@ afterEach(() => {
 });
 
 describe('AppointmentsPageContent', () => {
+  const pendingReschedule = {
+    id: 'request-pending',
+    appointment_id: 'reschedule-booking',
+    patient_name: 'Latha',
+    doctor_id: 'doctor-1',
+    doctor_name: 'Prem',
+    clinic_service_id: 'service-1',
+    service_name: 'Cardiology',
+    requested_date: '2026-12-08',
+    requested_time_preference: 'morning',
+    requested_new_slot_id: 'requested-slot',
+    appointment_start: '2026-12-07 09:00:00',
+    appointment_end: '2026-12-07 09:30:00',
+    requested_appointment_start: '2026-12-08 10:30:00',
+    requested_appointment_end: '2026-12-08 11:00:00',
+    reason: 'Change time',
+    action_type: 'reschedule' as const,
+    status: 'pending',
+  };
+
+  it('hides only the old confirmed booking while its reschedule request is pending', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'confirmed'),
+      appointmentRow('other-booking', 'Other patient', '2026-12-07', 'confirmed'),
+    ]);
+    mockedFetchAppointmentActionRequests.mockResolvedValue([pendingReschedule]);
+    render(<AppointmentsPageContent />);
+    const requests = await screen.findByRole('region', { name: 'Appointment requests' });
+    expect(within(requests).getByText('Latha')).toBeInTheDocument();
+    const confirmed = screen.getByRole('heading', {
+      name: 'Confirmed appointments',
+    }).parentElement!;
+    expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
+    expect(within(confirmed).getByText('Other patient')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
+      target: { value: '2026-12-07' },
+    });
+    expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
+  });
+
+  it('restores the original confirmed booking only after a reschedule rejection succeeds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'confirmed'),
+    ]);
+    mockedFetchAppointmentActionRequests
+      .mockResolvedValueOnce([pendingReschedule])
+      .mockResolvedValue([]);
+    const decision = deferred<Awaited<ReturnType<typeof resolveAppointmentActionRequest>>>();
+    vi.mocked(resolveAppointmentActionRequest).mockReturnValueOnce(decision.promise);
+    render(<AppointmentsPageContent />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject Latha' }));
+    const confirmed = screen.getByRole('heading', {
+      name: 'Confirmed appointments',
+    }).parentElement!;
+    expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
+    await act(async () => decision.resolve({ action_request: { status: 'rejected' } }));
+    await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
+    expect(within(confirmed).getByText('2026-12-07')).toBeInTheDocument();
+    expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
+      CLINIC_ID,
+      pendingReschedule.id,
+      { status: 'rejected' },
+    );
+    expect(screen.queryByRole('button', { name: 'Reject Latha' })).not.toBeInTheDocument();
+  });
+
+  it('shows the newly approved slot in Confirmed and never restores the old slot', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+    mockedFetchAppointments
+      .mockResolvedValueOnce([
+        appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'confirmed'),
+      ])
+      .mockResolvedValue([
+        appointmentRow('reschedule-booking', 'Latha', '2026-12-08', 'confirmed', '10:30:00'),
+      ]);
+    mockedFetchAppointmentActionRequests
+      .mockResolvedValueOnce([pendingReschedule])
+      .mockResolvedValue([]);
+    render(<AppointmentsPageContent />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve Latha' }));
+    const confirmed = screen.getByRole('heading', {
+      name: 'Confirmed appointments',
+    }).parentElement!;
+    await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
+    expect(within(confirmed).getByText('2026-12-08')).toBeInTheDocument();
+    expect(within(confirmed).queryByText('2026-12-07')).not.toBeInTheDocument();
+    expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
+      CLINIC_ID,
+      pendingReschedule.id,
+      { status: 'approved', new_slot_id: 'requested-slot' },
+    );
+    expect(mockedFetchAvailableAppointmentSlots).not.toHaveBeenCalled();
+  });
+
+  it('shows a cancellation made today for a December 8 appointment under the December 8 filter', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+    // Cancelled appointments leave the active list; completed activity must
+    // remain visible independently of pending approval requests.
+    mockedFetchAppointments.mockResolvedValue([]);
+    mockedFetchAppointmentActionRequests.mockResolvedValue([]);
+    mockedFetchAppointmentActivity.mockResolvedValue([
+      {
+        ...appointmentActivityRow(
+          'sarvam-cancel',
+          'December 8 patient',
+          'cancel',
+          '2026-12-08',
+          '2026-12-08',
+        ),
+        occurred_at: '2026-12-03T07:30:00Z',
+      },
+    ]);
+    render(<AppointmentsPageContent />);
+    const changes = await screen.findByRole('region', { name: 'Appointment requests' });
+    expect(within(changes).getByText('December 8 patient')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
+      target: { value: '2026-12-08' },
+    });
+    expect(within(changes).getByText('December 8 patient')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
+      target: { value: '2026-12-03' },
+    });
+    expect(within(changes).queryByText('December 8 patient')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'All dates' }));
+    expect(within(changes).getByText('December 8 patient')).toBeInTheDocument();
+  });
+
   it('opens the selected appointment patient history with the current clinic context', async () => {
     const date = getClinicDate(new Date(), 'Asia/Kolkata');
     mockedFetchAppointments.mockResolvedValue([

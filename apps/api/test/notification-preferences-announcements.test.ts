@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX, type DatabaseConnection } from '@vaidya/db';
-import type { ApiEnv } from '@vaidya/config';
 import type { AuthContext } from '@vaidya/shared';
 import { NotificationPreferencesService } from '../src/modules/notification/notification-preferences.service';
 import { NotificationPreferencesController } from '../src/modules/notification/notification-preferences.controller';
@@ -40,21 +39,17 @@ function preferences() {
 }
 
 describe('personal WhatsApp app update preferences', () => {
-  it('defaults to opted out and changes only the authenticated member’s preference', async () => {
+  it('reports app updates disabled even for previously opted-in accounts and rejects new opt-ins', async () => {
     const h = preferences();
+    h.repos.whatsappNotifications.getUserPreferences.mockResolvedValue({ majorUpdatesOptIn: true });
     await expect(h.service.get(clinicId, auth)).resolves.toEqual({
       major_updates_opt_in: false,
       whatsapp_phone: '9876543210',
     });
-    await expect(h.service.update(clinicId, auth, true)).resolves.toEqual({
-      major_updates_opt_in: true,
-      whatsapp_phone: '9876543210',
-    });
-    expect(h.repos.whatsappNotifications.setUserMajorUpdatesOptIn).toHaveBeenCalledWith(
-      clinicId,
-      auth.userId,
-      true,
+    await expect(h.service.update(clinicId, auth, true)).rejects.toThrow(
+      'WhatsApp app updates are currently disabled.',
     );
+    expect(h.repos.whatsappNotifications.setUserMajorUpdatesOptIn).not.toHaveBeenCalled();
   });
 
   it('rejects another clinic and non-portal roles before reading or editing preferences', async () => {
@@ -96,10 +91,12 @@ describe('personal WhatsApp app update preferences', () => {
     expect(h.repos.whatsappNotifications.setUserMajorUpdatesOptIn).not.toHaveBeenCalled();
   });
 
-  it('requires an actual account phone before consent but still allows opting out without a phone', async () => {
+  it('keeps opting out available without an account phone', async () => {
     const h = preferences();
     h.user.phone = '';
-    await expect(h.service.update(clinicId, auth, true)).rejects.toThrow('Add a phone number');
+    await expect(h.service.update(clinicId, auth, true)).rejects.toThrow(
+      'WhatsApp app updates are currently disabled.',
+    );
     expect(h.repos.whatsappNotifications.setUserMajorUpdatesOptIn).not.toHaveBeenCalled();
     h.repos.whatsappNotifications.setUserMajorUpdatesOptIn.mockResolvedValue({
       majorUpdatesOptIn: false,
@@ -112,7 +109,7 @@ describe('personal WhatsApp app update preferences', () => {
   it('does not claim a preference was saved if membership is revoked during the write', async () => {
     const h = preferences();
     h.repos.whatsappNotifications.setUserMajorUpdatesOptIn.mockResolvedValue(null);
-    await expect(h.service.update(clinicId, auth, true)).rejects.toThrow(
+    await expect(h.service.update(clinicId, auth, false)).rejects.toThrow(
       'An active clinic membership is required',
     );
   });
@@ -185,62 +182,39 @@ describe('clinic appointment WhatsApp notification policy', () => {
   });
 });
 
-describe('explicit platform announcements', () => {
+describe('disabled WhatsApp app announcements', () => {
   const platform: AuthContext = { userId: 'platform-1', platformRole: 'platform_admin' };
   const body = {
     category: 'app_release',
-    title: ' App update ',
-    message: ' A new version is available. ',
+    title: 'App update',
+    message: 'A new version is available.',
   };
-  function setup(enabled = true) {
+  function setup() {
     const repository = {
-      createAnnouncement: vi.fn().mockResolvedValue({ id: 'announcement-1', status: 'published' }),
+      createAnnouncement: vi.fn(),
       listAnnouncements: vi.fn().mockResolvedValue([]),
     };
-    const service = new AppAnnouncementsService(
-      { db: {} } as DatabaseConnection,
-      { EVOLUTION_ENABLED: enabled } as ApiEnv,
-    );
+    const service = new AppAnnouncementsService({ db: {} } as DatabaseConnection);
     Object.defineProperty(service, 'repos', { value: { whatsappNotifications: repository } });
     return { service, repository };
   }
-  it('allows only platform admins and never treats an ordinary clinic edit as a publication', async () => {
+  it('still requires platform admin access for historical records and publication requests', async () => {
     const h = setup();
     await expect(h.service.publish(auth, body)).rejects.toThrow('Platform admin');
     await expect(h.service.list(auth)).rejects.toThrow('Platform admin');
     expect(h.repository.createAnnouncement).not.toHaveBeenCalled();
   });
-  it('does not save a published broadcast while WhatsApp is disabled', async () => {
-    const h = setup(false);
-    await expect(h.service.publish(platform, body)).rejects.toThrow('Enable WhatsApp messaging');
+  it('rejects publication without saving an announcement or claiming delivery', async () => {
+    const h = setup();
+    await expect(h.service.publish(platform, body)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: 'WhatsApp app updates are currently disabled.',
+    });
     expect(h.repository.createAnnouncement).not.toHaveBeenCalled();
   });
-  it('saves an explicit notice without claiming that pending delivery has already succeeded', async () => {
+  it('retains read access to announcement history for platform administrators', async () => {
     const h = setup();
-    await expect(h.service.publish(platform, body)).resolves.toMatchObject({
-      announcement: { id: 'announcement-1' },
-      delivery_status: 'pending',
-    });
-    expect(h.repository.createAnnouncement).toHaveBeenCalledWith({
-      category: 'app_release',
-      title: 'App update',
-      message: 'A new version is available.',
-      createdByUserId: platform.userId,
-    });
-  });
-  it.each([
-    { ...body, category: 'clinic_hours_changed' },
-    { ...body, title: ' ' },
-    { ...body, message: ' ' },
-    { ...body, message: 'x'.repeat(2001) },
-    { ...body, recipient_phone: '9876543210' },
-    { ...body, clinic_id: 'invalid' },
-    { ...body, createdByUserId: 'someone-else' },
-  ])('rejects unsupported categories and extra recipient/actor overrides', async (input) => {
-    const h = setup();
-    await expect(h.service.publish(platform, input)).rejects.toThrow(
-      'Choose a supported app update',
-    );
-    expect(h.repository.createAnnouncement).not.toHaveBeenCalled();
+    await expect(h.service.list(platform)).resolves.toEqual({ announcements: [] });
+    expect(h.repository.listAnnouncements).toHaveBeenCalledWith(30);
   });
 });

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { getApiLogger } from '../logger/logger.service';
 
 import { type ApiEnv } from '@vaidya/config';
 import {
@@ -39,10 +40,16 @@ export class OpenAiCompatLlmClient implements LlmClient {
 
   static fromEnv(env: ApiEnv, fetchImpl?: OpenAiCompatFetch): OpenAiCompatLlmClient {
     if (!env.OPENAI_COMPAT_API_KEY) {
-      throw new AppError('INTERNAL_ERROR', 'OPENAI_COMPAT_API_KEY is required for OpenAI-compatible LLM client.');
+      throw new AppError(
+        'INTERNAL_ERROR',
+        'OPENAI_COMPAT_API_KEY is required for OpenAI-compatible LLM client.',
+      );
     }
     if (!env.OPENAI_COMPAT_BASE_URL) {
-      throw new AppError('INTERNAL_ERROR', 'OPENAI_COMPAT_BASE_URL is required for OpenAI-compatible LLM client.');
+      throw new AppError(
+        'INTERNAL_ERROR',
+        'OPENAI_COMPAT_BASE_URL is required for OpenAI-compatible LLM client.',
+      );
     }
 
     return new OpenAiCompatLlmClient({
@@ -60,7 +67,10 @@ export class OpenAiCompatLlmClient implements LlmClient {
     });
   }
 
-  async chat(request: LlmChatRequest, runtime?: LlmRequestRuntimeOptions): Promise<LlmChatResponse> {
+  async chat(
+    request: LlmChatRequest,
+    runtime?: LlmRequestRuntimeOptions,
+  ): Promise<LlmChatResponse> {
     return this.requestModel(request.model || this.deps.options.primaryModel, request, runtime);
   }
 
@@ -114,7 +124,10 @@ export class OpenAiCompatLlmClient implements LlmClient {
       });
 
       if (!response.ok) {
-        throw new AppError('INTERNAL_ERROR', `OpenAI-compatible request failed with status ${response.status}.`);
+        throw new AppError(
+          'INTERNAL_ERROR',
+          `OpenAI-compatible request failed with status ${response.status}.`,
+        );
       }
 
       const payload = (await response.json()) as {
@@ -131,18 +144,19 @@ export class OpenAiCompatLlmClient implements LlmClient {
       const toolCalls = extractSarvamAssistantToolCalls(message);
 
       if (!content && toolCalls.length === 0) {
-        throw new AppError('INTERNAL_ERROR', 'OpenAI-compatible provider returned empty assistant content.');
+        throw new AppError(
+          'INTERNAL_ERROR',
+          'OpenAI-compatible provider returned empty assistant content.',
+        );
       }
 
-      if (this.deps.options.logRaw) {
-        console.info(
-          JSON.stringify({
-            provider: 'openai_compat',
-            model: payload.model ?? model,
-            classification_ms: Date.now() - startedAt,
-            tool_calls_count: toolCalls.length,
-          }),
-        );
+      {
+        getApiLogger().info('LLM provider request completed', {
+          provider: 'openai_compat',
+          model: payload.model ?? model,
+          classification_ms: Date.now() - startedAt,
+          tool_calls_count: toolCalls.length,
+        });
       }
 
       return {
@@ -209,6 +223,13 @@ export class OpenAiCompatLlmClient implements LlmClient {
         throw new AppError('INTERNAL_ERROR', 'OpenAI-compatible stream returned empty content.');
       }
 
+      getApiLogger().info('LLM provider request completed', {
+        provider: 'openai_compat',
+        model: streamed.model ?? model,
+        classification_ms: Date.now() - startedAt,
+        streaming: true,
+        tool_calls_count: toolCalls.length,
+      });
       return {
         model: streamed.model ?? model,
         content: streamed.content,

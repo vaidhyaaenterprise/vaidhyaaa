@@ -13,6 +13,7 @@ import {
 import { SarvamIntentClassifierAdapter } from '../src/common/adapters/sarvam-intent-classifier.adapter';
 import { SarvamStateEntityExtractorAdapter } from '../src/common/adapters/sarvam-state-entity-extractor.adapter';
 import { SarvamLlmClient } from '../src/common/llm/sarvam-client';
+import { getApiLogger } from '../src/common/logger/logger.service';
 import { LlmEvaluationRunner } from '../src/agent/evaluation/llm-evaluation-runner';
 import { StateEntityExtractorEvaluationRunner } from '../src/agent/evaluation/state-entity-extractor-evaluation-runner';
 import { loadStateExtractorGoldenCases } from '../src/agent/evaluation/state-extractor-golden-loader';
@@ -213,7 +214,7 @@ describe('A07 real LLM QA activation and evaluation', () => {
 
   describe('6. latency monitoring', () => {
     it('logs classification_ms from Sarvam client', async () => {
-      const logSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      const logSpy = vi.spyOn(getApiLogger(), 'info').mockImplementation(() => undefined);
       const fetchMock = vi.fn().mockResolvedValue({
         ok: true,
         status: 200,
@@ -244,7 +245,7 @@ describe('A07 real LLM QA activation and evaluation', () => {
       });
 
       const latencyLog = logSpy.mock.calls
-        .map(([message]) => String(message))
+        .map(([, fields]) => JSON.stringify(fields))
         .find((message) => message.includes('classification_ms'));
       expect(latencyLog).toBeTruthy();
       expect(latencyLog).toContain('"provider":"sarvam"');

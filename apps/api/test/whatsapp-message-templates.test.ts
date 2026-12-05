@@ -78,7 +78,6 @@ describe('fixed WhatsApp notification templates', () => {
       'whatsapp.action_request.admin',
       'whatsapp.reminder.patient',
       'whatsapp.digest.admin',
-      'whatsapp.major_update',
     ]);
     expect(() => renderWhatsAppMessage('appointment.confirmed', appointment)).toThrow();
     expect(() => renderWhatsAppMessage('whatsapp.marketing', appointment)).toThrow();
@@ -91,9 +90,9 @@ describe('fixed WhatsApp notification templates', () => {
     expect(() => renderWhatsAppMessage('whatsapp.otp', { otp: '12345<script>' })).toThrow();
   });
 
-  it('matches the requested patient confirmation format, retaining doctor and booking ID', () => {
+  it('matches the requested patient confirmation format without exposing the booking ID', () => {
     expect(renderWhatsAppMessage('whatsapp.confirmed.patient', appointment)).toBe(
-      'Hi Rajan, your appointment with Care Clinic is confirmed for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.\nDoctor: Dr. Asha\nBooking ID: appointment-1',
+      'Hi Rajan, your appointment with Care Clinic is confirmed for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.\nDoctor: Dr. Asha',
     );
   });
 
@@ -161,7 +160,7 @@ describe('fixed WhatsApp notification templates', () => {
   ])('uses the action-specific message for %s', (key, expected) => {
     const result = renderWhatsAppMessage(key, appointment);
     expect(result.split('\n')[0]).toBe(expected);
-    expect(result).toContain('Booking ID: appointment-1');
+    expect(result).not.toContain(appointment.appointment_id);
     expect(result).not.toContain('Dr. Dr.');
   });
 
@@ -185,7 +184,7 @@ describe('fixed WhatsApp notification templates', () => {
         clinic_address: address,
       });
       expect(result).toBe(
-        'Hi Rajan, your appointment with Care Clinic is confirmed for 01/12/2026 at 09:30.\nDoctor: Dr. Asha\nLocation: Please contact the clinic for the address.\nBooking ID: appointment-1',
+        'Hi Rajan, your appointment with Care Clinic is confirmed for 01/12/2026 at 09:30.\nDoctor: Dr. Asha\nLocation: Please contact the clinic for the address.',
       );
     },
   );
@@ -209,7 +208,7 @@ describe('fixed WhatsApp notification templates', () => {
         diagnosis: 'Private diagnosis',
       });
       expect(result).toContain('01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097');
-      expect(result).toContain('Booking ID: appointment-1');
+      expect(result).not.toContain(appointment.appointment_id);
       expect(result).toContain('awaiting clinic confirmation');
       expect(result).not.toContain('Private');
       expect(result.toLowerCase()).not.toContain('confirmed');
@@ -330,16 +329,16 @@ describe('fixed WhatsApp notification templates', () => {
   });
 
   it.each(WHATSAPP_ANNOUNCEMENT_CATEGORIES)(
-    'renders the approved %s announcement category',
+    'rejects the disabled app-update template for category %s',
     (category) => {
-      expect(
+      expect(() =>
         renderWhatsAppMessage('whatsapp.major_update', {
           clinic_name: 'Care Clinic',
           announcement_category: category,
           title: 'Important update',
           message: 'A scheduled update is planned.',
         }),
-      ).toBe('Care Clinic\nImportant update\nA scheduled update is planned.');
+      ).toThrow('This WhatsApp notification type is not supported.');
     },
   );
   it.each(['promotion', 'marketing', 'birthday'])(

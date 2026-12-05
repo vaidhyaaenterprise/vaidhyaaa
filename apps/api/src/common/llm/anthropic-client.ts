@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { getApiLogger } from '../logger/logger.service';
 
 import { type ApiEnv } from '@vaidya/config';
 import {
@@ -152,7 +153,10 @@ export class AnthropicLlmClient implements LlmClient {
 
   static fromEnv(env: ApiEnv, fetchImpl?: AnthropicFetch): AnthropicLlmClient {
     if (!env.ANTHROPIC_API_KEY) {
-      throw new AppError('INTERNAL_ERROR', 'ANTHROPIC_API_KEY is required for Anthropic LLM client.');
+      throw new AppError(
+        'INTERNAL_ERROR',
+        'ANTHROPIC_API_KEY is required for Anthropic LLM client.',
+      );
     }
 
     return new AnthropicLlmClient({
@@ -168,7 +172,10 @@ export class AnthropicLlmClient implements LlmClient {
     });
   }
 
-  async chat(request: LlmChatRequest, runtime?: LlmRequestRuntimeOptions): Promise<LlmChatResponse> {
+  async chat(
+    request: LlmChatRequest,
+    runtime?: LlmRequestRuntimeOptions,
+  ): Promise<LlmChatResponse> {
     return this.requestModel(request.model || this.deps.options.primaryModel, request, runtime);
   }
 
@@ -214,7 +221,10 @@ export class AnthropicLlmClient implements LlmClient {
       });
 
       if (!response.ok) {
-        throw new AppError('INTERNAL_ERROR', `Anthropic request failed with status ${response.status}.`);
+        throw new AppError(
+          'INTERNAL_ERROR',
+          `Anthropic request failed with status ${response.status}.`,
+        );
       }
 
       const payload = (await response.json()) as {
@@ -231,18 +241,19 @@ export class AnthropicLlmClient implements LlmClient {
       const content = textParts.join('\n').trim();
 
       if (!content && toolCalls.length === 0) {
-        throw new AppError('INTERNAL_ERROR', 'Anthropic provider returned empty assistant content.');
+        throw new AppError(
+          'INTERNAL_ERROR',
+          'Anthropic provider returned empty assistant content.',
+        );
       }
 
-      if (this.deps.options.logRaw) {
-        console.info(
-          JSON.stringify({
-            provider: 'anthropic',
-            model: payload.model ?? model,
-            classification_ms: Date.now() - startedAt,
-            tool_calls_count: toolCalls.length,
-          }),
-        );
+      {
+        getApiLogger().info('LLM provider request completed', {
+          provider: 'anthropic',
+          model: payload.model ?? model,
+          classification_ms: Date.now() - startedAt,
+          tool_calls_count: toolCalls.length,
+        });
       }
 
       return {

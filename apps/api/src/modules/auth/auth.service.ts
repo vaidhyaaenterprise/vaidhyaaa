@@ -2,6 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
+import { getApiLogger } from '../../common/logger/logger.service';
 
 import { type ApiEnv } from '@vaidya/config';
 import { createRepositories, DatabaseService, type Repositories } from '@vaidya/db';
@@ -664,6 +665,11 @@ export class AuthService {
 
   /** Called only after a new password/OTP sign-in succeeds, never for token restoration. */
   private async recordSuccessfulSignIn(auth: AuthContext, requestId?: string): Promise<void> {
+    getApiLogger().info('Portal sign-in succeeded', {
+      event: 'authentication_succeeded',
+      user_id: auth.userId,
+      ...(requestId ? { request_id: requestId } : {}),
+    });
     if (!auth.clinicId) return;
     const attribution = {
       clinicId: auth.clinicId,

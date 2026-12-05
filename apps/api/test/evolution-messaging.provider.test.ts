@@ -37,6 +37,7 @@ beforeEach(() => {
   );
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -66,6 +67,15 @@ describe('Evolution WhatsApp provider', () => {
       },
     );
     expect(Logger.prototype.error).not.toHaveBeenCalled();
+    expect(JSON.parse(vi.mocked(Logger.prototype.log).mock.calls[0]![0] as string)).toEqual({
+      event: 'provider_request_completed',
+      provider: 'evolution',
+      operation: 'send_whatsapp',
+      execution_time: expect.any(Number),
+    });
+    expect(JSON.stringify(vi.mocked(Logger.prototype.log).mock.calls)).not.toMatch(
+      /9876543210|123456|test-evolution-key|MESSAGE_ID/,
+    );
   });
 
   it('rejects a configured disabled provider without fake success or HTTP calls', async () => {

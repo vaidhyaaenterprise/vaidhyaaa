@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import {
@@ -63,7 +63,7 @@ function errorMessage(cause: unknown, fallback: string) {
   return cause instanceof ApiRequestError ? cause.apiError.message : fallback;
 }
 
-export function NotificationSettings() {
+export function NotificationSettings({ children }: { children?: ReactNode }) {
   const clinicId = useActiveClinicId();
   const activeClinicId = useRef(clinicId);
   const mounted = useRef(true);
@@ -174,6 +174,7 @@ export function NotificationSettings() {
         Choose which appointment updates are sent to clinic administrators and doctors. Changes
         apply to every active user in that role.
       </p>
+      {children}
       {loading ? (
         <p className="mt-4 text-sm text-slate-500" role="status">
           Loading appointment notification settings…

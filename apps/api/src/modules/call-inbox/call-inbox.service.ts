@@ -1,8 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
+import {
+  createRepositories,
+  formatClinicLocalTimestamp,
+  type DatabaseConnection,
+  type Repositories,
+} from '@vaidya/db';
 import {
   CALL_INBOX_VISIBLE_DAYS,
+  normalizeCallInboxOutcome,
   type CallInboxOutcome,
   type CallInboxSource,
 } from '@vaidya/shared';
@@ -24,6 +30,7 @@ type CallInboxItem = {
   provider: string | null;
   provider_call_id: string | null;
   occurred_at: string;
+  occurred_at_local: string;
   started_at: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
@@ -50,33 +57,8 @@ type CallInboxItem = {
   updated_at: string;
 };
 
-const RAW_OUTCOME_ALIASES: Readonly<Record<string, CallInboxOutcome>> = {
-  appointment_booked: 'appointment_booked',
-  appointment_created: 'appointment_booked',
-  booked: 'appointment_booked',
-  appointment_cancelled: 'appointment_cancelled',
-  appointment_canceled: 'appointment_cancelled',
-  cancelled: 'appointment_cancelled',
-  canceled: 'appointment_cancelled',
-  appointment_rescheduled: 'appointment_rescheduled',
-  rescheduled: 'appointment_rescheduled',
-  general_inquiry: 'general_inquiry',
-  clinic_enquiry: 'general_inquiry',
-  clinic_inquiry: 'general_inquiry',
-  inquiry: 'general_inquiry',
-  callback_requested: 'callback_requested',
-  callback_needed: 'callback_requested',
-  emergency: 'emergency',
-  emergency_case: 'emergency',
-};
-
 function iso(value: Date | null | undefined): string | null {
   return value?.toISOString() ?? null;
-}
-
-function normalizeRawOutcome(value: string | null): CallInboxOutcome | null {
-  if (!value) return null;
-  return RAW_OUTCOME_ALIASES[value.trim().toLowerCase()] ?? null;
 }
 
 function callFields(call: RepositoryCall | undefined) {
@@ -125,9 +107,17 @@ export class CallInboxService {
     // during a call (appointments, callbacks, emergencies, and messages) have
     // their own workflows and must never create additional call-list entries.
     for (const call of calls) {
-      const outcome = normalizeRawOutcome(call.outcome);
-      if (!outcome || !call.summary?.trim()) continue;
-      const occurredAt = call.startedAt ?? call.createdAt;
+      if (!call.summary?.trim()) continue;
+      const outcome = normalizeCallInboxOutcome(call.outcome);
+      // Some supplied IST clock times were stored in timestamp columns without
+      // their offset. Keep the supplied clock for display, and use receipt time
+      // for filtering when that stored start is later than receipt.
+      const hasLocalClockStart = Boolean(call.startedAt && call.startedAt > call.createdAt);
+      const occurredAt =
+        call.startedAt && call.startedAt <= call.createdAt ? call.startedAt : call.createdAt;
+      const occurredAtLocal = hasLocalClockStart
+        ? call.startedAt!.toISOString().slice(0, 19)
+        : formatClinicLocalTimestamp(occurredAt, 'Asia/Kolkata').replace(' ', 'T');
       items.push({
         id: call.id,
         clinic_id: call.clinicId,
@@ -138,6 +128,7 @@ export class CallInboxService {
         patient_name: call.patientName,
         patient_id: call.patientId,
         occurred_at: occurredAt.toISOString(),
+        occurred_at_local: occurredAtLocal,
         outcome,
         action_needed: 'none',
         summary: call.summary,
@@ -153,8 +144,7 @@ export class CallInboxService {
     }
 
     const selected = input.outcomes?.length ? new Set(input.outcomes) : null;
-    // A linked call's timestamp can differ from the canonical source's creation
-    // time. Enforce the window again on the actual displayed call timestamp.
+    // Enforce the window again on the same effective timestamp used by SQL.
     const filtered = items.filter((item) => {
       const occurredAt = Date.parse(item.occurred_at);
       return (

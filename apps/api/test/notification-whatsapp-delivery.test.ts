@@ -373,19 +373,13 @@ describe('announcements and digests', () => {
       },
     });
   }
-  it('loads the approved stored announcement for the opted-in current user', async () => {
+  it('cancels a previously queued app update even when its account opted in', async () => {
     announcement();
     await service.deliverNotificationEvent(CLINIC, EVENT);
-    expect(messaging.sendWhatsApp).toHaveBeenCalledWith(
-      expect.objectContaining({
-        payload: {
-          clinic_name: 'Current Clinic',
-          announcement_category: 'policy_change',
-          title: 'Current title',
-          message: 'Approved announcement',
-        },
-      }),
-    );
+    expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
+    expect(repository.markCancelled).toHaveBeenCalled();
+    expect(whatsapp.getUserPreferences).not.toHaveBeenCalled();
+    expect(whatsapp.findAnnouncement).not.toHaveBeenCalled();
   });
   it.each(['opted_out', 'inactive', 'other_clinic', 'removed', 'patient'])(
     'suppresses announcement for %s',

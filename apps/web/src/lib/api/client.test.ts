@@ -2,6 +2,9 @@ import { apiErrorBodySchema, toApiSuccessBody } from '@vaidya/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiRequestError, apiGet, apiPost, getApiBaseUrl } from '@/lib/api/client';
+import { reportBrowserError } from '@/lib/observability/browser-errors';
+
+vi.mock('@/lib/observability/browser-errors', () => ({ reportBrowserError: vi.fn() }));
 import {
   clearDevAuthProfile,
   initializeTabSession,
@@ -45,6 +48,7 @@ describe('api client', () => {
   });
 
   afterEach(() => {
+    vi.mocked(reportBrowserError).mockClear();
     vi.mocked(initializeTabSession).mockReset().mockResolvedValue(undefined);
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -535,6 +539,12 @@ describe('api client', () => {
 
     await expect(apiPost('/v1/save', { value: true })).rejects.toBeInstanceOf(ApiRequestError);
     expect(fetchMock).toHaveBeenCalledOnce();
+    expect(reportBrowserError).toHaveBeenCalledOnce();
+    expect(reportBrowserError).toHaveBeenCalledWith(
+      'api_failure',
+      expect.any(TypeError),
+      expect.objectContaining({ endpoint: '/v1/save', statusCode: 0, method: 'POST' }),
+    );
   });
 
   it('retries an explicitly repeatable mutation after a transient service failure', async () => {
@@ -588,6 +598,7 @@ describe('api client', () => {
         message: 'Authentication is required.',
       },
     });
+    expect(reportBrowserError).not.toHaveBeenCalled();
   });
 
   it('does not expose a structured server error message or details', async () => {

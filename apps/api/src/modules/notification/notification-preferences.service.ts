@@ -47,16 +47,13 @@ export class NotificationPreferencesService {
       auth.userId,
     );
     if (!preferences) throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
-    return { major_updates_opt_in: preferences.majorUpdatesOptIn, whatsapp_phone: user.phone };
+    return { major_updates_opt_in: false, whatsapp_phone: user.phone };
   }
 
   async update(clinicId: string, auth: AuthContext, optIn: boolean) {
     const user = await this.assertMember(clinicId, auth);
-    if (optIn && !user.phone?.trim()) {
-      throw new AppError(
-        'VALIDATION_ERROR',
-        'Add a phone number to your portal account before enabling WhatsApp updates.',
-      );
+    if (optIn) {
+      throw new AppError('VALIDATION_ERROR', 'WhatsApp app updates are currently disabled.');
     }
     const preferences = await this.repos.whatsappNotifications.setUserMajorUpdatesOptIn(
       clinicId,
@@ -64,7 +61,7 @@ export class NotificationPreferencesService {
       optIn,
     );
     if (!preferences) throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
-    return { major_updates_opt_in: preferences.majorUpdatesOptIn, whatsapp_phone: user.phone };
+    return { major_updates_opt_in: false, whatsapp_phone: user.phone };
   }
 
   private async assertAppointmentPolicyAdmin(clinicId: string, auth: AuthContext) {

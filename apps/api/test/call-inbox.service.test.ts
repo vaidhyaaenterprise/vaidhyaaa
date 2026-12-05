@@ -100,12 +100,69 @@ describe('CallInboxService', () => {
       startedAt: null,
       createdAt: new Date('2026-08-24T12:00:00Z'),
     };
-    const future = { ...old, id: 'future', startedAt: new Date('2026-09-24T00:00:00Z') };
+    const future = {
+      ...old,
+      id: 'future',
+      startedAt: new Date('2026-09-24T00:00:00Z'),
+      createdAt: new Date('2026-09-24T00:00:00Z'),
+    };
     const { service } = makeService([old, boundary, fallback, future]);
 
     const result = await service.list({ clinicId: CLINIC_ID, limit: 200 });
 
     expect(result.items.map((item) => item.id)).toEqual(['fallback', 'boundary']);
+  });
+
+  it('preserves a supplied IST start for display while keeping the feed timestamp stable', async () => {
+    vi.setSystemTime(new Date('2026-12-03T16:57:00Z'));
+    const createdAt = new Date('2026-12-03T16:28:00Z');
+    const startedAt = new Date('2026-12-03T21:54:00Z');
+    const { service } = makeService([
+      {
+        ...call('rescheduled-call', 'appointment_rescheduled', 1, 'Caller requested a new slot.'),
+        startedAt,
+        endedAt: new Date('2026-12-03T21:58:00Z'),
+        createdAt,
+        updatedAt: createdAt,
+      },
+    ]);
+
+    const result = await service.list({ clinicId: CLINIC_ID, limit: 200 });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      id: 'rescheduled-call',
+      outcome: 'appointment_rescheduled',
+      occurred_at: createdAt.toISOString(),
+      occurred_at_local: '2026-12-03T21:54:00',
+      started_at: startedAt.toISOString(),
+    });
+
+    // It must not jump to the bad provider time once that time has passed.
+    vi.setSystemTime(new Date('2026-12-04T10:00:00Z'));
+    const later = await service.list({ clinicId: CLINIC_ID, limit: 200 });
+    expect(later.items[0]?.occurred_at).toBe(createdAt.toISOString());
+    expect(later.items[0]?.occurred_at_local).toBe('2026-12-03T21:54:00');
+  });
+
+  it.each([
+    ['2026-12-03T16:24:00Z', '2026-12-03T21:54:00'],
+    ['2026-12-03T21:54:00+05:30', '2026-12-03T21:54:00'],
+    ['2026-12-02T18:40:00Z', '2026-12-03T00:10:00'],
+    [null, '2026-12-03T21:58:00'],
+  ])('formats an absolute or missing start %s once for IST presentation', async (start, local) => {
+    vi.setSystemTime(new Date('2026-12-03T16:57:00Z'));
+    const createdAt = new Date('2026-12-03T16:28:00Z');
+    const { service } = makeService([
+      {
+        ...call('call', 'general_inquiry', 1),
+        startedAt: start ? new Date(start) : null,
+        createdAt,
+        updatedAt: createdAt,
+      },
+    ]);
+    const { items } = await service.list({ clinicId: CLINIC_ID, limit: 200 });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.occurred_at_local).toBe(local);
   });
 
   it('allows narrower ranges and avoids querying a wholly expired range', async () => {
@@ -121,7 +178,7 @@ describe('CallInboxService', () => {
     expect(callInbox.listCalls).not.toHaveBeenCalled();
   });
 
-  it('emits only recognized call rows with a nonblank post-call summary', async () => {
+  it('keeps every nonblank post-call summary, using Other for unclassified outcomes', async () => {
     const exactSummary = '  Patient asked about clinic timings.  ';
     const { service } = makeService([
       call('post-call-summary', 'general_inquiry', 5, exactSummary),
@@ -133,7 +190,7 @@ describe('CallInboxService', () => {
 
     const result = await service.list({ clinicId: CLINIC_ID, limit: 200 });
 
-    expect(result.items).toHaveLength(1);
+    expect(result.items).toHaveLength(3);
     expect(result.items[0]).toMatchObject({
       id: 'post-call-summary',
       source_type: 'call',
@@ -142,6 +199,10 @@ describe('CallInboxService', () => {
       action_needed: 'none',
       summary: exactSummary,
     });
+    expect(result.items.slice(1).map((item) => [item.id, item.outcome])).toEqual([
+      ['transport-state', 'other'],
+      ['missing-outcome', 'other'],
+    ]);
   });
 
   it('preserves call links without replacing the post-call row with an operational record', async () => {
@@ -184,5 +245,21 @@ describe('CallInboxService', () => {
       ['newer-cancelled', 'appointment_cancelled'],
       ['middle-booked', 'appointment_booked'],
     ]);
+  });
+
+  it('filters unclassified calls without mislabelling them as general inquiries', async () => {
+    const { service } = makeService([
+      call('completed-call', 'completed', 4),
+      call('new-label', 'unsupported_provider_result', 3),
+      call('inquiry', 'General Enquiry', 2),
+    ]);
+    const others = await service.list({ clinicId: CLINIC_ID, outcomes: ['other'], limit: 200 });
+    expect(others.items.map((item) => item.id)).toEqual(['completed-call', 'new-label']);
+    const inquiries = await service.list({
+      clinicId: CLINIC_ID,
+      outcomes: ['general_inquiry'],
+      limit: 200,
+    });
+    expect(inquiries.items.map((item) => item.id)).toEqual(['inquiry']);
   });
 });

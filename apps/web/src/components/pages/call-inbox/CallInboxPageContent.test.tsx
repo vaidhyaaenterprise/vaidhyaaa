@@ -129,9 +129,171 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe('CallInboxPageContent', () => {
+  it.each([
+    {
+      description: 'the supplied IST clock for a rescheduled call',
+      local: '2026-12-03T21:54:00',
+      occurredAt: '2026-12-03T16:28:00Z',
+      startedAt: '2026-12-03T21:54:00Z',
+      dateLabel: '3 Dec 2026',
+      timeLabel: '09:54 pm',
+    },
+    {
+      description: 'the supplied IST date after midnight',
+      local: '2026-12-03T01:15:00',
+      occurredAt: '2026-12-02T19:49:00Z',
+      startedAt: '2026-12-03T01:15:00Z',
+      dateLabel: '3 Dec 2026',
+      timeLabel: '01:15 am',
+    },
+    {
+      description: 'UTC timestamps from an older API in IST',
+      local: undefined,
+      occurredAt: '2026-12-03T16:24:00Z',
+      startedAt: '2026-12-03T16:24:00Z',
+      dateLabel: '3 Dec 2026',
+      timeLabel: '09:54 pm',
+    },
+    {
+      description: 'timestamps with an explicit IST offset without adding it twice',
+      local: undefined,
+      occurredAt: '2026-12-03T21:54:00+05:30',
+      startedAt: '2026-12-03T21:54:00+05:30',
+      dateLabel: '3 Dec 2026',
+      timeLabel: '09:54 pm',
+    },
+    {
+      description: 'the saved timestamp in IST when a call start is missing',
+      local: undefined,
+      occurredAt: '2026-12-03T16:28:00Z',
+      startedAt: null,
+      dateLabel: '3 Dec 2026',
+      timeLabel: '09:58 pm',
+    },
+  ])('shows $description consistently in the list and drawer', async (testCase) => {
+    mockedFetchCallInbox.mockResolvedValueOnce([
+      {
+        ...inboxRow(1, 'appointment_rescheduled', 'Call timing summary'),
+        occurred_at: testCase.occurredAt,
+        started_at: testCase.startedAt,
+        ...(testCase.local ? { occurred_at_local: testCase.local } : {}),
+      },
+    ]);
+    render(<CallInboxPageContent />);
+    const callButton = await screen.findByRole('button', {
+      name: `View call details for Patient 1, ${testCase.dateLabel} at ${testCase.timeLabel}`,
+    });
+    expect(within(callButton).getByText(testCase.dateLabel)).toBeInTheDocument();
+    expect(within(callButton).getByText(testCase.timeLabel)).toBeInTheDocument();
+    fireEvent.click(callButton);
+    const drawer = screen.getByRole('dialog', { name: 'Call details' });
+    expect(
+      within(drawer).getByText(`${testCase.dateLabel} at ${testCase.timeLabel}`),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps saved summaries visible with unknown, missing, or formatted outcomes', async () => {
+    mockedFetchCallInbox.mockResolvedValueOnce([
+      { ...inboxRow(7, 'other', 'Completed post-call summary'), outcome: 'completed' },
+      { ...inboxRow(8, 'other', 'Unclassified post-call summary'), outcome: null },
+      {
+        ...inboxRow(9, 'appointment_booked', 'Formatted booking summary'),
+        outcome: ' Appointment Booked ',
+      },
+    ] as unknown as CallInboxApiRow[]);
+    render(<CallInboxPageContent />);
+    expect(await screen.findByText('Completed post-call summary')).toBeInTheDocument();
+    expect(screen.getByText('Unclassified post-call summary')).toBeInTheDocument();
+    expect(screen.getByText('Formatted booking summary')).toBeInTheDocument();
+    expect(screen.getAllByText('Other call')).toHaveLength(2);
+    expect(screen.getByText('Booked')).toBeInTheDocument();
+    expect(screen.queryByText('Inquiry')).not.toBeInTheDocument();
+  });
+
+  it('offers an honest Other call filter alongside the existing outcomes', async () => {
+    const other = inboxRow(7, 'other', 'Other summary');
+    mockedFetchCallInbox.mockImplementation(async (_clinicId, outcomes = []) =>
+      [...ROWS, other].filter((row) => outcomes.length === 0 || outcomes.includes(row.outcome)),
+    );
+    render(<CallInboxPageContent />);
+    await screen.findByText('Other summary');
+    fireEvent.click(screen.getByRole('button', { name: 'All outcomes' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Other call' }));
+    await waitFor(() =>
+      expect(mockedFetchCallInbox).toHaveBeenLastCalledWith(
+        CLINIC_ID,
+        ['other'],
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(screen.getByText('Other summary')).toBeInTheDocument();
+    expect(screen.queryByText('Booked summary')).not.toBeInTheDocument();
+  });
+
+  it('refreshes newly recorded calls explicitly and prevents duplicate simultaneous refreshes', async () => {
+    render(<CallInboxPageContent />);
+    await screen.findByText('Booked summary');
+    let finish!: (rows: CallInboxApiRow[]) => void;
+    mockedFetchCallInbox.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const refresh = screen.getByRole('button', { name: 'Refresh calls' });
+    act(() => {
+      fireEvent.click(refresh);
+      fireEvent.click(refresh);
+    });
+    expect(mockedFetchCallInbox).toHaveBeenCalledTimes(2);
+    expect(refresh).toBeDisabled();
+    await act(async () => finish([...ROWS, inboxRow(7, 'other', 'Newly recorded summary')]));
+    expect(screen.getByText('Newly recorded summary')).toBeInTheDocument();
+    expect(refresh).toBeEnabled();
+  });
+
+  it('refreshes on visible return, coalesces focus and visibility events, and keeps selected details open', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    render(<CallInboxPageContent />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: /View call details for Patient 1,/ }),
+    );
+    mockedFetchCallInbox.mockResolvedValueOnce([
+      ...ROWS,
+      inboxRow(7, 'other', 'New call after focus'),
+    ]);
+    act(() => {
+      fireEvent(window, new Event('focus'));
+      fireEvent(document, new Event('visibilitychange'));
+    });
+    await screen.findByText('New call after focus');
+    expect(mockedFetchCallInbox).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('dialog', { name: 'Call details' })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('dialog', { name: 'Call details' })).getByText('Booked summary'),
+    ).toBeInTheDocument();
+  });
+
+  it('waits to refresh until a hidden tab is visible', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    render(<CallInboxPageContent />);
+    await screen.findByText('Booked summary');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(mockedFetchCallInbox).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue('visible');
+    mockedFetchCallInbox.mockResolvedValueOnce([
+      ...ROWS,
+      inboxRow(7, 'other', 'Visible return summary'),
+    ]);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByText('Visible return summary')).toBeInTheDocument();
+    expect(mockedFetchCallInbox).toHaveBeenCalledTimes(2);
+  });
+
   it.each([false, true])(
     'keeps the initial loader until setup resolves to complete=%s',
     async (complete) => {

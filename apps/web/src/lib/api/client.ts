@@ -16,6 +16,7 @@ import {
 } from '../dev-auth/storage';
 
 import type { ApiClientError } from './types';
+import { reportBrowserError } from '../observability/browser-errors';
 
 export function getApiBaseUrl(): string {
   // Browser requests must stay on the web application's origin. The server-side
@@ -364,6 +365,12 @@ async function apiRequestWithAuth<T>(
           await delay(retryDelay(null, attempt), options.signal ?? undefined);
           continue;
         }
+        reportBrowserError('api_failure', error, {
+          endpoint: path,
+          requestId,
+          statusCode: 408,
+          method,
+        });
         throw new ApiRequestError({
           code: 'INTERNAL_ERROR',
           message: 'The API took too long to respond. Please try again.',
@@ -376,6 +383,12 @@ async function apiRequestWithAuth<T>(
         await delay(retryDelay(null, attempt), options.signal ?? undefined);
         continue;
       }
+      reportBrowserError('api_failure', error, {
+        endpoint: path,
+        requestId,
+        statusCode: 0,
+        method,
+      });
       throw new ApiRequestError({
         code: 'INTERNAL_ERROR',
         message: 'Unable to reach the API. Please check your connection and try again.',
@@ -409,6 +422,15 @@ async function apiRequestWithAuth<T>(
   } catch (error) {
     // A late unauthorized response belongs to the old login, not its replacement.
     assertCurrentSession();
+    if (response.status >= 500 || response.status === 408 || response.status === 429) {
+      reportBrowserError('api_failure', error, {
+        endpoint: path,
+        requestId:
+          error instanceof ApiRequestError ? (error.apiError.requestId ?? requestId) : requestId,
+        statusCode: response.status,
+        method,
+      });
+    }
     throw error;
   }
 }

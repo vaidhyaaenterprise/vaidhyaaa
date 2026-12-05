@@ -157,7 +157,8 @@ describe('Doctor settings', () => {
     expect(screen.getByRole('heading', { name: 'Holiday setup' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Doctor schedules' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Booking rules' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Your WhatsApp app updates' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'WhatsApp notifications' })).toBeInTheDocument();
+    expect(screen.queryByText('Your WhatsApp app updates')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.queryByText('Dr. Other')).not.toBeInTheDocument();
     expect(fetchClinicSettings).not.toHaveBeenCalled();

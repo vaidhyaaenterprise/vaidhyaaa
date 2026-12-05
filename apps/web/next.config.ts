@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: join(appDir, '../..'),
   reactStrictMode: true,
   transpilePackages: ['@vaidya/shared'],
+  serverExternalPackages: ['@vaidya/logging'],
 };
 
 export default nextConfig;

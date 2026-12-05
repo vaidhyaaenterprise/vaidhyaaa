@@ -257,72 +257,38 @@ describe('scheduled WhatsApp notifications', () => {
     expect(h.repository.listDailyDigestCandidates).toHaveBeenCalledTimes(1);
   });
 
-  it('links an announcement to its durable event before completing fanout', async () => {
+  it('does not scan or fan out pending app announcements even for opted-in portal users', async () => {
     const h = setup();
     h.repository.listPendingAnnouncements.mockResolvedValue([
-      {
-        id: 'announcement-1',
-        category: 'scheduled_maintenance',
-        title: 'Maintenance',
-        message: 'Service notice',
-      },
+      { id: 'announcement-1', title: 'Release', message: 'Update' },
     ]);
     h.repository.listOptedInAnnouncementRecipients.mockResolvedValue([
-      {
-        id: 'recipient-1',
-        clinicId: 'clinic-1',
-        clinicName: 'Clinic One',
-        recipientType: 'user',
-        recipientId: 'doctor-1',
-        userId: 'doctor-1',
-        patientId: null,
-        phone: '9876543210',
-        role: 'doctor',
-      },
+      { recipientType: 'user', role: 'doctor', phone: '9876543210' },
     ]);
-    const result = await h.service.run(now);
-    expect(h.outbox.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        templateKey: 'whatsapp.major_update',
-        recipientType: 'doctor',
-        payload: expect.objectContaining({
-          announcement_id: 'announcement-1',
-          recipient_user_id: 'doctor-1',
-          announcement_category: 'scheduled_maintenance',
-          clinic_name: 'Clinic One',
-        }),
-      }),
-    );
-    expect(h.repository.linkAnnouncementRecipient).toHaveBeenCalledWith('recipient-1', 'event-1');
-    expect(h.repository.markAnnouncementCompleted).toHaveBeenCalledWith('announcement-1');
-    expect(result.announcementsQueued).toBe(1);
-  });
-
-  it('leaves unsaved fanout retryable while recovering existing outbox events', async () => {
-    const h = setup();
-    h.repository.listPendingAnnouncements.mockResolvedValue([
-      { id: 'announcement-1', category: 'app_release', title: 'Release', message: 'Notice' },
-    ]);
-    h.repository.listOptedInAnnouncementRecipients.mockResolvedValue([
-      {
-        id: 'recipient-1',
-        clinicId: 'clinic-1',
-        recipientType: 'user',
-        recipientId: 'admin-1',
-        userId: 'admin-1',
-        patientId: null,
-        phone: '9876543210',
-        role: 'clinic_admin',
-      },
-    ]);
-    h.outbox.enqueue.mockRejectedValueOnce(new Error('Database unavailable'));
-    await expect(h.service.run(now)).rejects.toThrow(
-      'Some scheduled notifications could not be prepared',
-    );
+    await expect(h.service.run(now)).resolves.toMatchObject({ announcementsQueued: 0 });
+    expect(h.repository.listPendingAnnouncements).not.toHaveBeenCalled();
+    expect(h.repository.listOptedInAnnouncementRecipients).not.toHaveBeenCalled();
     expect(h.repository.linkAnnouncementRecipient).not.toHaveBeenCalled();
     expect(h.repository.markAnnouncementCompleted).not.toHaveBeenCalled();
+    expect(h.outbox.enqueue).not.toHaveBeenCalled();
     expect(h.outbox.recoverPending).toHaveBeenCalledWith(100);
-    await expect(h.service.run(now)).resolves.toMatchObject({ announcementsQueued: 1 });
+  });
+
+  it('keeps reminders working without consulting legacy announcement storage', async () => {
+    const h = setup();
+    h.repository.listPendingAnnouncements.mockRejectedValue(
+      new Error('Legacy broadcast storage unavailable'),
+    );
+    h.repository.listReminderCandidates.mockResolvedValue([appointment]);
+    await expect(h.service.run(now)).resolves.toMatchObject({
+      announcementsQueued: 0,
+      remindersQueued: 1,
+    });
+    expect(h.outbox.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ templateKey: 'whatsapp.reminder.patient' }),
+    );
+    expect(h.repository.listPendingAnnouncements).not.toHaveBeenCalled();
+    expect(h.outbox.recoverPending).toHaveBeenCalledWith(100);
   });
 
   it('runs the same scheduler each minute in a worker and stops on shutdown', async () => {

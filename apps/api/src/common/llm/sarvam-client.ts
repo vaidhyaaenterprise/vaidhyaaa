@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { getApiLogger } from '../logger/logger.service';
 
 import { type ApiEnv } from '@vaidya/config';
 import {
@@ -10,7 +11,6 @@ import {
   extractSarvamAssistantToolCalls,
   LlmJsonParser,
   parseLlmToolCalls,
-  redactSarvamLogPayload,
   resolveSarvamAuthModeAttempts,
   serializeChatCompletionMessages,
   type LlmChatRequest,
@@ -231,12 +231,34 @@ export class SarvamLlmClient implements LlmClient {
     );
   }
 
-  private logProviderEvent(event: Record<string, unknown>, rawPayload?: unknown): void {
-    console.info(JSON.stringify(event));
-    if (this.deps.options.logRaw && rawPayload !== undefined) {
-      const safePayload =
-        this.deps.nodeEnv === 'production' ? redactSarvamLogPayload(rawPayload) : rawPayload;
-      console.info('[llm.raw]', JSON.stringify(safePayload));
+  private logProviderEvent(event: Record<string, unknown>, _rawPayload?: unknown): void {
+    // Provider bodies may echo prompts, patient details or credentials. Log only
+    // operational metadata, even when LLM_LOG_RAW was enabled for diagnostics.
+    const fields: Record<string, unknown> = { provider: 'sarvam' };
+    for (const key of [
+      'event',
+      'model',
+      'classification_ms',
+      'fallback_used',
+      'minimal_payload',
+      'tool_calls_count',
+      'tools_count',
+      'input_tokens',
+      'output_tokens',
+      'timeout',
+      'attempt',
+      'streaming',
+      'message_count',
+      'has_tools',
+    ]) {
+      if (event[key] !== undefined) fields[key] = event[key];
+    }
+    if (typeof event.status === 'number') fields.status_code = event.status;
+    const logger = getApiLogger();
+    if (event.timeout || (typeof event.status === 'number' && event.status >= 400)) {
+      logger.warn('LLM provider request failed', fields);
+    } else {
+      logger.info('LLM provider request completed', fields);
     }
   }
 

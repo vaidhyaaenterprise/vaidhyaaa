@@ -183,7 +183,7 @@ describe('doctor appointment date query authorization', () => {
       },
       new RbacGuard(new Reflector()),
     );
-    app.useGlobalFilters(new AllExceptionsFilter({ error: vi.fn() } as unknown as AppLogger));
+    app.useGlobalFilters(new AllExceptionsFilter({ error: vi.fn(), warn: vi.fn() } as unknown as AppLogger));
     await app.init();
     return { app, ...dependencies };
   }

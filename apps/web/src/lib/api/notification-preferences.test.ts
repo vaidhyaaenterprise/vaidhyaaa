@@ -6,7 +6,6 @@ import {
   fetchPersonalNotificationPreferences,
   requestPhoneVerification,
   updateAppointmentNotificationSettings,
-  updatePersonalNotificationPreferences,
   verifyPhoneVerification,
   type AppointmentNotificationMatrix,
 } from '@/lib/api/notification-preferences';
@@ -30,12 +29,11 @@ const settings: AppointmentNotificationMatrix = {
 beforeEach(() => vi.clearAllMocks());
 
 describe('notification preferences API client', () => {
-  it('uses the versioned clinic routes for both notification settings cards', async () => {
+  it('loads the saved number and appointment policies without submitting app-update preferences', async () => {
     const signal = new AbortController().signal;
 
     await fetchPersonalNotificationPreferences(CLINIC_ID, signal);
     await fetchAppointmentNotificationSettings(CLINIC_ID, signal);
-    await updatePersonalNotificationPreferences(CLINIC_ID, true);
     await updateAppointmentNotificationSettings(CLINIC_ID, settings);
 
     expect(apiGet).toHaveBeenNthCalledWith(
@@ -50,14 +48,10 @@ describe('notification preferences API client', () => {
     );
     expect(apiPatch).toHaveBeenNthCalledWith(
       1,
-      `/v1/clinics/${CLINIC_ID}/notification-preferences`,
-      { major_updates_opt_in: true },
-    );
-    expect(apiPatch).toHaveBeenNthCalledWith(
-      2,
       `/v1/clinics/${CLINIC_ID}/notification-preferences/appointments`,
       { appointment_notifications: settings },
     );
+    expect(apiPatch).toHaveBeenCalledOnce();
   });
 
   it('uses versioned routes for WhatsApp phone verification', async () => {

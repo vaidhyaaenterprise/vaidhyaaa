@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { flushAllLogs, withLogContext } from '@vaidya/logging';
 
 import { Inject, Injectable } from '@nestjs/common';
 
@@ -32,39 +33,65 @@ export class JobExecutorService {
     context: JobExecutionContext,
     maxAttempts = DEFAULT_MAX_ATTEMPTS,
   ): Promise<void> {
-    let attempt = context.attempt;
-
-    while (attempt <= maxAttempts) {
-      try {
-        await handler(payload, { ...context, attempt });
-        return;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.logger.error(
-          JSON.stringify({
-            event: 'job_failed',
-            job_id: context.jobId,
-            job_type: context.jobType,
-            queue: context.queue,
-            attempt,
-            max_attempts: maxAttempts,
-            correlation_id: context.correlationId,
-            clinic_id: context.clinicId,
-            error: message,
-          }),
-          undefined,
-          'JobExecutorService',
-        );
-
-        if (attempt >= maxAttempts) {
-          throw error;
+    return withLogContext(
+      {
+        job_id: context.jobId,
+        job_type: context.jobType,
+        queue: context.queue,
+        ...(context.correlationId ? { request_id: context.correlationId } : {}),
+      },
+      async () => {
+        let attempt = context.attempt;
+        try {
+          while (attempt <= maxAttempts) {
+            const startedAt = performance.now();
+            this.logger.log(
+              JSON.stringify({
+                event: 'job_started',
+                job_id: context.jobId,
+                job_type: context.jobType,
+                attempt,
+              }),
+              'JobExecutorService',
+            );
+            try {
+              await handler(payload, { ...context, attempt });
+              this.logger.log(
+                JSON.stringify({
+                  event: 'job_completed',
+                  job_id: context.jobId,
+                  job_type: context.jobType,
+                  attempt,
+                  execution_time: Math.max(0, performance.now() - startedAt),
+                }),
+                'JobExecutorService',
+              );
+              return;
+            } catch (error) {
+              this.logger.error(
+                error instanceof Error ? error : new Error('Job handler failed'),
+                {
+                  event: 'job_failed',
+                  job_id: context.jobId,
+                  job_type: context.jobType,
+                  queue: context.queue,
+                  attempt,
+                  max_attempts: maxAttempts,
+                  correlation_id: context.correlationId,
+                  execution_time: Math.max(0, performance.now() - startedAt),
+                },
+                'JobExecutorService',
+              );
+              if (attempt >= maxAttempts) throw error;
+              await sleep(DEFAULT_BACKOFF_MS * 2 ** (attempt - 1));
+              attempt += 1;
+            }
+          }
+        } finally {
+          await flushAllLogs();
         }
-
-        const delayMs = DEFAULT_BACKOFF_MS * 2 ** (attempt - 1);
-        await sleep(delayMs);
-        attempt += 1;
-      }
-    }
+      },
+    );
   }
 
   async runValidatedJob(

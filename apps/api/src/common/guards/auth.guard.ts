@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { FastifyRequest } from 'fastify';
+import { addLogContext } from '@vaidya/logging';
 
 import { type ApiEnv } from '@vaidya/config';
 import { AppError, type AuthContext } from '@vaidya/shared';
@@ -35,12 +36,15 @@ export class AuthGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<FastifyRequest & {
-      [AUTH_CONTEXT_KEY]?: AuthContext;
-    }>();
+    const request = context.switchToHttp().getRequest<
+      FastifyRequest & {
+        [AUTH_CONTEXT_KEY]?: AuthContext;
+      }
+    >();
 
     if (this.env.AUTH_MODE === 'dev') {
       request[AUTH_CONTEXT_KEY] = await this.authService.authenticateDevRequest(request);
+      this.addUserLogContext(request[AUTH_CONTEXT_KEY]);
       return true;
     }
 
@@ -49,10 +53,20 @@ export class AuthGuard implements CanActivate {
       request[AUTH_CONTEXT_KEY] = await this.authService.authenticateBearerToken(
         authorization.slice('Bearer '.length),
       );
+      this.addUserLogContext(request[AUTH_CONTEXT_KEY]);
       return true;
     }
 
     throw new UnauthorizedException('Authentication is required.');
+  }
+
+  private addUserLogContext(auth: AuthContext): void {
+    if (
+      auth &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(auth.userId)
+    ) {
+      addLogContext({ user_id: auth.userId });
+    }
   }
 }
 

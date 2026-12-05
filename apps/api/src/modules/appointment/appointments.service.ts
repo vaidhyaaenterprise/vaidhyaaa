@@ -47,6 +47,10 @@ export type AppointmentActionRequestItem = {
   doctor_name: string;
   clinic_service_id: string;
   service_name: string;
+  appointment_start: string;
+  appointment_end: string;
+  requested_appointment_start: string | null;
+  requested_appointment_end: string | null;
   requested_date: string | null;
   requested_time_preference: string | null;
   requested_new_slot_id: string | null;
@@ -430,6 +434,12 @@ export class AppointmentsService {
       if (!appointment) {
         continue;
       }
+      const hasMatchingRequestedSlot =
+        action.requestType === 'reschedule' &&
+        action.requestedNewSlotId !== null &&
+        action.requestedSlotClinicId === clinicId &&
+        action.requestedSlotDoctorId === appointment.doctorId &&
+        action.requestedSlotClinicServiceId === appointment.clinicServiceId;
       results.push({
         id: action.id,
         appointment_id: action.appointmentId,
@@ -438,6 +448,14 @@ export class AppointmentsService {
         doctor_name: doctorMap.get(appointment.doctorId) ?? 'Doctor',
         clinic_service_id: appointment.clinicServiceId,
         service_name: serviceMap.get(appointment.clinicServiceId) ?? 'Service',
+        appointment_start: appointment.appointmentStart,
+        appointment_end: appointment.appointmentEnd,
+        requested_appointment_start: hasMatchingRequestedSlot
+          ? (action.requestedAppointmentStart ?? null)
+          : null,
+        requested_appointment_end: hasMatchingRequestedSlot
+          ? (action.requestedAppointmentEnd ?? null)
+          : null,
         requested_date: action.requestedNewDate,
         requested_time_preference: action.requestedNewTimePreference,
         requested_new_slot_id: action.requestedNewSlotId,

@@ -7,6 +7,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { FastifyReply, FastifyRequest } from 'fastify';
+import { addLogContext } from '@vaidya/logging';
 
 import {
   AppError,
@@ -20,6 +21,7 @@ import {
 import { REQUEST_ID_CONTEXT_KEY } from '../constants';
 import { isTransientDatabaseError } from '../database/transient-database-error';
 import { AppLogger } from '../logger/logger.service';
+import { requestEndpoint } from '../logger/request-logging';
 
 const SAFE_INTERNAL_ERROR_MESSAGE =
   'The service is temporarily unavailable. Please try again shortly.';
@@ -29,16 +31,21 @@ function getRequestId(request: FastifyRequest): string {
   return raw[REQUEST_ID_CONTEXT_KEY] ?? 'req_unknown';
 }
 
-function getExceptionLogMessage(exception: unknown, resolvedMessage: string): string {
-  if (!(exception instanceof Error)) {
-    return resolvedMessage;
+function databaseErrorCode(exception: unknown): string | undefined {
+  let current = exception;
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
+    const error = current as { code?: unknown; name?: unknown; cause?: unknown };
+    if (
+      typeof error.code === 'string' &&
+      /^[A-Z0-9_]{5,32}$/.test(error.code) &&
+      (error.name === 'PostgresError' ||
+        error.name === 'DrizzleQueryError' ||
+        /^[0-9A-Z]{5}$/.test(error.code))
+    )
+      return error.code;
+    current = error.cause;
   }
-
-  if (exception.message === resolvedMessage) {
-    return exception.message;
-  }
-
-  return `${exception.message}: ${resolvedMessage}`;
+  return undefined;
 }
 
 @Injectable()
@@ -98,6 +105,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
       code = 'INTERNAL_ERROR';
     }
 
+    const dbCode = databaseErrorCode(exception);
+    addLogContext({
+      request_id: requestId,
+      endpoint: requestEndpoint(request),
+      method: request.method,
+      status_code: status,
+      error_name: exception instanceof Error ? exception.name : 'UnknownError',
+      ...(dbCode ? { db_error_code: dbCode } : {}),
+    });
+
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       // Reconstruct narrow provider contracts before logging or responding.
       // Provider exception messages and stacks may contain private diagnostics.
@@ -110,21 +127,52 @@ export class AllExceptionsFilter implements ExceptionFilter {
           ? getSafeSarvamDeploymentError(details)
           : null;
       const safeFailure = emailFailure ?? deploymentFailure;
-      const deploymentError = details?.provider === 'sarvam_deployment';
-      const logMessage = safeFailure
-        ? `${safeFailure.message} ${JSON.stringify(safeFailure.details)}`
-        : deploymentError
-          ? SAFE_INTERNAL_ERROR_MESSAGE
-          : getExceptionLogMessage(exception, message);
-      const trace =
-        !safeFailure && !deploymentError && exception instanceof Error
-          ? exception.stack
-          : undefined;
-
-      this.logger.error(`[${requestId}] ${logMessage}`, trace, 'AllExceptionsFilter');
+      const providerFailure =
+        (exception instanceof AppError && code === 'PROVIDER_FAILURE') ||
+        details?.provider === 'sarvam_deployment';
+      const loggedError = providerFailure
+        ? Object.assign(new Error(safeFailure?.message ?? SAFE_INTERNAL_ERROR_MESSAGE), {
+            name: 'ProviderError',
+          })
+        : exception instanceof Error
+          ? exception
+          : new Error('An unexpected error occurred.');
+      // Keep the original Error separate: its message may itself be structured
+      // JSON that must be sanitized before any formatting or prefix is added.
+      this.logger.error(
+        'API request failed',
+        {
+          event: 'api_request_failed',
+          request_id: requestId,
+          endpoint: requestEndpoint(request),
+          method: request.method,
+          status_code: status,
+          error_code: code,
+          error: loggedError,
+          ...(safeFailure ? safeFailure.details : {}),
+        },
+        'AllExceptionsFilter',
+      );
 
       message = safeFailure?.message ?? SAFE_INTERNAL_ERROR_MESSAGE;
       details = safeFailure ? { ...safeFailure.details } : {};
+    } else {
+      this.logger.warn('API request rejected', {
+        event:
+          status === HttpStatus.UNAUTHORIZED
+            ? 'authentication_failed'
+            : status === HttpStatus.FORBIDDEN
+              ? 'authorization_failed'
+              : status === HttpStatus.TOO_MANY_REQUESTS
+                ? 'rate_limit_exceeded'
+                : 'request_rejected',
+        request_id: requestId,
+        endpoint: requestEndpoint(request),
+        method: request.method,
+        status_code: status,
+        error_code: code,
+        error_name: exception instanceof Error ? exception.name : 'UnknownError',
+      });
     }
 
     const body = toApiErrorBody(code, message, requestId, details);

@@ -406,11 +406,13 @@ export function SettingsPageContent() {
       />
 
       <div className="portal-card-grid gap-4">
-        <PersonalNotificationPreferences />
+        {!isAdmin && <PersonalNotificationPreferences />}
         {isAdmin && agentSettings && (
           <>
             <AgentSettings settings={agentSettings} onUpdateSettings={handleUpdateAgentSettings} />
-            <NotificationSettings />
+            <NotificationSettings>
+              <PersonalNotificationPreferences embedded />
+            </NotificationSettings>
           </>
         )}
 

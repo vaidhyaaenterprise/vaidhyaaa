@@ -80,7 +80,11 @@ export class LoggingAuditService implements AuditService {
     this.logger.log(
       JSON.stringify({
         event: 'audit_log',
-        ...input,
+        event_type: input.eventType,
+        entity_type: input.entityType,
+        entity_id: input.entityId,
+        actor_type: input.actorType,
+        actor_user_id: input.actorUserId,
       }),
       'AuditService',
     );

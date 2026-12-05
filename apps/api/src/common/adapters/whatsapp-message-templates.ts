@@ -24,7 +24,6 @@ export const WHATSAPP_TEMPLATE_KEYS = [
   'whatsapp.action_request.admin',
   'whatsapp.reminder.patient',
   'whatsapp.digest.admin',
-  'whatsapp.major_update',
 ] as const;
 export type WhatsAppTemplateKey = (typeof WHATSAPP_TEMPLATE_KEYS)[number];
 export const WHATSAPP_ANNOUNCEMENT_CATEGORIES = [
@@ -129,16 +128,6 @@ export function renderWhatsAppMessage(
     return `Your Vaidhyaa verification code is ${otp}. Do not share this code with anyone.`;
   }
   const clinic = text(payload, 'clinic_name');
-  if (templateKey === 'whatsapp.major_update') {
-    const category = text(payload, 'announcement_category', 80);
-    if (
-      !WHATSAPP_ANNOUNCEMENT_CATEGORIES.includes(
-        category as (typeof WHATSAPP_ANNOUNCEMENT_CATEGORIES)[number],
-      )
-    )
-      invalid('This WhatsApp announcement category is not supported.');
-    return `${clinic}\n${text(payload, 'title', 180)}\n${text(payload, 'message', 2000)}`;
-  }
   if (templateKey === 'whatsapp.digest.admin') {
     // Consultation fees are not proof of payment; there is no payment ledger.
     return [
@@ -166,17 +155,12 @@ export function renderWhatsAppMessage(
   const request = patientRecipient
     ? `your appointment request with ${clinic}`
     : `the appointment request for ${patient}${doctorRecipient ? '' : ` with ${doctor}`} at ${clinic}`;
-  const reference =
-    payload.appointment_id === undefined
-      ? ''
-      : `Booking ID: ${text(payload, 'appointment_id', 120)}`;
   const message = (body: string, extra: string[] = []) =>
     [
       `${greeting}${body}`,
       ...(patientRecipient ? [`Doctor: ${doctor}`] : []),
       ...extra,
       ...(!location ? ['Location: Please contact the clinic for the address.'] : []),
-      reference,
     ]
       .filter(Boolean)
       .join('\n');

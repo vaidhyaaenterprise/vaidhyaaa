@@ -268,3 +268,52 @@ input[type='number']::-webkit-outer-spin-button {
     height: clamp(5.5rem, 13vh, 6.5rem);
   }
 }
+
+/* Premium enterprise front-page atmosphere and restrained motion. */
+.enterprise-grid {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.035) 1px, transparent 1px),
+    radial-gradient(circle at 48% 18%, rgba(15, 118, 110, 0.08), transparent 42%);
+  background-size: 48px 48px, 48px 48px, auto;
+}
+
+@keyframes enterprise-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0);
+  }
+}
+
+@keyframes enterprise-orbit {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, 18px, 0) scale(1.06);
+  }
+}
+
+.enterprise-float {
+  animation: enterprise-float 7s ease-in-out infinite;
+}
+
+.enterprise-orb {
+  animation: enterprise-orbit 12s ease-in-out infinite;
+}
+
+.enterprise-orb-delayed {
+  animation-delay: -5s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enterprise-float,
+  .enterprise-orb,
+  .enterprise-orb-delayed {
+    animation: none;
+  }
+}

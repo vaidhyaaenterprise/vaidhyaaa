@@ -151,6 +151,7 @@ export class NotificationOutboxService implements OnModuleDestroy {
   async recoverPending(limit = 25): Promise<{ queued: number; failed: number }> {
     if (this.recovering) return { queued: 0, failed: 0 };
     this.recovering = true;
+    const startedAt = performance.now();
     try {
       await this.repos.notification.releaseStaleProcessing(new Date(Date.now() - 120_000));
       await this.repos.notification.releaseStaleWhatsAppProcessing(new Date(Date.now() - 120_000));
@@ -158,10 +159,21 @@ export class NotificationOutboxService implements OnModuleDestroy {
         Math.min(100, Math.max(1, limit)),
       );
       const results = await Promise.allSettled(events.map((event) => this.queueEvent(event)));
-      return {
+      const counts = {
         queued: results.filter((result) => result.status === 'fulfilled').length,
         failed: results.filter((result) => result.status === 'rejected').length,
       };
+      if (counts.queued || counts.failed) {
+        const message = JSON.stringify({
+          event: 'notification_outbox_recovered',
+          queued: counts.queued,
+          failed: counts.failed,
+          execution_time: Math.max(0, performance.now() - startedAt),
+        });
+        if (counts.failed) this.logger.warn(message);
+        else this.logger.log(message);
+      }
+      return counts;
     } finally {
       this.recovering = false;
     }

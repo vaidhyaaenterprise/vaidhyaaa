@@ -34,13 +34,6 @@ export function fetchPersonalNotificationPreferences(clinicId: string, signal?: 
   );
 }
 
-export function updatePersonalNotificationPreferences(clinicId: string, optIn: boolean) {
-  return apiPatch<PersonalNotificationPreferences>(
-    `/v1/clinics/${clinicId}/notification-preferences`,
-    { major_updates_opt_in: optIn },
-  );
-}
-
 export function fetchAppointmentNotificationSettings(clinicId: string, signal?: AbortSignal) {
   return apiGet<AppointmentNotificationSettings>(
     `/v1/clinics/${clinicId}/notification-preferences/appointments`,
@@ -66,35 +59,4 @@ export function verifyPhoneVerification(challengeId: string, otp: string) {
     challenge_id: challengeId,
     otp,
   });
-}
-
-export type AppAnnouncementCategory =
-  | 'app_release'
-  | 'new_feature'
-  | 'policy_change'
-  | 'terms_change'
-  | 'scheduled_maintenance'
-  | 'downtime_notice';
-export type AppAnnouncement = {
-  id: string;
-  category: AppAnnouncementCategory;
-  title: string;
-  message: string;
-  status: string;
-  createdAt: string;
-};
-
-export function fetchAppAnnouncements(signal?: AbortSignal) {
-  return apiGet<{ announcements: AppAnnouncement[] }>('/internal/platform/announcements', signal);
-}
-
-export function publishAppAnnouncement(input: {
-  category: AppAnnouncementCategory;
-  title: string;
-  message: string;
-}) {
-  return apiPost<{ announcement: AppAnnouncement; delivery_status: 'pending'; message: string }>(
-    '/internal/platform/announcements',
-    input,
-  );
 }

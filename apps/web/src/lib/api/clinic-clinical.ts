@@ -103,6 +103,8 @@ export type CallInboxApiRow = {
   patient_name: string | null;
   patient_id: string | null;
   occurred_at: string;
+  /** IST wall-clock value for display, without a timezone suffix. */
+  occurred_at_local?: string;
   started_at: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
@@ -112,7 +114,8 @@ export type CallInboxApiRow = {
     | 'appointment_rescheduled'
     | 'general_inquiry'
     | 'callback_requested'
-    | 'emergency';
+    | 'emergency'
+    | 'other';
   action_needed:
     | 'confirmation_needed'
     | 'appointment_action_needed'

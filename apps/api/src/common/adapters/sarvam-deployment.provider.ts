@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type ApiEnv } from '@vaidya/config';
 import { AppError } from '@vaidya/shared';
 import { API_ENV } from '../../config/api-config.module';
+import { getApiLogger } from '../logger/logger.service';
 
 export type SarvamDeploymentFailureReason =
   | 'configuration_missing'
@@ -228,11 +229,14 @@ export class SarvamDeploymentProvider {
     suffix: string,
     body: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    const { orgId, workspaceId, apiKey } = this.authoringConfiguration();
-    const url = `${BASE_URL}/orgs/${encodeURIComponent(orgId)}/workspaces/${encodeURIComponent(workspaceId)}/deployments${suffix}`;
+    const startedAt = performance.now();
+    const action = method === 'POST' ? 'create' : body.action === 'pause' ? 'pause' : 'resume';
+    let statusCode: number | undefined;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      const { orgId, workspaceId, apiKey } = this.authoringConfiguration();
+      const url = `${BASE_URL}/orgs/${encodeURIComponent(orgId)}/workspaces/${encodeURIComponent(workspaceId)}/deployments${suffix}`;
       const timeout = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           controller.abort();
@@ -251,6 +255,7 @@ export class SarvamDeploymentProvider {
           },
           body: JSON.stringify(body),
         });
+        statusCode = response.status;
         if (!response.ok) {
           void response.body?.cancel().catch(() => undefined);
           throw responseFailure(response.status);
@@ -260,10 +265,31 @@ export class SarvamDeploymentProvider {
           throw new SarvamDeploymentError('invalid_response', true);
         return payload as Record<string, unknown>;
       };
-      return await Promise.race([send(), timeout]);
+      const result = await Promise.race([send(), timeout]);
+      getApiLogger().info('Voice deployment provider request completed', {
+        event: 'provider_request_completed',
+        provider: 'sarvam_deployment',
+        action,
+        method,
+        status_code: statusCode,
+        execution_time: Math.max(0, performance.now() - startedAt),
+      });
+      return result;
     } catch (error) {
-      if (error instanceof SarvamDeploymentError) throw error;
-      throw new SarvamDeploymentError('network_error', true);
+      const failure =
+        error instanceof SarvamDeploymentError
+          ? error
+          : new SarvamDeploymentError('network_error', true);
+      getApiLogger().warn('Voice deployment provider request failed', {
+        event: 'provider_request_failed',
+        provider: 'sarvam_deployment',
+        action,
+        method,
+        status_code: statusCode,
+        reason: failure.reason,
+        execution_time: Math.max(0, performance.now() - startedAt),
+      });
+      throw failure;
     } finally {
       if (timer) clearTimeout(timer);
     }

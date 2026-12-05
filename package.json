@@ -14,6 +14,7 @@
     "conversation:console": "pnpm --filter @vaidya/api conversation:console",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
+    "logs:verify": "node scripts/verify-new-relic.mjs",
     "test": "turbo run test",
     "db:migrate": "pnpm --filter @vaidya/db db:migrate",
     "db:seed": "pnpm --filter @vaidya/db db:seed",

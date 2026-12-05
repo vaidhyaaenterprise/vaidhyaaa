@@ -9,9 +9,48 @@ export const CALL_INBOX_OUTCOMES = [
   'general_inquiry',
   'callback_requested',
   'emergency',
+  'other',
 ] as const;
 
 export const callInboxOutcomeSchema = z.enum(CALL_INBOX_OUTCOMES);
+
+const OUTCOME_ALIASES: Readonly<Record<string, (typeof CALL_INBOX_OUTCOMES)[number]>> = {
+  appointment_booked: 'appointment_booked',
+  appointment_created: 'appointment_booked',
+  appointment_confirmed: 'appointment_booked',
+  booking_confirmed: 'appointment_booked',
+  booked: 'appointment_booked',
+  appointment_cancelled: 'appointment_cancelled',
+  appointment_canceled: 'appointment_cancelled',
+  cancelled_appointment: 'appointment_cancelled',
+  canceled_appointment: 'appointment_cancelled',
+  cancelled: 'appointment_cancelled',
+  canceled: 'appointment_cancelled',
+  appointment_rescheduled: 'appointment_rescheduled',
+  rescheduled_appointment: 'appointment_rescheduled',
+  rescheduled: 'appointment_rescheduled',
+  general_inquiry: 'general_inquiry',
+  general_enquiry: 'general_inquiry',
+  clinic_enquiry: 'general_inquiry',
+  clinic_inquiry: 'general_inquiry',
+  inquiry: 'general_inquiry',
+  enquiry: 'general_inquiry',
+  callback_requested: 'callback_requested',
+  callback_needed: 'callback_requested',
+  emergency: 'emergency',
+  emergency_case: 'emergency',
+  other: 'other',
+};
+
+/** A summary remains visible even when its provider did not classify the call. */
+export function normalizeCallInboxOutcome(value: unknown): (typeof CALL_INBOX_OUTCOMES)[number] {
+  if (typeof value !== 'string') return 'other';
+  const key = value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  return Object.hasOwn(OUTCOME_ALIASES, key) ? OUTCOME_ALIASES[key]! : 'other';
+}
 
 export const callInboxSourceSchema = z.enum([
   'appointment_request',
@@ -39,6 +78,8 @@ export const callInboxItemSchema = z
     source_type: callInboxSourceSchema.optional(),
     source_id: uuidSchema.optional(),
     occurred_at: timestamptzSchema.optional(),
+    // IST clock for presentation; unlike occurred_at, this has no UTC offset.
+    occurred_at_local: z.string().optional(),
     outcome: callInboxOutcomeSchema.nullable(),
     action_needed: z
       .enum([

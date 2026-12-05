@@ -49,12 +49,15 @@ function createHost(requestId = 'req_filter_test'): {
 function createFilter(): {
   filter: AllExceptionsFilter;
   logError: ReturnType<typeof vi.fn>;
+  logWarn: ReturnType<typeof vi.fn>;
 } {
   const logError = vi.fn();
-  const logger = { error: logError } as unknown as AppLogger;
+  const logWarn = vi.fn();
+  const logger = { error: logError, warn: logWarn } as unknown as AppLogger;
   return {
     filter: new AllExceptionsFilter(logger),
     logError,
+    logWarn,
   };
 }
 
@@ -63,6 +66,23 @@ function getSentBody(reply: ReplyMock): ApiErrorBody {
 }
 
 describe('AllExceptionsFilter', () => {
+  it.each([
+    [401, 'authentication_failed'],
+    [403, 'authorization_failed'],
+    [429, 'rate_limit_exceeded'],
+    [400, 'request_rejected'],
+  ])('logs a safe warning for HTTP %s without copying submitted data', (status, event) => {
+    const { filter, logError, logWarn } = createFilter();
+    const { host } = createHost();
+    filter.catch(new HttpException('Private user input 9876543210', status as number), host);
+    expect(logError).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      'API request rejected',
+      expect.objectContaining({ event, status_code: status, request_id: 'req_filter_test' }),
+    );
+    expect(JSON.stringify(logWarn.mock.calls)).not.toMatch(/Private user input|9876543210/);
+  });
+
   it('maps Supavisor pool exhaustion to a retryable 503 without exposing details', () => {
     const { filter, logError } = createFilter();
     const { host, reply } = createHost('req_db_pool_exhausted');
@@ -85,8 +105,11 @@ describe('AllExceptionsFilter', () => {
     });
     expect(JSON.stringify(getSentBody(reply))).not.toContain(sensitiveMessage);
     expect(logError).toHaveBeenCalledWith(
-      `[req_db_pool_exhausted] ${sensitiveMessage}`,
-      expect.stringContaining(sensitiveMessage),
+      'API request failed',
+      expect.objectContaining({
+        request_id: 'req_db_pool_exhausted',
+        error: expect.objectContaining({ message: sensitiveMessage }),
+      }),
       'AllExceptionsFilter',
     );
   });
@@ -150,8 +173,8 @@ describe('AllExceptionsFilter', () => {
     });
     expect(JSON.stringify(getSentBody(reply))).not.toContain(sensitiveMessage);
     expect(logError).toHaveBeenCalledWith(
-      expect.stringContaining(sensitiveMessage),
-      expect.any(String),
+      'API request failed',
+      expect.objectContaining({ error: expect.objectContaining({ message: sensitiveMessage }) }),
       'AllExceptionsFilter',
     );
   });
@@ -179,8 +202,10 @@ describe('AllExceptionsFilter', () => {
     });
     expect(JSON.stringify(getSentBody(reply))).not.toContain('private provider response');
     expect(logError).toHaveBeenCalledWith(
-      `[req_provider_failure] ${sensitiveMessage}`,
-      expect.any(String),
+      'API request failed',
+      expect.objectContaining({
+        error: expect.objectContaining({ message: SAFE_INTERNAL_ERROR_MESSAGE }),
+      }),
       'AllExceptionsFilter',
     );
   });
@@ -222,8 +247,13 @@ describe('AllExceptionsFilter', () => {
       expect(JSON.stringify(getSentBody(reply))).not.toContain('Unsafe upstream secret');
       expect(JSON.stringify(getSentBody(reply))).not.toContain('private');
       expect(logError).toHaveBeenCalledWith(
-        `[req_safe_email] ${message} ${JSON.stringify({ channel: 'email', provider: 'brevo', reason })}`,
-        undefined,
+        'API request failed',
+        expect.objectContaining({
+          channel: 'email',
+          provider: 'brevo',
+          reason,
+          error: expect.objectContaining({ message }),
+        }),
         'AllExceptionsFilter',
       );
       expect(JSON.stringify(logError.mock.calls)).not.toContain('Unsafe upstream secret');
@@ -307,8 +337,8 @@ describe('AllExceptionsFilter', () => {
       });
       expect(reply.status).toHaveBeenCalledWith(HttpStatus.BAD_GATEWAY);
       expect(logError).toHaveBeenCalledWith(
-        `[req_sarvam_safe] ${message} ${JSON.stringify(safeDetails)}`,
-        undefined,
+        'API request failed',
+        expect.objectContaining({ ...safeDetails, error: expect.objectContaining({ message }) }),
         'AllExceptionsFilter',
       );
       expect(JSON.stringify([getSentBody(reply), logError.mock.calls])).not.toContain('PRIVATE_');
@@ -338,8 +368,10 @@ describe('AllExceptionsFilter', () => {
         request_id: 'req_sarvam_unknown',
       });
       expect(logError).toHaveBeenCalledWith(
-        `[req_sarvam_unknown] ${SAFE_INTERNAL_ERROR_MESSAGE}`,
-        undefined,
+        'API request failed',
+        expect.objectContaining({
+          error: expect.objectContaining({ message: SAFE_INTERNAL_ERROR_MESSAGE }),
+        }),
         'AllExceptionsFilter',
       );
       expect(JSON.stringify([getSentBody(reply), logError.mock.calls])).not.toContain('PRIVATE_');

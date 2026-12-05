@@ -47,6 +47,12 @@ export function mapAppointmentRow(row: AppointmentApiRow): Appointment {
 }
 
 export function mapActionRequestRow(row: AppointmentActionRequestApiRow): AppointmentActionRequest {
+  const original = row.appointment_start
+    ? splitStart(row.appointment_start)
+    : { date: '', time: '' };
+  const requested = row.requested_appointment_start
+    ? splitStart(row.requested_appointment_start)
+    : { date: '', time: '' };
   return {
     id: row.id,
     appointmentId: row.appointment_id,
@@ -58,6 +64,10 @@ export function mapActionRequestRow(row: AppointmentActionRequestApiRow): Appoin
     requestedDate: row.requested_date ?? '',
     requestedTime: row.requested_time_preference ?? '',
     requestedNewSlotId: row.requested_new_slot_id,
+    originalDate: original.date,
+    originalTime: original.time,
+    requestedSlotDate: requested.date,
+    requestedSlotTime: requested.time,
     reason: row.reason ?? '',
     actionType: row.action_type,
     status: row.status as AppointmentActionRequest['status'],

@@ -76,6 +76,23 @@ function enterCredentials(submitWith: 'button' | 'form' = 'button') {
 }
 
 describe('role-specific sign-in', () => {
+  it('presents the enterprise clinic platform while keeping secure access immediately available', () => {
+    render(<LoginPage />);
+
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: 'Every patient call. One intelligent front desk.',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Clinic command centre')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Built for the complete clinic journey.' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Access your workspace' })).toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
   it.each([
     ['doctor', 'button'],
     ['clinic_admin', 'button'],

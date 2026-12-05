@@ -10,17 +10,21 @@ afterAll(() => closeDatabaseConnection(connection));
 const clinicId = '00000000-0000-0000-0000-000000000001';
 const callId = '00000000-0000-0000-0000-000000000101';
 const cutoff = new Date('2026-09-09T12:00:00Z');
+const occurredAtSql =
+  'case when "calls"."started_at" <= "calls"."created_at" then "calls"."started_at" else "calls"."created_at" end';
 
 describe('Call inbox retention queries', () => {
-  it('filters and orders calls by started_at with a created_at fallback', () => {
+  it('filters and orders by call start, falling back to receipt time for null or later starts', () => {
     const query = new CallInboxRepository(connection.db)
       .listCalls(clinicId, {
         from: cutoff,
         to: new Date('2026-10-24T12:00:00Z'),
       })
       .toSQL();
-    expect(query.sql).toContain('coalesce("calls"."started_at", "calls"."created_at") >=');
-    expect(query.sql).toContain('coalesce("calls"."started_at", "calls"."created_at") <=');
+    expect(query.sql).toContain(`${occurredAtSql} >=`);
+    expect(query.sql).toContain(`${occurredAtSql} <=`);
+    expect(query.sql).toContain(`order by ${occurredAtSql} desc`);
+    expect(query.sql).not.toContain('now()');
     expect(query.params[0]).toBe(clinicId);
     expect(query.params).toEqual([clinicId, cutoff.toISOString(), '2026-10-24T12:00:00.000Z', 500]);
     expect(query.params.some((value) => value instanceof Date)).toBe(false);
@@ -45,8 +49,8 @@ describe('Call inbox retention queries', () => {
       ...(to ? [to.toISOString()] : []),
       500,
     ]);
-    expect(query.sql.includes(' >= ')).toBe(Boolean(from));
-    expect(query.sql.includes(' <= ')).toBe(Boolean(to));
+    expect(query.sql.includes(`${occurredAtSql} >= `)).toBe(Boolean(from));
+    expect(query.sql.includes(`${occurredAtSql} <= `)).toBe(Boolean(to));
     expect(query.params.some((value) => value instanceof Date)).toBe(false);
   });
 
@@ -73,9 +77,9 @@ describe('Call inbox retention queries', () => {
     const query = new CallInboxRepository(connection.db)
       .listExpiredCalls(cutoff, 100, clinicId)
       .toSQL();
-    expect(query.sql).toContain('coalesce("calls"."started_at", "calls"."created_at") <');
-    expect(query.sql).not.toContain('<=');
-    expect(query.sql).toContain('order by coalesce(');
+    expect(query.sql).toContain(`${occurredAtSql} <`);
+    expect(query.sql).not.toContain(`${occurredAtSql} <=`);
+    expect(query.sql).toContain(`order by ${occurredAtSql} asc`);
     expect(query.sql).toContain('limit');
     expect(query.params).toEqual([cutoff.toISOString(), clinicId, 100]);
     expect(query.params.some((value) => value instanceof Date)).toBe(false);
@@ -146,7 +150,8 @@ describe('Call inbox retention queries', () => {
     }
     const lock = connection.db.select().from(calls).where(conditions[0]).toSQL();
     const final = connection.db.select().from(calls).where(conditions.at(-1)).toSQL();
-    expect(final.sql).toContain('coalesce("calls"."started_at", "calls"."created_at") <');
+    expect(lock.sql).toContain(`${occurredAtSql} <`);
+    expect(final.sql).toContain(`${occurredAtSql} <`);
     expect(lock.params).toEqual([clinicId, callId, cutoff.toISOString()]);
     expect(final.params).toEqual(lock.params);
   });

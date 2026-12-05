@@ -5,6 +5,7 @@ import {
   appointmentActionRequests,
   appointmentEvents,
   appointmentRequests,
+  appointmentSlots,
   callbackRequests,
   clinicServices,
   doctors,
@@ -1041,6 +1042,7 @@ export class AppointmentLifecycleRepository {
 
   listClinicAdminAppointmentActivities(clinicId: string) {
     const retentionStartDate = clinicActivityRetentionStartDate(clinicId);
+    // The admin feed includes completed changes made by patients, doctors and admins.
     // Select the final change before retention and pagination. Otherwise an old
     // reschedule can resurface when the appointment's newer cancellation expires,
     // and repeated edits can crowd other appointments out of the feed.
@@ -1050,7 +1052,6 @@ export class AppointmentLifecycleRepository {
       .where(
         and(
           eq(appointmentEvents.clinicId, clinicId),
-          eq(appointmentEvents.actorType, 'clinic_admin'),
           inArray(appointmentEvents.eventType, [
             'appointment.rescheduled',
             'appointment.cancelled',
@@ -1108,7 +1109,6 @@ export class AppointmentLifecycleRepository {
       .where(
         and(
           eq(appointmentEvents.clinicId, clinicId),
-          eq(appointmentEvents.actorType, 'clinic_admin'),
           inArray(appointmentEvents.eventType, [
             'appointment.rescheduled',
             'appointment.cancelled',
@@ -1131,8 +1131,22 @@ export class AppointmentLifecycleRepository {
 
   listPendingActionRequests(clinicId: string) {
     return this.db
-      .select()
+      .select({
+        ...getTableColumns(appointmentActionRequests),
+        requestedAppointmentStart: appointmentSlots.startTime,
+        requestedAppointmentEnd: appointmentSlots.endTime,
+        requestedSlotClinicId: appointmentSlots.clinicId,
+        requestedSlotDoctorId: appointmentSlots.doctorId,
+        requestedSlotClinicServiceId: appointmentSlots.clinicServiceId,
+      })
       .from(appointmentActionRequests)
+      .leftJoin(
+        appointmentSlots,
+        and(
+          eq(appointmentSlots.clinicId, appointmentActionRequests.clinicId),
+          eq(appointmentSlots.id, appointmentActionRequests.requestedNewSlotId),
+        ),
+      )
       .where(
         and(
           eq(appointmentActionRequests.clinicId, clinicId),

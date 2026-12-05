@@ -161,6 +161,7 @@ describe('appointment WhatsApp transaction hooks', () => {
         expect(h.insertAppointmentEvent).toHaveBeenCalledWith(
           expect.objectContaining({
             eventType: 'appointment.cancelled',
+            actorType: 'patient_call',
             oldValuesJson: { status: 'confirmed' },
             newValuesJson: { status: 'cancelled' },
           }),

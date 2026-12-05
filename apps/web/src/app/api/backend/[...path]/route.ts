@@ -1,5 +1,7 @@
 import { createRequestId, REQUEST_ID_HEADER, toApiErrorBody } from '@vaidya/shared';
 import { after, type NextRequest } from 'next/server';
+import { safeTelemetryEndpoint } from '@/lib/observability/browser-event';
+import { flushAllLogs, webLogger, withLogContext } from '@/lib/observability/server-logger';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -93,12 +95,17 @@ function getUpstreamBaseUrl(): string | null {
   return LOCAL_API_BASE_URL;
 }
 
-async function proxyRequest(request: NextRequest, context: RouteContext): Promise<Response> {
-  const requestId = request.headers.get(REQUEST_ID_HEADER) || createRequestId();
+async function forwardRequest(
+  request: NextRequest,
+  context: RouteContext,
+  requestId: string,
+): Promise<Response> {
   const upstreamBaseUrl = getUpstreamBaseUrl();
 
   if (!upstreamBaseUrl) {
-    console.error('API proxy has no usable server-only API_BASE_URL setting.');
+    webLogger.error('API proxy has no usable server-only API_BASE_URL setting.', {
+      event: 'configuration_error',
+    });
     return errorResponse(
       'The service is temporarily unavailable. Please contact support.',
       requestId,
@@ -112,7 +119,9 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   try {
     upstreamUrl = new URL(`${upstreamBaseUrl}/${encodedPath}${request.nextUrl.search}`);
   } catch {
-    console.error('API proxy received an invalid API_BASE_URL.');
+    webLogger.error('API proxy received an invalid API_BASE_URL.', {
+      event: 'configuration_error',
+    });
     return errorResponse(
       'The service is temporarily unavailable. Please contact support.',
       requestId,
@@ -120,7 +129,9 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   }
 
   if (upstreamUrl.origin === request.nextUrl.origin) {
-    console.error('API proxy rejected an upstream URL that points back to the web application.');
+    webLogger.error('API proxy rejected an upstream URL that points back to the web application.', {
+      event: 'configuration_error',
+    });
     return errorResponse(
       'The service is temporarily unavailable. Please contact support.',
       requestId,
@@ -188,19 +199,22 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
               },
             );
             if (!jobResponse.ok)
-              console.error('Slot background runner failed.', {
-                clinicId,
-                status: jobResponse.status,
+              webLogger.error('Slot background runner failed.', {
+                event: 'background_job_failure',
+                status_code: jobResponse.status,
               });
             if (!jobResponse.ok) break;
             const result = (await jobResponse.json()) as {
               data?: { remaining?: number; failed?: number };
             };
             if (result.data?.failed) {
-              console.error('Slot background update failed. Retry is available in Booking rules.', {
-                clinicId,
-                failed: result.data.failed,
-              });
+              webLogger.error(
+                'Slot background update failed. Retry is available in Booking rules.',
+                {
+                  event: 'background_job_failure',
+                  failed: result.data.failed,
+                },
+              );
               break;
             }
             if (!result.data?.remaining || Date.now() + 10_000 >= deadline) break;
@@ -208,10 +222,12 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
           } while (Date.now() < deadline);
         } catch (error) {
           // The committed outbox job remains pending and is recovered by the worker/cron.
-          console.error('Slot background runner interrupted; durable job retained.', {
-            clinicId,
+          webLogger.error('Slot background runner interrupted; durable job retained.', {
+            event: 'background_job_failure',
             error,
           });
+        } finally {
+          await flushAllLogs();
         }
       });
     }
@@ -237,12 +253,43 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
       headers: responseHeaders,
     });
   } catch (error) {
-    console.error('API proxy could not reach the upstream service.', error);
+    webLogger.error('API proxy could not reach the upstream service.', {
+      event: 'upstream_request_failure',
+      error,
+    });
     return errorResponse(
       'The service is temporarily unavailable. Please try again shortly.',
       requestId,
     );
   }
+}
+
+async function proxyRequest(request: NextRequest, context: RouteContext): Promise<Response> {
+  const suppliedId = request.headers.get(REQUEST_ID_HEADER);
+  const requestId =
+    suppliedId && /^[a-zA-Z0-9_-]{1,100}$/.test(suppliedId) ? suppliedId : createRequestId();
+  const startedAt = performance.now();
+  return withLogContext(
+    {
+      request_id: requestId,
+      endpoint: safeTelemetryEndpoint(request.nextUrl.pathname),
+      method: request.method,
+    },
+    async () => {
+      const response = await forwardRequest(request, context, requestId);
+      const attributes = {
+        event: 'api_proxy_response',
+        status_code: response.status,
+        execution_time: Math.round(performance.now() - startedAt),
+      };
+      // Backend failures are logged there with their cause; this record describes
+      // the separate proxy response and keeps the same request ID for correlation.
+      if (response.status >= 500) webLogger.error('API proxy response completed', attributes);
+      else if (response.status >= 400) webLogger.warn('API proxy response completed', attributes);
+      else webLogger.info('API proxy response completed', attributes);
+      return response;
+    },
+  );
 }
 
 export const GET = proxyRequest;

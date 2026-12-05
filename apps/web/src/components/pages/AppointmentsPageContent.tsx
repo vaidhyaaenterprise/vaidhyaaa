@@ -480,7 +480,15 @@ export function AppointmentsPageContent() {
 
   const visiblePending = filterByDate(currentAndFuturePending, selectedDate);
   const visibleMissed = filterByDate(missedPending, selectedDate);
-  const visibleConfirmed = filterByDate(currentAndFutureConfirmed, selectedDate);
+  const pendingRescheduleIds = new Set(
+    actionRequests
+      .filter((request) => request.actionType === 'reschedule' && request.status === 'pending')
+      .map((request) => request.appointmentId),
+  );
+  const visibleConfirmed = filterByDate(
+    currentAndFutureConfirmed.filter((appointment) => !pendingRescheduleIds.has(appointment.id)),
+    selectedDate,
+  );
   const visibleVisited = filterByDate(visitedAppointments, selectedDate);
   const visibleNoShows = filterByDate(noShowAppointments, selectedDate);
   const selectedDateLabel = selectedDate ? selectedDate.split('-').reverse().join('/') : '';
@@ -683,7 +691,9 @@ export function AppointmentsPageContent() {
     }
 
     let newSlotId = request.requestedNewSlotId ?? undefined;
-    if (!newSlotId || newDate !== request.requestedDate || newTime !== request.requestedTime) {
+    const requestedDate = request.requestedSlotDate || request.requestedDate;
+    const requestedTime = request.requestedSlotTime || request.requestedTime;
+    if (!newSlotId || newDate !== requestedDate || newTime !== requestedTime) {
       interactionReadAbortRef.current?.abort();
       const controller = new AbortController();
       interactionReadAbortRef.current = controller;
@@ -735,7 +745,6 @@ export function AppointmentsPageContent() {
     if (mountedRef.current && activeClinicIdRef.current === targetClinicId) {
       await loadAppointments({
         showLoading: false,
-        includeAppointments: false,
         includeActionRequests: true,
       });
     }
