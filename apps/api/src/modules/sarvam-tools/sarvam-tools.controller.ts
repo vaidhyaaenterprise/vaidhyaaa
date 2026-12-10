@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Inject, Post, Query, Req } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import { type ApiEnv } from '@vaidya/config';
@@ -15,6 +15,7 @@ import {
   ADAPTER_TOKENS,
   BOOKING_HORIZON_DAYS,
   extractActivePreferredDate,
+  uuidSchema,
   type ServiceRouterAdapter,
   type TimePreference,
 } from '@vaidya/shared';
@@ -47,6 +48,7 @@ import {
   chooseAvailability,
   type DoctorAvailability,
 } from './sarvam-availability';
+import { normalizePatientLookupName, patientLookupPhoneVariants } from './sarvam-patient-lookup';
 
 const CLINIC_INFO_TOPICS = [
   'services',
@@ -1223,6 +1225,82 @@ export class SarvamToolsController {
     const [created] = await this.repos.voice.createCall(insert);
     if (!created) return { error: 'call_create_failed' };
     return { success: true, error: '', action: 'created', callId: created.id };
+  }
+
+  @Public()
+  @Get('patient-names')
+  @Header('Cache-Control', 'no-store, private')
+  async getPatientNames(@Query() query: unknown, @Req() req: FastifyRequest) {
+    const input = this.patientLookupInput(parseBody(query), req);
+    const empty = {
+      success: false,
+      found: false,
+      error: '',
+      patientNamesText: '',
+      patientCount: 0,
+    };
+    if ('error' in input) return { ...empty, error: input.error };
+    const rows = await this.repos.patients.listNamesByPhoneAndService(input);
+    return {
+      ...empty,
+      success: true,
+      found: rows.length > 0,
+      patientNamesText: rows.map((row) => row.patientName).join(', '),
+      patientCount: rows.length,
+    };
+  }
+
+  @Public()
+  @Get('patient-doctor')
+  @Header('Cache-Control', 'no-store, private')
+  async getPatientDoctor(@Query() query: unknown, @Req() req: FastifyRequest) {
+    const b = parseBody(query);
+    const input = this.patientLookupInput(b, req);
+    const empty = {
+      success: false,
+      found: false,
+      error: '',
+      patientName: '',
+      doctorId: '',
+      doctorName: '',
+    };
+    if ('error' in input) return { ...empty, error: input.error };
+    const patientName = readParam(b, req, 'patient_name');
+    if (!patientName) return { ...empty, error: 'patient_name_required' };
+    if (patientName.length > 200 || /\p{Cc}/u.test(patientName))
+      return { ...empty, error: 'invalid_patient_name' };
+    const [row] = await this.repos.patients.findLatestDoctorByPhoneNameAndService({
+      ...input,
+      normalizedName: normalizePatientLookupName(patientName),
+    });
+    if (!row) return { ...empty, success: true };
+    if (!row.doctorId || !row.doctorName) return { ...empty, error: 'doctor_not_found' };
+    return {
+      ...empty,
+      success: true,
+      found: true,
+      patientName: row.patientName,
+      doctorId: row.doctorId,
+      doctorName: row.doctorName,
+    };
+  }
+
+  private patientLookupInput(
+    b: Record<string, unknown>,
+    req: FastifyRequest,
+  ): { error: string } | { clinicId: string; serviceKey: string; phoneVariants: string[] } {
+    const clinicId = readParam(b, req, 'clinic_id');
+    if (!clinicId) return { error: 'clinic_id_required' } as const;
+    if (!uuidSchema.safeParse(clinicId).success) return { error: 'invalid_clinic_id' } as const;
+    const phone = readParam(b, req, 'phone');
+    if (!phone) return { error: 'phone_required' } as const;
+    const phoneVariants = patientLookupPhoneVariants(phone);
+    if (!phoneVariants) return { error: 'invalid_phone' } as const;
+    const serviceKey = readParam(b, req, 'service_key');
+    if (!serviceKey) return { error: 'service_key_required' } as const;
+    if (serviceKey.length > 100 || /\p{Cc}/u.test(serviceKey))
+      return { error: 'invalid_service_key' } as const;
+    return { clinicId, serviceKey, phoneVariants };
   }
 
   @Public()

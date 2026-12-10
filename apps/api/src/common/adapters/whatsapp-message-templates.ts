@@ -150,22 +150,25 @@ export function renderWhatsAppMessage(
   const doctorRecipient = templateKey.endsWith('.doctor');
   const greeting = `Hi ${patientRecipient ? patient : doctorRecipient ? doctor : 'Admin'}, `;
   const subject = patientRecipient
-    ? `your appointment with ${clinic}`
+    ? `your appointment with ${doctor} in ${clinic}`
     : `the appointment for ${patient}${doctorRecipient ? '' : ` with ${doctor}`} at ${clinic}`;
   const request = patientRecipient
-    ? `your appointment request with ${clinic}`
+    ? `your appointment request with ${doctor} in ${clinic}`
     : `the appointment request for ${patient}${doctorRecipient ? '' : ` with ${doctor}`} at ${clinic}`;
   const message = (body: string, extra: string[] = []) =>
     [
       `${greeting}${body}`,
-      ...(patientRecipient ? [`Doctor: ${doctor}`] : []),
       ...extra,
       ...(!location ? ['Location: Please contact the clinic for the address.'] : []),
     ]
       .filter(Boolean)
       .join('\n');
-  const reason = () =>
-    `Reason: ${typeof payload.reason === 'string' && payload.reason.trim() ? text(payload, 'reason', 1000) : 'Not provided'}`;
+  const reason = () => {
+    if (typeof payload.reason !== 'string' || !payload.reason.trim())
+      return 'No reason was provided.';
+    const detail = text(payload, 'reason', 1000);
+    return `This change was made for the following reason: ${detail}${/[.!?]$/.test(detail) ? '' : '.'}`;
+  };
   if (templateKey === 'whatsapp.reminder.patient') {
     const hours = count(payload, 'reminder_hours');
     if (hours !== 1 && hours !== 24) invalid();
@@ -176,10 +179,10 @@ export function renderWhatsAppMessage(
       payload.previous_appointment_start === undefined
         ? []
         : [`Previous appointment: ${appointmentWhen(payload, true)}`];
-    return message(`${subject} has been rescheduled to ${whenAt}.`, [...previous, reason()]);
+    return message(`${subject} has been rescheduled to ${whenAt}. ${reason()}`, previous);
   }
   if (templateKey.startsWith('whatsapp.cancel.'))
-    return message(`${subject} scheduled for ${whenAt} has been cancelled.`, [reason()]);
+    return message(`${subject} scheduled for ${whenAt} has been cancelled. ${reason()}`);
   if (templateKey.startsWith('whatsapp.confirmed.'))
     return message(`${subject} is confirmed for ${whenAt}.`);
   if (templateKey.startsWith('whatsapp.pending.') || templateKey.startsWith('whatsapp.booking.')) {

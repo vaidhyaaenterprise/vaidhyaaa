@@ -42,6 +42,8 @@ Required information must be collected/resolved first. `session_id` is included 
 | Exact-time recheck after overview | Date lookup base plus exact `time`; add chosen doctor ID only if specified, otherwise optional genuine exclusions | `mode`, range dates, `time_preference`, `after_time`, `before_time`, `doctor_name` |
 | `create_appointment` | `clinic_id`, `patient_name`, `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
 | `get_appointment_status` | `clinic_id`, `phone` only | Session, appointment ID, doctor/service/date/time/search fields |
+| `get_patient_names` | `clinic_id`, `phone`, `service_key` only | Patient name, doctor fields, dates, session and booking fields |
+| `get_patient_doctor` | `clinic_id`, `phone`, `service_key`, selected `patient_name` only | Doctor fields, dates, session and booking fields |
 | `cancel_appointment` | `clinic_id`, `phone`, `appointment_id`; known `session_id` | Doctor/service/date/time/search fields, patient name, slot ID |
 | `reschedule_appointment` write | `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time`; known `session_id` | Doctor/service fields, `date`, `time`, both slot-ID fields and all search/overview fields |
 | `clinic_info`, services or location | `clinic_id`, relevant `topic` only | `doctor_id`, `day` and unrelated fields |
@@ -275,6 +277,66 @@ Timing fields describe the call, never the appointment. Keep the measured values
 | `callId` | `record_call_id` |
 
 Use actual outcomes and timings, never invented values. Do not describe a pending request as confirmed.
+
+## 12. get_patient_names
+
+**Tool description:** Get the unique patient names recorded for this phone number and service in this clinic, using appointments dated strictly before today in the clinic's timezone. Returns names as one comma-separated text field.
+
+GET `/patient-names`. Required query parameters: `clinic_id`, `phone`, `service_key`. Omit all other fields. All of today's appointments and future appointments are excluded, even if today's appointment time has already passed. Previous appointments in any status are eligible. Indian local, `+91`, `0091`, and common spacing/punctuation formats match the same phone; unrelated international numbers do not match by their last ten digits. Repeated names are deduplicated ignoring case and extra spaces. Historical appointments with no patient ID are supported.
+
+Example response (no `data` wrapper):
+
+```json
+{
+  "success": true,
+  "found": true,
+  "error": "",
+  "patientNamesText": "Latha, Rajan Kumar",
+  "patientCount": 2
+}
+```
+
+| Response field | Save into variable |
+| --- | --- |
+| `success` | `patient_lookup_success` |
+| `found` | `patient_lookup_found` |
+| `error` | `patient_lookup_error` |
+| `patientNamesText` | `patient_names_text` |
+| `patientCount` | `patient_names_count` |
+
+Require `success=true` and an empty error before using the result. When `found=true`, use `@patient_names_text` to ask which patient's history the caller wants. If the count is one, confirm that single name. Save the selected full name as `patient_name`. When no past appointments match, the response has `success=true`, `found=false`, `error=""`, `patientNamesText=""`, `patientCount=0`; collect the patient's details for the normal new-booking flow if appropriate. A missing required parameter or invalid input returns `success=false`, `found=false`, a nonempty error, and cleared text/count fields.
+
+## 13. get_patient_doctor
+
+**Tool description:** Get the doctor recorded on the most recent past appointment for the selected patient, phone number, service key and clinic. Use this to look up that patient's previous doctor.
+
+GET `/patient-doctor`. Required query parameters: `clinic_id`, `phone`, `service_key`, `patient_name`. Omit all other fields. Patient name matches the full name, ignoring case and repeated spaces; it is not a partial-name search. The database chooses the latest appointment date/time strictly before today in the clinic's timezone, with creation time and appointment ID as deterministic tie-breakers. All of today's and future appointments are excluded. Doctor joins are restricted to the same clinic. The result comes from the patient's appointment record, not the order of the clinic's doctor list.
+
+Example response:
+
+```json
+{
+  "success": true,
+  "found": true,
+  "error": "",
+  "patientName": "Rajan Kumar",
+  "doctorId": "00000000-0000-0000-0000-000000000101",
+  "doctorName": "Asha"
+}
+```
+
+| Response field | Save into variable |
+| --- | --- |
+| `success` | `patient_doctor_success` |
+| `found` | `patient_doctor_found` |
+| `error` | `patient_doctor_error` |
+| `patientName` | `matched_patient_name` |
+| `doctorId` | `patient_doctor_id` |
+| `doctorName` | `patient_doctor_name` |
+
+Use the returned doctor only when `success=true`, `found=true`, and `error=""`. No matching past appointment returns `success=true`, `found=false`, `error=""`, and blank patient/doctor fields. If the latest appointment's doctor record cannot be resolved, the response is `success=false`, `found=false`, `error="doctor_not_found"`, with blank patient/doctor fields. Other validation errors also clear all name/ID fields. On HTTP failure, ignore previous values and follow the tool's failure message. Doctor names are returned as saved; no prefix is stored or added by this lookup.
+
+These are read-only history lookups. A previous doctor may no longer be active or offer that service. Validate routing/current availability before making a new booking, preserve any explicit doctor preference from the caller, and keep the existing appointment-status flow for cancellation/rescheduling. Neither lookup changes appointments, patient records, or the default doctor-selection flow. No migration is required.
 
 ## Final validation
 
