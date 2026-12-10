@@ -2,6 +2,7 @@ import { and, eq, sql as drizzleSql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import { AppError, type ApiErrorCode } from '@vaidya/shared';
+import { getLogger } from '@vaidya/logging';
 
 import type { Database } from '../client';
 import { slotConfigurationReady } from './slot-configuration-ready';
@@ -42,7 +43,30 @@ export class DatabaseService {
   }
 
   async checkConnection(): Promise<void> {
-    await this.db.execute(drizzleSql`SELECT 1`);
+    const startedAt = Date.now();
+    try {
+      await this.db.execute(drizzleSql`SELECT 1`);
+      const executionTime = Date.now() - startedAt;
+      const logger = getLogger('vaidhyaa-database');
+      const attributes = {
+        event: 'database.connection_check',
+        db_system: 'postgresql',
+        execution_time: executionTime,
+      };
+      if (executionTime >= 1_000) {
+        logger.warn('Database connection check was slow', attributes);
+      } else {
+        logger.debug('Database connection check completed', attributes);
+      }
+    } catch (error) {
+      getLogger('vaidhyaa-database').error('Database connection check failed', {
+        event: 'database.connection_check_failed',
+        db_system: 'postgresql',
+        execution_time: Date.now() - startedAt,
+        error,
+      });
+      throw error;
+    }
   }
 
   async withTransaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {

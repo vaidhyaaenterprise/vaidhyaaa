@@ -100,6 +100,7 @@ vi.mock('@/hooks/useActiveClinicId', () => ({
 vi.mock('@/lib/api/clinic-settings', () => ({
   fetchClinicSettings: vi.fn(),
   patchClinicSettings: vi.fn(),
+  subscribeClinicSettings: vi.fn(() => () => undefined),
 }));
 
 vi.mock('@/lib/api/clinic-subscription', () => ({
@@ -151,6 +152,25 @@ afterEach(() => {
 });
 
 describe('SettingsPageContent navigation safety', () => {
+  it('activates with no saved staff contact and sends only the agent change', async () => {
+    mockedFetchClinicSettings.mockResolvedValue({
+      ...clinicSettings(FIRST_CLINIC_ID),
+      agent_enabled: false,
+    });
+    render(<SettingsPageContent />);
+    await screen.findByText('Agent settings');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    expect(screen.queryByRole('textbox', { name: 'Staff contact number' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(mockedPatchClinicSettings).toHaveBeenCalledWith(FIRST_CLINIC_ID, {
+        agent_enabled: true,
+      }),
+    );
+    expect(await screen.findByText('Active')).toBeInTheDocument();
+  });
+
   it('loads required clinic settings first and caps optional request concurrency', async () => {
     const requiredSettings = deferred<ClinicSettingsResponse>();
     const subscription = deferred<Awaited<ReturnType<typeof fetchClinicSubscription>>>();
@@ -303,6 +323,116 @@ describe('SettingsPageContent navigation safety', () => {
       });
     });
     expect(await screen.findByText('English')).toBeInTheDocument();
+    expect(mockedPatchClinicSettings).not.toHaveBeenCalled();
+  });
+
+  it('waits for the toggle acknowledgement before saving a changed language', async () => {
+    mockedFetchClinicSettings.mockResolvedValue({
+      ...clinicSettings(FIRST_CLINIC_ID),
+      agent_enabled: false,
+    });
+    const toggle = deferred<ClinicSettingsResponse>();
+    mockedPatchClinicSettings.mockReturnValueOnce(toggle.promise);
+    render(<SettingsPageContent />);
+    await screen.findByText('Agent settings');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Agent language' }), {
+      target: { value: 'english' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockedPatchClinicSettings).toHaveBeenCalledWith(FIRST_CLINIC_ID, {
+      agent_enabled: true,
+    });
+    expect(mockedReplaceClinicLanguages).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    await act(async () => {
+      toggle.resolve(clinicSettings(FIRST_CLINIC_ID));
+      await toggle.promise;
+    });
+    await screen.findByText('English');
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(mockedReplaceClinicLanguages).toHaveBeenCalledOnce();
+  });
+
+  it('shows a failed deployment change while keeping the saved status and language', async () => {
+    mockedFetchClinicSettings.mockResolvedValue(clinicSettings(FIRST_CLINIC_ID));
+    mockedPatchClinicSettings.mockRejectedValueOnce(
+      new ApiRequestError({
+        code: 'PROVIDER_FAILURE',
+        message: 'The voice agent could not be paused. Please try again.',
+        details: {},
+      }),
+    );
+    render(<SettingsPageContent />);
+    await screen.findByText('Agent settings');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Agent language' }), {
+      target: { value: 'english' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The voice agent could not be paused.',
+    );
+    expect(mockedReplaceClinicLanguages).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: 'Enable voice agent' })).not.toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Agent language' })).toHaveValue('english');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Tanglish')).toBeInTheDocument();
+  });
+
+  it('preserves an acknowledged toggle when language saving fails and retries only the language', async () => {
+    mockedFetchClinicSettings.mockResolvedValue({
+      ...clinicSettings(FIRST_CLINIC_ID),
+      agent_enabled: false,
+    });
+    mockedReplaceClinicLanguages.mockRejectedValueOnce(
+      new Error('Language service is unavailable.'),
+    );
+    render(<SettingsPageContent />);
+    await screen.findByText('Agent settings');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Agent language' }), {
+      target: { value: 'english' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Agent settings were saved, but the language could not be updated.',
+    );
+    expect(mockedPatchClinicSettings).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('English');
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(mockedPatchClinicSettings).toHaveBeenCalledOnce();
+    expect(mockedReplaceClinicLanguages).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not continue a language mutation or apply an old toggle result after switching clinics', async () => {
+    mockedFetchClinicSettings.mockImplementation(async (clinicId) => clinicSettings(clinicId));
+    const toggle = deferred<ClinicSettingsResponse>();
+    mockedPatchClinicSettings.mockReturnValueOnce(toggle.promise);
+    const { rerender } = render(<SettingsPageContent />);
+    await screen.findByText('Agent settings');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable voice agent' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Agent language' }), {
+      target: { value: 'english' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    activeClinicId = SECOND_CLINIC_ID;
+    rerender(<SettingsPageContent />);
+    await screen.findByText('Agent settings');
+    await act(async () => {
+      toggle.resolve({ ...clinicSettings(FIRST_CLINIC_ID), agent_enabled: false });
+      await toggle.promise;
+    });
+    expect(mockedReplaceClinicLanguages).not.toHaveBeenCalled();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Tanglish')).toBeInTheDocument();
   });
 
   it('aborts optional reads and does not start queued work for the previous clinic', async () => {

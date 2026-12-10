@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { mapAppointmentRow } from '@/lib/api/appointment-mappers';
-import type { AppointmentApiRow } from '@/lib/api/appointments';
+import { mapAppointmentRow, mapActionRequestRow } from '@/lib/api/appointment-mappers';
+import type { AppointmentApiRow, AppointmentActionRequestApiRow } from '@/lib/api/appointments';
 
 function buildRow(appointmentStart: string): AppointmentApiRow {
   return {
@@ -38,5 +38,52 @@ describe('mapAppointmentRow', () => {
 
     expect(appointment.appointmentDate).toBe('2026-08-03');
     expect(appointment.appointmentTime).toBe('00:00');
+  });
+});
+
+describe('mapActionRequestRow', () => {
+  const request: AppointmentActionRequestApiRow = {
+    id: 'request-1',
+    appointment_id: 'appointment-1',
+    patient_name: 'Latha',
+    doctor_id: 'doctor-1',
+    doctor_name: 'Prem',
+    clinic_service_id: 'service-1',
+    service_name: 'Cardiology',
+    requested_date: '2026-12-08',
+    requested_time_preference: 'morning',
+    requested_new_slot_id: 'slot-2',
+    reason: null,
+    action_type: 'reschedule',
+    status: 'pending',
+  };
+
+  it('keeps the original booking and actual requested slot separate from a semantic preference', () => {
+    expect(
+      mapActionRequestRow({
+        ...request,
+        appointment_start: '2026-12-07 09:00:00',
+        appointment_end: '2026-12-07 09:30:00',
+        requested_appointment_start: '2026-12-08T10:30:00',
+        requested_appointment_end: '2026-12-08T11:00:00',
+      }),
+    ).toMatchObject({
+      originalDate: '2026-12-07',
+      originalTime: '09:00',
+      requestedSlotDate: '2026-12-08',
+      requestedSlotTime: '10:30',
+      requestedTime: 'morning',
+    });
+  });
+
+  it('does not invent slot times when the legacy response contains only preferences', () => {
+    expect(mapActionRequestRow(request)).toMatchObject({
+      originalDate: '',
+      originalTime: '',
+      requestedSlotDate: '',
+      requestedSlotTime: '',
+      requestedDate: '2026-12-08',
+      requestedTime: 'morning',
+    });
   });
 });

@@ -1,18 +1,44 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useRef } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
-import { clearDevAuthProfile } from '@/lib/dev-auth/storage';
+import { clearDevAuthProfile, getAuthSessionVersion } from '@/lib/dev-auth/storage';
+import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 
 export function DevAuthSwitcher() {
   const router = useRouter();
-  const { refresh } = useAuth();
+  const { refresh, clinicRole } = useAuth();
+  const loggingOut = useRef(false);
 
   async function logout() {
-    clearDevAuthProfile();
-    await refresh();
-    router.push('/login');
+    if (loggingOut.current) return;
+    loggingOut.current = true;
+    const sessionVersion = getAuthSessionVersion();
+    try {
+      if (clinicRole?.active && clinicRole.role === 'clinic_admin') {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 1500);
+        try {
+          await recordAdminPortalEvent(
+            clinicRole.clinic_id,
+            { event: 'portal_signed_out' },
+            controller.signal,
+          );
+        } catch {
+          // Sign-out stays available if activity tracking cannot be reached.
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      if (getAuthSessionVersion() !== sessionVersion) return;
+      clearDevAuthProfile();
+      await refresh();
+      router.push('/login');
+    } finally {
+      loggingOut.current = false;
+    }
   }
 
   return (

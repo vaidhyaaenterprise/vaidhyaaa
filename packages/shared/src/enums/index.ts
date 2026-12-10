@@ -12,8 +12,10 @@ export {
 
 export {
   APPOINTMENT_STATUSES,
+  EDITABLE_APPOINTMENT_STATUSES,
   appointmentStatusSchema,
   type AppointmentStatus,
+  type EditableAppointmentStatus,
 } from './appointment-statuses';
 
 export { API_ERROR_CODES, apiErrorCodeSchema, type ApiErrorCode } from './api-error-codes';

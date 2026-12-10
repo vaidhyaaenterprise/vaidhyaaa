@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { latestAppointmentActivities } from '@/lib/appointment-filters';
@@ -79,7 +81,9 @@ export function RescheduleCancelRequests({
           <div className="space-y-4">
             {Object.entries(groupedRequests).map(([doctorId, group]) => (
               <div key={doctorId} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <h5 className="mb-3 text-sm font-bold text-slate-700">{group.doctorName}</h5>
+                <h5 className="mb-3 text-sm font-bold text-slate-700">
+                  {formatDoctorName(group.doctorName)}
+                </h5>
                 <div className="space-y-3">
                   {group.requests.map((request) => (
                     <RequestCard
@@ -98,7 +102,9 @@ export function RescheduleCancelRequests({
         </section>
       ) : (
         <p className="mb-5 text-sm text-slate-500">
-          {dateLabel ? `No pending requests for appointments on ${dateLabel}.` : 'No pending requests'}
+          {dateLabel
+            ? `No pending requests for appointments on ${dateLabel}.`
+            : 'No pending requests'}
         </p>
       )}
 
@@ -170,7 +176,7 @@ function ActivityCard({
             <p className="mt-0.5 text-sm text-slate-600">{activity.patientPhone}</p>
           ) : null}
           <p className="mt-1 text-sm text-slate-700">
-            {activity.doctorName} · {activity.serviceName}
+            {formatDoctorName(activity.doctorName)} · {activity.serviceName}
           </p>
           {activity.reasonForVisit ? (
             <p className="mt-1 text-sm text-slate-600">{activity.reasonForVisit}</p>
@@ -223,9 +229,14 @@ function RequestCard({
   onCancelAppointment,
   onEditPatientName,
 }: RequestCardProps) {
+  const requestedDate = request.requestedSlotDate || request.requestedDate;
+  const requestedTime =
+    exactTimeInputValue(request.requestedSlotTime ?? '') ||
+    exactTimeInputValue(request.requestedTime);
+  const originalTime = exactTimeInputValue(request.originalTime ?? '');
   const [isRescheduling, setIsRescheduling] = useState(false);
-  const [newDate, setNewDate] = useState(request.requestedDate);
-  const [newTime, setNewTime] = useState(() => exactTimeInputValue(request.requestedTime));
+  const [newDate, setNewDate] = useState(requestedDate);
+  const [newTime, setNewTime] = useState(requestedTime);
   const [isSaving, setIsSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -255,7 +266,7 @@ function RequestCard({
 
   const handleApproveRequestedSlot = async () => {
     await runAction(() =>
-      onApproveReschedule(request.id, request.requestedDate, request.requestedTime),
+      onApproveReschedule(request.id, requestedDate, requestedTime || request.requestedTime),
     );
   };
 
@@ -270,8 +281,8 @@ function RequestCard({
   const closeRescheduleEditor = () => {
     if (!isSaving) {
       setIsRescheduling(false);
-      setNewDate(request.requestedDate);
-      setNewTime(exactTimeInputValue(request.requestedTime));
+      setNewDate(requestedDate);
+      setNewTime(requestedTime);
       setActionError(null);
     }
   };
@@ -285,7 +296,7 @@ function RequestCard({
             onSave={(patientName) => onEditPatientName(request.appointmentId, patientName)}
           />
           <p className="text-sm text-slate-600">
-            {request.doctorName} · {request.serviceName}
+            {formatDoctorName(request.doctorName)} · {request.serviceName}
           </p>
           <p className="mt-1 text-sm text-slate-700">{request.reason}</p>
         </div>
@@ -300,9 +311,40 @@ function RequestCard({
         </span>
       </div>
 
-      <p className="mb-3 text-xs text-red-600 font-semibold">
-        ⚠ Exceeds 1 hr threshold — reschedule only if the new slot is free, otherwise cancel.
-      </p>
+      {request.actionType === 'reschedule' && (
+        <dl className="mb-4 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <dt className="text-xs font-bold uppercase tracking-wide text-slate-500">
+              Previous slot
+            </dt>
+            <dd className="mt-1.5 text-sm font-semibold text-slate-800">
+              {request.originalDate
+                ? formatActivityDate(request.originalDate)
+                : 'Slot details unavailable'}
+            </dd>
+            {request.originalDate && (
+              <dd className="mt-0.5 text-sm text-slate-600">
+                {originalTime ? formatActivityTime(originalTime) : 'Time unavailable'}
+              </dd>
+            )}
+          </div>
+          <div className="rounded-xl border border-teal-200 bg-teal-50 p-3">
+            <dt className="text-xs font-bold uppercase tracking-wide text-teal-700">
+              Requested slot
+            </dt>
+            <dd className="mt-1.5 text-sm font-semibold text-slate-800">
+              {requestedDate ? formatActivityDate(requestedDate) : 'Date not specified'}
+            </dd>
+            <dd className="mt-0.5 text-sm text-slate-600">
+              {requestedTime
+                ? formatActivityTime(requestedTime)
+                : request.requestedTime
+                  ? `Time preference: ${request.requestedTime}`
+                  : 'Time not specified'}
+            </dd>
+          </div>
+        </dl>
+      )}
 
       {!isRescheduling ? (
         <div className="flex flex-wrap gap-2">

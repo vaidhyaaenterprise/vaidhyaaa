@@ -24,7 +24,7 @@ function jobsHarness() {
   });
   const generateSlots = vi.fn().mockResolvedValue([]);
   dependency(service, 'generation', { generateSlots });
-  dependency(service, 'logger', { error: vi.fn() });
+  dependency(service, 'logger', { error: vi.fn(), log: vi.fn() });
   return { service, values, set, where, generateSlots };
 }
 

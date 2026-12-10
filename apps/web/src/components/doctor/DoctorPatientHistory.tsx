@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EDITABLE_APPOINTMENT_STATUSES } from '@vaidya/shared';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -12,13 +13,19 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
 import { updateAppointmentStatus, type EditableAppointmentStatus } from '@/lib/api/appointments';
+import { formatDoctorName } from '@/lib/doctor-name';
+import type { PatientHistoryLookup } from '@/lib/patient-history-navigation';
 
-const STATUS_OPTIONS: Array<{ value: EditableAppointmentStatus; label: string }> = [
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'no_show', label: 'No show' },
-  { value: 'visited', label: 'Visited' },
-];
+const STATUS_LABELS: Record<EditableAppointmentStatus, string> = {
+  confirmed: 'Confirmed',
+  cancelled: 'Cancelled',
+  no_show: 'No show',
+  visited: 'Visited',
+};
+const STATUS_OPTIONS = EDITABLE_APPOINTMENT_STATUSES.map((value) => ({
+  value,
+  label: STATUS_LABELS[value],
+}));
 
 function appointmentIdForHistory(row: PatientHistoryItemApiRow): string | null {
   return row.kind === 'appointment' ? row.id : (row.appointment_request_id ?? null);
@@ -70,9 +77,17 @@ function latestVisitedAt(history: PatientHistoryItemApiRow[]): string | null {
   return latestVisit ? formatDateTime(latestVisit.at) : null;
 }
 
-export function DoctorPatientHistory() {
-  const { effectiveRole } = useAuth();
+export function DoctorPatientHistory({
+  initialLookup,
+}: {
+  initialLookup?: PatientHistoryLookup | undefined;
+} = {}) {
+  const { effectiveRole, clinicRole } = useAuth();
   const clinicId = useActiveClinicId();
+  const currentDoctorId =
+    effectiveRole === 'doctor' && clinicRole?.role === 'doctor' && clinicRole.active
+      ? clinicRole.doctor_id
+      : null;
   const [filter, setFilter] = useState<HistoryFilter>({ phone: '', name: '', age: '', date: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +102,11 @@ export function DoctorPatientHistory() {
   const [statusSuccess, setStatusSuccess] = useState<string | null>(null);
   const statusEditSequenceRef = useRef(0);
   const statusSaveRef = useRef<number | null>(null);
+  const lookupWasAppliedRef = useRef(false);
+  const hasInitialLookup = initialLookup !== undefined;
+  const initialPhone = initialLookup?.phone.trim() ?? '';
+  const initialAppointmentId = initialLookup?.appointmentId?.trim() || undefined;
+  const initialClinicId = initialLookup?.clinicId?.trim() || undefined;
 
   const resetStatusEditor = useCallback(() => {
     statusEditSequenceRef.current += 1;
@@ -113,13 +133,98 @@ export function DoctorPatientHistory() {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (editingRowKey) {
+          resetStatusEditor();
+          return;
+        }
         closeDetails();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedPatient, closeDetails]);
+  }, [selectedPatient, editingRowKey, closeDetails, resetStatusEditor]);
+
+  function canEditStatus(row: PatientHistoryItemApiRow): boolean {
+    if (!appointmentIdForHistory(row)) return false;
+    if (effectiveRole === 'admin') return true;
+    return (
+      effectiveRole === 'doctor' && Boolean(currentDoctorId && row.doctor_id === currentDoctorId)
+    );
+  }
+
+  const runSearch = useCallback(
+    async (searchFilter: HistoryFilter, autoOpen?: { appointmentId?: string | undefined }) => {
+      if (!clinicId) {
+        setError('Clinic context is missing. Please sign out and sign in again.');
+        return;
+      }
+
+      activeSearchControllerRef.current?.abort();
+      closeDetails();
+      const controller = new AbortController();
+      activeSearchControllerRef.current = controller;
+      setLoading(true);
+      setError(null);
+
+      try {
+        const ageInput = searchFilter.age.trim();
+        const age = ageInput ? Number.parseInt(ageInput, 10) : undefined;
+        if (ageInput && Number.isNaN(age)) {
+          setError('Age must be a valid integer.');
+          setPatients([]);
+          setHasSearched(true);
+          return;
+        }
+
+        const rows = await searchPatientHistory(
+          clinicId,
+          {
+            ...(searchFilter.phone.trim() ? { phone: searchFilter.phone.trim() } : {}),
+            ...(searchFilter.name.trim() ? { name: searchFilter.name.trim() } : {}),
+            ...(age !== undefined ? { age } : {}),
+            ...(searchFilter.date ? { date: searchFilter.date } : {}),
+          },
+          controller.signal,
+        );
+
+        if (controller.signal.aborted || activeSearchControllerRef.current !== controller) {
+          return;
+        }
+
+        setPatients(rows);
+        const matchingPatients = autoOpen
+          ? autoOpen.appointmentId
+            ? rows.filter((patient) =>
+                patient.history.some(
+                  (row) => appointmentIdForHistory(row) === autoOpen.appointmentId,
+                ),
+              )
+            : rows
+          : [];
+        setSelectedPatient(matchingPatients.length === 1 ? matchingPatients[0]! : null);
+        setHasSearched(true);
+      } catch (err) {
+        if (
+          isAbortError(err) ||
+          controller.signal.aborted ||
+          activeSearchControllerRef.current !== controller
+        ) {
+          return;
+        }
+        setPatients([]);
+        setSelectedPatient(null);
+        setHasSearched(true);
+        setError(err instanceof Error ? err.message : 'Unable to fetch patient history.');
+      } finally {
+        if (activeSearchControllerRef.current === controller) {
+          activeSearchControllerRef.current = null;
+          setLoading(false);
+        }
+      }
+    },
+    [clinicId, closeDetails],
+  );
 
   useEffect(() => {
     activeSearchControllerRef.current?.abort();
@@ -131,84 +236,51 @@ export function DoctorPatientHistory() {
     setSelectedPatient(null);
     resetStatusEditor();
 
+    const matchesClinic = !initialClinicId || initialClinicId === clinicId;
+    const initialFilter = {
+      phone: matchesClinic ? initialPhone : '',
+      name: '',
+      age: '',
+      date: '',
+    };
+    if (hasInitialLookup || lookupWasAppliedRef.current) {
+      setFilter(initialFilter);
+    }
+    lookupWasAppliedRef.current = hasInitialLookup;
+    if (
+      clinicId &&
+      matchesClinic &&
+      initialPhone &&
+      (effectiveRole === 'admin' || effectiveRole === 'doctor')
+    ) {
+      void runSearch(initialFilter, { appointmentId: initialAppointmentId });
+    }
+
     return () => {
       activeSearchControllerRef.current?.abort();
       activeSearchControllerRef.current = null;
       statusEditSequenceRef.current += 1;
       statusSaveRef.current = null;
     };
-  }, [clinicId, resetStatusEditor]);
-
-  useEffect(() => {
-    resetStatusEditor();
-  }, [effectiveRole, resetStatusEditor]);
+  }, [
+    clinicId,
+    currentDoctorId,
+    effectiveRole,
+    hasInitialLookup,
+    initialPhone,
+    initialAppointmentId,
+    initialClinicId,
+    resetStatusEditor,
+    runSearch,
+  ]);
 
   async function onSearch(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (!clinicId) {
-      setError('Clinic context is missing. Please sign out and sign in again.');
-      return;
-    }
-
-    activeSearchControllerRef.current?.abort();
-    closeDetails();
-    const controller = new AbortController();
-    activeSearchControllerRef.current = controller;
-    setLoading(true);
-    setError(null);
-
-    try {
-      const ageInput = filter.age.trim();
-      const age = ageInput ? Number.parseInt(ageInput, 10) : undefined;
-      if (ageInput && Number.isNaN(age)) {
-        setError('Age must be a valid integer.');
-        setPatients([]);
-        setHasSearched(true);
-        return;
-      }
-
-      const rows = await searchPatientHistory(
-        clinicId,
-        {
-          ...(filter.phone.trim() ? { phone: filter.phone.trim() } : {}),
-          ...(filter.name.trim() ? { name: filter.name.trim() } : {}),
-          ...(age !== undefined ? { age } : {}),
-          ...(filter.date ? { date: filter.date } : {}),
-        },
-        controller.signal,
-      );
-
-      if (controller.signal.aborted || activeSearchControllerRef.current !== controller) {
-        return;
-      }
-
-      setPatients(rows);
-      setSelectedPatient(null);
-      setHasSearched(true);
-    } catch (err) {
-      if (isAbortError(err) || controller.signal.aborted) {
-        return;
-      }
-      setPatients([]);
-      setSelectedPatient(null);
-      setHasSearched(true);
-      setError(err instanceof Error ? err.message : 'Unable to fetch patient history.');
-    } finally {
-      if (activeSearchControllerRef.current === controller) {
-        activeSearchControllerRef.current = null;
-        setLoading(false);
-      }
-    }
+    await runSearch(filter);
   }
 
   function startStatusEdit(row: PatientHistoryItemApiRow) {
-    if (
-      effectiveRole !== 'admin' ||
-      statusSaveRef.current !== null ||
-      !appointmentIdForHistory(row)
-    )
-      return;
+    if (!canEditStatus(row) || statusSaveRef.current !== null) return;
     resetStatusEditor();
     setEditingRowKey(`${row.kind}-${row.id}`);
     setDraftStatus(
@@ -218,7 +290,7 @@ export function DoctorPatientHistory() {
 
   async function saveStatus(row: PatientHistoryItemApiRow) {
     const appointmentId = appointmentIdForHistory(row);
-    if (effectiveRole !== 'admin' || !clinicId || !appointmentId || statusSaveRef.current !== null)
+    if (!canEditStatus(row) || !clinicId || !appointmentId || statusSaveRef.current !== null)
       return;
     const sequence = statusEditSequenceRef.current;
     statusSaveRef.current = sequence;
@@ -403,7 +475,7 @@ export function DoctorPatientHistory() {
 
       {selectedPatient ? (
         <div
-          className="fixed inset-0 z-20 grid place-items-center bg-slate-900/55 p-5"
+          className="fixed inset-0 z-20 grid place-items-center bg-slate-900/55 p-3 sm:p-5"
           role="dialog"
           aria-modal="true"
           onClick={(event) => {
@@ -457,7 +529,7 @@ export function DoctorPatientHistory() {
                 <p className="text-sm text-slate-500">No appointments or visits recorded yet.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse">
+                  <table className="min-w-[1040px] w-full border-collapse">
                     <thead>
                       <tr>
                         <th className="border-b border-slate-100 px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
@@ -481,14 +553,14 @@ export function DoctorPatientHistory() {
                         <th className="border-b border-slate-100 px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
                           Examination
                         </th>
-                        <th className="border-b border-slate-100 px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                        <th className="sticky right-0 z-10 border-b border-slate-100 bg-white px-2 py-2 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400 shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.35)]">
                           Status
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {selectedPatient.history.map((row) => (
-                        <tr key={`${row.kind}-${row.id}`} className="even:bg-slate-50">
+                        <tr key={`${row.kind}-${row.id}`} className="group even:bg-slate-50">
                           <td className="px-2 py-2 text-sm text-slate-700">
                             {formatDateTime(row.at)}
                           </td>
@@ -498,7 +570,9 @@ export function DoctorPatientHistory() {
                           <td className="px-2 py-2 text-sm font-semibold text-slate-900">
                             {row.kind === 'visit' ? 'Visit' : 'Appointment'}
                           </td>
-                          <td className="px-2 py-2 text-sm text-slate-700">{row.doctor_name}</td>
+                          <td className="px-2 py-2 text-sm text-slate-700">
+                            {formatDoctorName(row.doctor_name)}
+                          </td>
                           <td className="px-2 py-2 text-sm text-slate-700">
                             {row.clinic_service_name}
                           </td>
@@ -529,11 +603,11 @@ export function DoctorPatientHistory() {
                               </span>
                             )}
                           </td>
-                          <td className="px-2 py-2 text-sm text-slate-700">
-                            {effectiveRole === 'admin' &&
-                            editingRowKey === `${row.kind}-${row.id}` ? (
+                          <td className="sticky right-0 bg-white px-2 py-2 text-sm text-slate-700 shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.35)] group-even:bg-slate-50">
+                            {canEditStatus(row) && editingRowKey === `${row.kind}-${row.id}` ? (
                               <div className="min-w-[160px] space-y-2">
                                 <select
+                                  autoFocus
                                   aria-label={`Appointment status for ${formatDateTime(row.at)}`}
                                   value={draftStatus}
                                   disabled={savingStatus}
@@ -552,7 +626,7 @@ export function DoctorPatientHistory() {
                                   <button
                                     type="button"
                                     aria-label="Save appointment status"
-                                    disabled={savingStatus}
+                                    disabled={savingStatus || draftStatus === row.status}
                                     onClick={() => void saveStatus(row)}
                                     className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
                                   >
@@ -572,7 +646,7 @@ export function DoctorPatientHistory() {
                             ) : (
                               <div className="flex min-w-[120px] items-center justify-between gap-3">
                                 <span>{statusLabel(row.status ?? 'visited')}</span>
-                                {effectiveRole === 'admin' && appointmentIdForHistory(row) ? (
+                                {canEditStatus(row) ? (
                                   <button
                                     type="button"
                                     aria-label={`Edit appointment status for ${formatDateTime(row.at)}`}

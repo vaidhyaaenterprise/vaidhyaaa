@@ -35,6 +35,8 @@ const semanticTimeRescheduleRequest: AppointmentActionRequest = {
   requestedDate: '2026-09-26',
   requestedTime: 'morning',
   requestedNewSlotId: 'slot-morning',
+  originalDate: '2026-09-25',
+  originalTime: '10:00',
 };
 
 const activity: AppointmentActivity = {
@@ -130,6 +132,8 @@ describe('RescheduleCancelRequests', () => {
 
     expect(screen.getByRole('button', { name: 'Approve cancellation' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reschedule' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Previous slot')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Exceeds 1 hr threshold/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reject request' }));
     await waitFor(() => expect(onRejectRequest).toHaveBeenCalledWith('request-1'));
@@ -170,6 +174,13 @@ describe('RescheduleCancelRequests', () => {
       />,
     );
 
+    expect(screen.getByText('Previous slot')).toBeInTheDocument();
+    expect(screen.getByText('25/09/2026')).toBeInTheDocument();
+    expect(screen.getByText('10:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Requested slot')).toBeInTheDocument();
+    expect(screen.getByText('26/09/2026')).toBeInTheDocument();
+    expect(screen.getByText('Time preference: morning')).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: 'Choose another slot' }));
     expect(screen.getByLabelText('New time')).toHaveValue('');
     expect(screen.getByText('Requested preference: morning')).toBeInTheDocument();
@@ -185,5 +196,85 @@ describe('RescheduleCancelRequests', () => {
         'morning',
       ),
     );
+  });
+
+  it('shows the exact held slot across days and uses it for editing and approval', async () => {
+    const onApproveReschedule = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RescheduleCancelRequests
+        requests={[
+          {
+            ...semanticTimeRescheduleRequest,
+            originalDate: '2026-12-07',
+            originalTime: '09:00:00',
+            requestedDate: '2026-12-09',
+            requestedSlotDate: '2026-12-08',
+            requestedSlotTime: '12:15:00',
+          },
+        ]}
+        activities={[]}
+        onApproveReschedule={onApproveReschedule}
+        onRejectRequest={vi.fn()}
+        onCancelAppointment={vi.fn()}
+        onEditPatientName={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('07/12/2026')).toBeInTheDocument();
+    expect(screen.getByText('9:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('08/12/2026')).toBeInTheDocument();
+    expect(screen.getByText('12:15 PM')).toBeInTheDocument();
+    expect(screen.queryByText('09/12/2026')).not.toBeInTheDocument();
+    expect(screen.queryByText('Time preference: morning')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Exceeds 1 hr threshold/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose another slot' }));
+    expect(screen.getByLabelText('New date')).toHaveValue('2026-12-08');
+    expect(screen.getByLabelText('New time')).toHaveValue('12:15');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve requested slot' }));
+    await waitFor(() =>
+      expect(onApproveReschedule).toHaveBeenCalledWith(
+        'request-reschedule-1',
+        '2026-12-08',
+        '12:15',
+      ),
+    );
+  });
+
+  it('keeps missing original details explicit and does not invent an exact time from a preference', () => {
+    render(
+      <RescheduleCancelRequests
+        requests={[
+          { ...semanticTimeRescheduleRequest, originalDate: '', originalTime: '' },
+        ]}
+        activities={[]}
+        onApproveReschedule={vi.fn()}
+        onRejectRequest={vi.fn()}
+        onCancelAppointment={vi.fn()}
+        onEditPatientName={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Slot details unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Time preference: morning')).toBeInTheDocument();
+    expect(screen.queryByText('12:00 AM')).not.toBeInTheDocument();
+  });
+
+  it('retains both slot details and actionable controls when rejecting fails', async () => {
+    const onRejectRequest = vi.fn().mockRejectedValue(new Error('Request could not be rejected.'));
+    render(
+      <RescheduleCancelRequests
+        requests={[semanticTimeRescheduleRequest]}
+        activities={[]}
+        onApproveReschedule={vi.fn()}
+        onRejectRequest={onRejectRequest}
+        onCancelAppointment={vi.fn()}
+        onEditPatientName={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reject request' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Request could not be rejected.');
+    expect(screen.getByText('25/09/2026')).toBeInTheDocument();
+    expect(screen.getByText('26/09/2026')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reject request' })).toBeEnabled();
   });
 });

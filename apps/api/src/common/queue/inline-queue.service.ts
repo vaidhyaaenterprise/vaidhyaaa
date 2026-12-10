@@ -2,15 +2,12 @@ import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
 
-import {
-  type EnqueueJobInput,
-  type QueueService,
-  validateJobPayload,
-} from '@vaidya/shared';
+import { type EnqueueJobInput, type QueueService, validateJobPayload } from '@vaidya/shared';
 
 import { AppLogger } from '../logger/logger.service';
 
 import { JobExecutorService } from '../jobs/job-executor.service';
+import { scheduleBackgroundWork } from '../jobs/background-work';
 
 @Injectable()
 export class InlineQueueService implements QueueService {
@@ -35,8 +32,8 @@ export class InlineQueueService implements QueueService {
       'InlineQueueService',
     );
 
-    setImmediate(() => {
-      void this.executor
+    scheduleBackgroundWork(() =>
+      this.executor
         .runValidatedJob(job.jobType, job.queue, job.payload, {
           jobId,
           ...(job.correlationId ? { correlationId: job.correlationId } : {}),
@@ -55,8 +52,8 @@ export class InlineQueueService implements QueueService {
             undefined,
             'InlineQueueService',
           );
-        });
-    });
+        }),
+    );
 
     return jobId;
   }
@@ -83,30 +80,32 @@ export class InlineQueueService implements QueueService {
       'InlineQueueService',
     );
 
-    setImmediate(() => {
-      for (const { job, jobId } of preparedJobs) {
-        void this.executor
-          .runValidatedJob(job.jobType, job.queue, job.payload, {
-            jobId,
-            ...(job.correlationId ? { correlationId: job.correlationId } : {}),
-            ...(job.clinicId ? { clinicId: job.clinicId } : {}),
-          })
-          .catch((error: unknown) => {
-            const message = error instanceof Error ? error.message : String(error);
-            this.logger.error(
-              JSON.stringify({
-                event: 'inline_job_terminal_failure',
-                job_id: jobId,
-                job_type: job.jobType,
-                queue: job.queue,
-                error: message,
-              }),
-              undefined,
-              'InlineQueueService',
-            );
-          });
-      }
-    });
+    scheduleBackgroundWork(() =>
+      Promise.all(
+        preparedJobs.map(({ job, jobId }) =>
+          this.executor
+            .runValidatedJob(job.jobType, job.queue, job.payload, {
+              jobId,
+              ...(job.correlationId ? { correlationId: job.correlationId } : {}),
+              ...(job.clinicId ? { clinicId: job.clinicId } : {}),
+            })
+            .catch((error: unknown) => {
+              const message = error instanceof Error ? error.message : String(error);
+              this.logger.error(
+                JSON.stringify({
+                  event: 'inline_job_terminal_failure',
+                  job_id: jobId,
+                  job_type: job.jobType,
+                  queue: job.queue,
+                  error: message,
+                }),
+                undefined,
+                'InlineQueueService',
+              );
+            }),
+        ),
+      ),
+    );
 
     return preparedJobs.map(({ jobId }) => jobId);
   }

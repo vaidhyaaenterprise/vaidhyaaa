@@ -83,8 +83,8 @@ export class SlotsRepository {
       .where(and(...conditions));
   }
 
-  findClinicTimezone(clinicId: string) {
-    return this.db
+  findClinicTimezone(clinicId: string, db: Database = this.db) {
+    return db
       .select({ timezone: clinics.timezone })
       .from(clinics)
       .where(eq(clinics.id, clinicId))

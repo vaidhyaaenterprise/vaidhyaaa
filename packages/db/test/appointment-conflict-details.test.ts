@@ -55,13 +55,21 @@ describe('appointment conflict detail queries', () => {
     expect(query.params).toContain(DOCTOR_ID);
   });
 
-  it('limits completed activity by cancellation date and the latest rescheduled appointment date', () => {
+  it('includes patient-call and doctor changes with the existing date retention and tenant guards', () => {
     const query = repository.listClinicAdminAppointmentActivities(CLINIC_ID).toSQL();
     const normalizedSql = query.sql.toLowerCase();
 
     expect(normalizedSql).toContain('"appointment_events"."created_at" at time zone');
     expect(normalizedSql).toContain('"appointment_requests"."appointment_start"::date');
     expect(normalizedSql).toContain('::date - 3');
+    expect(normalizedSql).not.toContain('"actor_type"');
+    expect(normalizedSql).toContain(
+      '"appointment_requests"."clinic_id" = "appointment_events"."clinic_id"',
+    );
+    expect(normalizedSql).toContain('"doctors"."clinic_id" = "appointment_events"."clinic_id"');
+    expect(normalizedSql).toContain(
+      '"clinic_services"."clinic_id" = "appointment_events"."clinic_id"',
+    );
     expect(query.params).toContain('appointment.cancelled');
     expect(query.params).toContain('appointment.rescheduled');
     expect(query.params).toContain(CLINIC_ID);
@@ -78,7 +86,7 @@ describe('appointment conflict detail queries', () => {
       normalizedSql.indexOf('"latest_appointment_changes" on'),
     );
     expect(latestSelection).toContain('"appointment_events"."clinic_id" =');
-    expect(latestSelection).toContain('"appointment_events"."actor_type" =');
+    expect(latestSelection).not.toContain('"actor_type"');
     expect(latestSelection).toContain(
       'order by "appointment_events"."appointment_request_id", "appointment_events"."created_at" desc, "appointment_events"."id" desc',
     );

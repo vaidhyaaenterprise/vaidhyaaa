@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DoctorManagement } from '@/components/pages/clinic-setup/DoctorManagement';
@@ -14,6 +14,7 @@ import {
   patchDoctorService,
   patchService,
 } from '@/lib/api/clinic-clinical';
+import { CLINIC_DOCTOR_DETAILS_UPDATED_EVENT } from './clinicSetupEvents';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
 const DOCTOR_ID = '00000000-0000-0000-0000-000000000201';
@@ -66,6 +67,14 @@ const predefinedLabels = [
   'Neurology Consultation',
   'Gastroenterology Consultation',
 ];
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 beforeEach(() => {
   mockedFetchDoctors.mockReset().mockResolvedValue([
@@ -142,6 +151,54 @@ afterEach(() => {
 });
 
 describe('DoctorManagement predefined services', () => {
+  it('opens one focused blank doctor draft for an onboarding add request', async () => {
+    mockedFetchDoctors.mockReset().mockResolvedValue([]);
+    mockedFetchServices.mockReset().mockResolvedValue([]);
+    mockedFetchDoctorServices.mockReset().mockResolvedValue([]);
+
+    const { rerender } = render(<DoctorManagement addDoctorRequest={1} />);
+
+    const doctorName = await screen.findByRole('textbox', { name: 'Doctor name' });
+    expect(doctorName).toHaveFocus();
+    expect(screen.getAllByTestId('doctor-editor-row')).toHaveLength(1);
+
+    rerender(<DoctorManagement addDoctorRequest={1} />);
+    expect(screen.getAllByTestId('doctor-editor-row')).toHaveLength(1);
+
+    rerender(<DoctorManagement addDoctorRequest={2} />);
+    await waitFor(() => expect(doctorName).toHaveFocus());
+    expect(screen.getAllByTestId('doctor-editor-row')).toHaveLength(1);
+  });
+
+  it('formats raw names for display without changing saved names, and explains the name input', async () => {
+    mockedFetchDoctors.mockResolvedValue([
+      { id: DOCTOR_ID, name: 'Merp', qualification: 'MD', user_id: null, active: true },
+    ]);
+    render(<DoctorManagement />);
+    expect(await screen.findByText('Dr. Merp')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('textbox', { name: 'Doctor name' })).toHaveValue('Merp');
+    expect(
+      screen.getByText('Enter the name without the Dr. prefix. It is added automatically.'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument());
+    expect(mockedPatchDoctor).not.toHaveBeenCalled();
+  });
+
+  it('rejects a prefix without a doctor name before sending any changes', async () => {
+    render(<DoctorManagement />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Doctor name' }), {
+      target: { value: 'Dr.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Doctor name cannot be empty.')).toBeInTheDocument();
+    expect(mockedPatchDoctor).not.toHaveBeenCalled();
+    expect(mockedCreateDoctor).not.toHaveBeenCalled();
+    expect(mockedCreateDoctorService).not.toHaveBeenCalled();
+  });
+
   it('keeps a cleared fee blank, validates it, and saves a fresh numeric fee', async () => {
     render(<DoctorManagement />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
@@ -149,14 +206,20 @@ describe('DoctorManagement predefined services', () => {
     fireEvent.change(fee, { target: { value: '' } });
     expect(fee).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter a valid consultation fee for Dr. Merp.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Enter a valid consultation fee for Dr. Merp.'),
+    ).toBeInTheDocument();
     expect(mockedPatchDoctorService).not.toHaveBeenCalled();
     expect(mockedPatchService).not.toHaveBeenCalled();
     fireEvent.change(fee, { target: { value: '750' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(mockedPatchDoctorService).toHaveBeenCalledWith(
-      CLINIC_ID, MAPPING_ID, expect.objectContaining({ consultation_fee_amount: 750 }),
-    ));
+    await waitFor(() =>
+      expect(mockedPatchDoctorService).toHaveBeenCalledWith(
+        CLINIC_ID,
+        MAPPING_ID,
+        expect.objectContaining({ consultation_fee_amount: 750 }),
+      ),
+    );
   });
 
   it('uses the full setup-grid width while the doctor editor is open', async () => {
@@ -177,6 +240,184 @@ describe('DoctorManagement predefined services', () => {
     expect(screen.getByText('Service: General Consultation')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Services' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '+ Add service' })).not.toBeInTheDocument();
+  });
+
+  it('presents appointment availability as a named switch with a visible state', async () => {
+    render(<DoctorManagement />);
+
+    const availability = await screen.findByRole('switch', {
+      name: 'Disable appointments for Dr. Merp',
+    });
+    expect(availability).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByText('Accept appointments')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Consultation fee')).toBeInTheDocument();
+
+    const row = screen.getByText('Dr. Merp').closest('.doctor-summary-row');
+    expect(row).not.toBeNull();
+    expect(row).toHaveClass('grid', 'items-center');
+    expect(row?.querySelector('.doctor-summary-details')).toHaveClass('min-w-0');
+    expect(row?.querySelector('.doctor-summary-actions')).toHaveClass('grid', 'min-w-0');
+  });
+
+  it('prevents duplicate availability updates and refreshes the paused state without a card loader', async () => {
+    const update = deferred<Awaited<ReturnType<typeof patchDoctorService>>>();
+    mockedPatchDoctorService.mockReset().mockReturnValueOnce(update.promise);
+    mockedFetchServices
+      .mockReset()
+      .mockResolvedValueOnce([
+        {
+          id: GENERAL_SERVICE_ID,
+          service_key: 'general_consultation',
+          service_name: 'General Consultation',
+          active: true,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: GENERAL_SERVICE_ID,
+          service_key: 'general_consultation',
+          service_name: 'General Consultation',
+          active: false,
+        },
+      ]);
+    mockedFetchDoctorServices
+      .mockReset()
+      .mockResolvedValueOnce([
+        {
+          id: MAPPING_ID,
+          doctor_id: DOCTOR_ID,
+          clinic_service_id: GENERAL_SERVICE_ID,
+          consultation_fee_amount: '500.00',
+          active: true,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: MAPPING_ID,
+          doctor_id: DOCTOR_ID,
+          clinic_service_id: GENERAL_SERVICE_ID,
+          consultation_fee_amount: '500.00',
+          active: false,
+        },
+      ]);
+    const onUpdated = vi.fn();
+    window.addEventListener(CLINIC_DOCTOR_DETAILS_UPDATED_EVENT, onUpdated);
+
+    render(<DoctorManagement />);
+    const availability = await screen.findByRole('switch', {
+      name: 'Disable appointments for Dr. Merp',
+    });
+    fireEvent.click(availability);
+    fireEvent.click(availability);
+
+    expect(mockedPatchDoctorService).toHaveBeenCalledTimes(1);
+    expect(mockedPatchDoctorService).toHaveBeenCalledWith(CLINIC_ID, MAPPING_ID, {
+      active: false,
+    });
+    expect(availability).toBeDisabled();
+    expect(availability).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('Disabling…')).toBeInTheDocument();
+    expect(screen.getByText('Dr. Merp')).toBeInTheDocument();
+    expect(screen.queryByText('Loading doctors and services')).not.toBeInTheDocument();
+
+    await act(async () => {
+      update.resolve({
+        id: MAPPING_ID,
+        doctor_id: DOCTOR_ID,
+        clinic_service_id: GENERAL_SERVICE_ID,
+        consultation_fee_amount: '500.00',
+        active: false,
+      });
+      await update.promise;
+    });
+
+    const resumed = await screen.findByRole('switch', {
+      name: 'Enable appointments for Dr. Merp',
+    });
+    expect(resumed).toHaveAttribute('aria-checked', 'false');
+    expect(resumed).not.toBeDisabled();
+    expect(screen.getByText('Disabled')).toBeInTheDocument();
+    expect(mockedPatchService).toHaveBeenCalledWith(CLINIC_ID, GENERAL_SERVICE_ID, {
+      active: false,
+    });
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+    window.removeEventListener(CLINIC_DOCTOR_DETAILS_UPDATED_EVENT, onUpdated);
+  });
+
+  it('resumes appointment availability and reactivates the clinic service', async () => {
+    mockedFetchServices
+      .mockReset()
+      .mockResolvedValueOnce([
+        {
+          id: GENERAL_SERVICE_ID,
+          service_key: 'general_consultation',
+          service_name: 'General Consultation',
+          active: false,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: GENERAL_SERVICE_ID,
+          service_key: 'general_consultation',
+          service_name: 'General Consultation',
+          active: true,
+        },
+      ]);
+    mockedFetchDoctorServices
+      .mockReset()
+      .mockResolvedValueOnce([
+        {
+          id: MAPPING_ID,
+          doctor_id: DOCTOR_ID,
+          clinic_service_id: GENERAL_SERVICE_ID,
+          consultation_fee_amount: '500.00',
+          active: false,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: MAPPING_ID,
+          doctor_id: DOCTOR_ID,
+          clinic_service_id: GENERAL_SERVICE_ID,
+          consultation_fee_amount: '500.00',
+          active: true,
+        },
+      ]);
+
+    render(<DoctorManagement />);
+    fireEvent.click(
+      await screen.findByRole('switch', { name: 'Enable appointments for Dr. Merp' }),
+    );
+
+    await waitFor(() => {
+      expect(mockedPatchDoctorService).toHaveBeenCalledWith(CLINIC_ID, MAPPING_ID, {
+        active: true,
+      });
+      expect(mockedPatchService).toHaveBeenCalledWith(CLINIC_ID, GENERAL_SERVICE_ID, {
+        active: true,
+      });
+    });
+    expect(
+      await screen.findByRole('switch', { name: 'Disable appointments for Dr. Merp' }),
+    ).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('keeps the previous availability state and shows an inline error when the update fails', async () => {
+    mockedPatchDoctorService.mockReset().mockRejectedValueOnce(new Error('Private provider error'));
+
+    render(<DoctorManagement />);
+    const availability = await screen.findByRole('switch', {
+      name: 'Disable appointments for Dr. Merp',
+    });
+    fireEvent.click(availability);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not update appointment availability. Please try again.',
+    );
+    expect(availability).toHaveAttribute('aria-checked', 'true');
+    expect(availability).not.toBeDisabled();
+    expect(mockedPatchService).not.toHaveBeenCalled();
   });
 
   it('offers exactly the predefined readable values in the doctor service dropdown', async () => {
@@ -205,7 +446,7 @@ describe('DoctorManagement predefined services', () => {
 
     await waitFor(() => {
       expect(mockedPatchDoctor).toHaveBeenCalledWith(CLINIC_ID, DOCTOR_ID, {
-        name: 'Dr. Merp',
+        name: 'Merp',
         qualification: 'DM',
       });
     });
@@ -236,6 +477,7 @@ describe('DoctorManagement predefined services', () => {
         active: true,
       });
     });
+    expect(mockedCreateDoctor).toHaveBeenCalledWith(CLINIC_ID, { name: 'New' });
     expect(mockedCreateDoctorService).toHaveBeenCalledWith(CLINIC_ID, {
       doctor_id: '00000000-0000-0000-0000-000000000202',
       clinic_service_id: DERMATOLOGY_SERVICE_ID,

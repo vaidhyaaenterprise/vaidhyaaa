@@ -74,16 +74,15 @@ function createHarness(input?: {
       callback: (slot: typeof targetSlot, transaction: typeof tx) => Promise<unknown>,
     ) => callback(targetSlot, tx),
   );
-  const notifyPatientAppointmentRescheduled = vi.fn().mockResolvedValue(undefined);
+  const changed = vi.fn().mockResolvedValue(undefined);
+  const kick = vi.fn();
   const service = Object.create(
     AppointmentLifecycleService.prototype,
   ) as AppointmentLifecycleService;
 
   installPrivateDependency(service, 'repos', { appointmentLifecycle, slots });
   installPrivateDependency(service, 'dbService', { withSlotForUpdate });
-  installPrivateDependency(service, 'notificationOutbox', {
-    notifyPatientAppointmentRescheduled,
-  });
+  installPrivateDependency(service, 'whatsapp', { changed, kick });
 
   return {
     service,
@@ -94,11 +93,43 @@ function createHarness(input?: {
     appointmentLifecycle,
     slots,
     withSlotForUpdate,
-    notifyPatientAppointmentRescheduled,
+    changed,
+    kick,
   };
 }
 
 describe('AppointmentLifecycleService reschedule capacity', () => {
+  it('does not notify when the caller saves the already selected slot', async () => {
+    const harness = createHarness({ targetSlot: createTargetSlot({ id: 'slot-old' }) });
+    await harness.service.rescheduleAppointmentTime({
+      clinicId: 'clinic-1',
+      appointmentId: 'appointment-1',
+      newSlotId: 'slot-old',
+    });
+    expect(harness.changed).not.toHaveBeenCalled();
+    expect(harness.kick).not.toHaveBeenCalled();
+    expect(harness.appointmentLifecycle.insertAppointmentEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch when the durable reschedule notification fails to persist', async () => {
+    const harness = createHarness();
+    harness.changed.mockRejectedValueOnce(new Error('Outbox unavailable'));
+    await expect(
+      harness.service.rescheduleAppointmentTime({
+        clinicId: 'clinic-1',
+        appointmentId: 'appointment-1',
+        newSlotId: 'slot-new',
+        reason: 'Another commitment',
+      }),
+    ).rejects.toThrow('Outbox unavailable');
+    expect(harness.changed).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'reschedule', {
+      tx: harness.tx,
+      previousStart: harness.appointment.appointmentStart,
+      reason: 'Another commitment',
+    });
+    expect(harness.kick).not.toHaveBeenCalled();
+  });
+
   it('rejects a full target slot without moving the appointment', async () => {
     const harness = createHarness({
       slotLoad: { activeAppointments: 1, activeHolds: 0 },
@@ -113,13 +144,14 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
       }),
     ).rejects.toMatchObject({
       code: 'SLOT_FULL',
-      message: 'Slot is full for that time.',
+      message: 'No slots are available at that time. Please choose another time.',
     });
 
     expect(harness.slots.updateAppointmentSlotAndTime).not.toHaveBeenCalled();
     expect(harness.slots.updateHoldStatus).not.toHaveBeenCalled();
     expect(harness.appointmentLifecycle.insertAppointmentEvent).not.toHaveBeenCalled();
-    expect(harness.notifyPatientAppointmentRescheduled).not.toHaveBeenCalled();
+    expect(harness.changed).not.toHaveBeenCalled();
+    expect(harness.kick).not.toHaveBeenCalled();
   });
 
   it('atomically moves the appointment and releases its old active hold association', async () => {
@@ -176,13 +208,11 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
       }),
       harness.tx,
     );
-    expect(harness.notifyPatientAppointmentRescheduled).toHaveBeenCalledWith(
-      expect.objectContaining({
-        clinicId: 'clinic-1',
-        appointmentId: 'appointment-1',
-        patientPhone: '9876543210',
-      }),
-    );
+    expect(harness.changed).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'reschedule', {
+      tx: harness.tx,
+      previousStart: harness.appointment.appointmentStart,
+    });
+    expect(harness.kick).toHaveBeenCalledOnce();
   });
 
   it('does not count its own reservation hold and converts that hold after the move', async () => {

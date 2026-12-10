@@ -88,7 +88,7 @@ describe('slot job status SQL contract', () => {
         },
       } as never,
       { generateSlots } as never,
-      { error: vi.fn() } as never,
+      { error: vi.fn(), log: vi.fn() } as never,
     );
     expect(await service.drain(candidate.clinicId)).toBe(1);
     expect(statuses).toEqual(['processing', 'completed']);

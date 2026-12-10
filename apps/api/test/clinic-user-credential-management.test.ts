@@ -75,23 +75,39 @@ describe('clinic user credential management', () => {
         doctor_id: SEED.DOCTOR_KUMAR_ID,
         login_name: '  Dr Kumar  ',
         password: 'initialPass12',
+        phone: '9876543210',
       },
     });
 
     expect(response.statusCode).toBe(201);
     const data = apiSuccessBodySchema.parse(response.json()).data as {
-      user: { id: string; name: string; username: string };
+      user: { id: string; name: string; phone: string | null; username: string };
+      notification_phone: string;
       membership: { id: string };
     };
     expect(data.user.name).toBe('Dr. Kumar');
+    expect(data.user.phone).toBeNull();
+    expect(data.notification_phone).toBe('9876543210');
     expect(data.user.username).toBe('dr.kumar.1000');
     doctorUserId = data.user.id;
     doctorMembershipId = data.membership.id;
 
-    const [doctor] = await sql<{ user_id: string | null }[]>`
-      SELECT user_id FROM doctors WHERE id = ${SEED.DOCTOR_KUMAR_ID}::uuid
+    const [doctor] = await sql<
+      { user_id: string | null; auth_phone: string | null; notification_phone: string | null }[]
+    >`
+      SELECT doctor.user_id, app_user.phone AS auth_phone,
+        membership.notification_phone
+      FROM doctors AS doctor
+      JOIN users AS app_user ON app_user.id = doctor.user_id
+      JOIN clinic_users AS membership
+        ON membership.clinic_id = doctor.clinic_id
+       AND membership.user_id = app_user.id
+       AND membership.doctor_id = doctor.id
+      WHERE doctor.id = ${SEED.DOCTOR_KUMAR_ID}::uuid
     `;
     expect(doctor?.user_id).toBe(doctorUserId);
+    expect(doctor?.auth_phone).toBeNull();
+    expect(doctor?.notification_phone).toBe('9876543210');
   });
 
   it('returns a clear conflict for case-equivalent usernames and duplicate doctor links', async () => {
@@ -125,6 +141,7 @@ describe('clinic user credential management', () => {
         doctor_id: SEED.DOCTOR_KUMAR_ID,
         login_name: 'kumar.second',
         password: 'anotherPass12',
+        phone: '9876543210',
       },
     });
     expect(duplicateDoctor.statusCode).toBe(409);
@@ -145,15 +162,26 @@ describe('clinic user credential management', () => {
       payload: {
         login_name: 'Kumar Ortho',
         password: 'updatedPass12',
+        phone: '9876543211',
       },
     });
 
     expect(response.statusCode).toBe(200);
     const data = apiSuccessBodySchema.parse(response.json()).data as {
-      user: { name: string; username: string };
+      user: { name: string; phone: string | null; username: string };
+      notification_phone: string;
     };
     expect(data.user.name).toBe('Dr. Kumar');
+    expect(data.user.phone).toBeNull();
+    expect(data.notification_phone).toBe('9876543211');
     expect(data.user.username).toBe('kumar.ortho.1000');
+
+    const [membership] = await sql<{ notification_phone: string | null }[]>`
+      SELECT notification_phone
+      FROM clinic_users
+      WHERE id = ${doctorMembershipId}::uuid
+    `;
+    expect(membership?.notification_phone).toBe('9876543211');
 
     const oldLogin = await app.inject({
       method: 'POST',
@@ -289,6 +317,7 @@ describe('clinic user credential management', () => {
         doctor_id: SEED.DOCTOR_KUMAR_ID,
         login_name: 'Kumar Ortho',
         password: 'replacementPass12',
+        phone: '9876543210',
       },
     });
 

@@ -163,6 +163,14 @@ export const apiEnvSchema = z
     LLM_SERVICE_ROUTER_MEMORY_CACHE_TTL_SEC: z.coerce.number().int().nonnegative().default(3600),
     LLM_LOG_RAW: z.preprocess((value) => value === 'true' || value === '1', z.boolean()),
     SARVAM_API_KEY: z.string().optional(),
+    // Workspace authoring credentials are separate from the model API key above.
+    // Optional at startup; deployment operations validate the complete configuration.
+    sarvam_org_id: z.string().optional(),
+    sarvam_workspace_id: z.string().optional(),
+    sarvam_api_key: z.string().optional(),
+    sarvam_app_id: z.string().optional(),
+    sarvam_app_version: z.string().optional(),
+    sarvam_connection_id: z.string().optional(),
     SARVAM_AUTH_MODE: z.enum(['subscription', 'bearer', 'api_key', 'auto']).default('auto'),
     STT_PROVIDER: providerSchema.default('mock'),
     TTS_PROVIDER: providerSchema.default('mock'),
@@ -197,15 +205,88 @@ export const apiEnvSchema = z
     NVIDIA_API_KEY: z.string().optional(),
     NVIDIA_API_BASE_URL: z.string().url().optional(),
     CORS_ORIGINS: z.string().default('http://localhost:3001'),
+    BREVO_API_KEY: z.string().optional(),
     RESEND_API_KEY: z.string().optional(),
     EMAIL_FROM: z.string().optional(),
     EMAIL_PROVIDER_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+    EVOLUTION_ENABLED: z
+      .enum(['true', 'false', '1', '0'])
+      .default('false')
+      .transform((value) => value === 'true' || value === '1'),
+    EVOLUTION_API_URL: z.string().optional(),
+    EVOLUTION_API_KEY: z.string().optional(),
+    EVOLUTION_WEBHOOK_SECRET: z
+      .string()
+      .min(16)
+      .regex(/^[^\r\n]+$/)
+      .optional(),
+    EVOLUTION_INSTANCE: z.string().optional(),
+    EVOLUTION_TIMEOUT_MS: z.coerce.number().int().positive().max(30000).default(10000),
+    WHATSAPP_DEFAULT_COUNTRY_CODE: z.string().default('91'),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.coerce.number().int().positive().default(465),
     SMTP_USER: z.string().optional(),
     SMTP_PASS: z.string().optional(),
   })
   .superRefine((env, ctx) => {
+    if (env.EVOLUTION_ENABLED) {
+      for (const field of [
+        'EVOLUTION_API_URL',
+        'EVOLUTION_API_KEY',
+        'EVOLUTION_INSTANCE',
+      ] as const) {
+        if (!env[field]?.trim())
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `${field} is required when EVOLUTION_ENABLED=true.`,
+          });
+      }
+      if (env.EVOLUTION_API_URL) {
+        try {
+          const url = new URL(env.EVOLUTION_API_URL);
+          if (
+            !['http:', 'https:'].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            url.search ||
+            url.hash
+          )
+            throw new Error('Invalid Evolution base URL');
+        } catch {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['EVOLUTION_API_URL'],
+            message:
+              'EVOLUTION_API_URL must be an HTTP(S) base URL without credentials, query parameters, or a fragment.',
+          });
+        }
+      }
+      if (env.EVOLUTION_API_KEY && /[\r\n]/.test(env.EVOLUTION_API_KEY))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['EVOLUTION_API_KEY'],
+          message: 'EVOLUTION_API_KEY must not contain line breaks.',
+        });
+      if (
+        env.EVOLUTION_INSTANCE &&
+        (/\p{Cc}/u.test(env.EVOLUTION_INSTANCE) ||
+          ['.', '..'].includes(env.EVOLUTION_INSTANCE.trim()) ||
+          env.EVOLUTION_INSTANCE.length > 200)
+      )
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['EVOLUTION_INSTANCE'],
+          message: 'EVOLUTION_INSTANCE must be a valid instance name of at most 200 characters.',
+        });
+      if (!/^[1-9]\d{0,2}$/.test(env.WHATSAPP_DEFAULT_COUNTRY_CODE))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['WHATSAPP_DEFAULT_COUNTRY_CODE'],
+          message:
+            'WHATSAPP_DEFAULT_COUNTRY_CODE must contain a one to three digit country calling code without +.',
+        });
+    }
     if (requiresSupabaseDatabase(env)) {
       for (const message of getSupabaseDatabaseUrlIssues(env.DATABASE_URL)) {
         ctx.addIssue({
@@ -390,8 +471,25 @@ function normalizeReceptionistAgentEnv(
   return normalized;
 }
 
+function normalizeApiEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const normalized = normalizeReceptionistAgentEnv(env);
+  // Malformed explicit connections must not silently select a different shared
+  // connection. Preserve controls for request-time deployment validation.
+  if (typeof env.sarvam_connection_id === 'string' && /\p{Cc}/u.test(env.sarvam_connection_id)) {
+    normalized.sarvam_connection_id = env.sarvam_connection_id;
+  }
+  // Preserve the exact Vercel name already used by existing deployments.
+  // Blank canonical values are unset above, so a configured alias still works.
+  if (!normalized.BREVO_API_KEY && normalized.Brevo_apikey) {
+    normalized.BREVO_API_KEY = normalized.Brevo_apikey;
+  }
+  return normalized;
+}
+
 export function parseApiEnv(env: Record<string, string | undefined> = process.env): ApiEnv {
-  const result = apiEnvSchema.safeParse(normalizeReceptionistAgentEnv(env));
+  const result = apiEnvSchema.safeParse(normalizeApiEnv(env));
   if (!result.success) {
     throw new EnvValidationError(
       `Invalid API environment: ${formatZodIssues(result.error.issues)}`,

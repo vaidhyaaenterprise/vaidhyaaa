@@ -2,9 +2,13 @@ import { apiErrorBodySchema, toApiSuccessBody } from '@vaidya/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiRequestError, apiGet, apiPost, getApiBaseUrl } from '@/lib/api/client';
+import { reportBrowserError } from '@/lib/observability/browser-errors';
+
+vi.mock('@/lib/observability/browser-errors', () => ({ reportBrowserError: vi.fn() }));
 import {
   clearDevAuthProfile,
   initializeTabSession,
+  writeAuthSession,
   writeAccessToken,
   writeDevAuthProfile,
 } from '@/lib/dev-auth/storage';
@@ -44,6 +48,7 @@ describe('api client', () => {
   });
 
   afterEach(() => {
+    vi.mocked(reportBrowserError).mockClear();
     vi.mocked(initializeTabSession).mockReset().mockResolvedValue(undefined);
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -132,6 +137,27 @@ describe('api client', () => {
 
     const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
     expect(calls[0]?.[1].headers).toMatchObject({ Authorization: 'Bearer access-token' });
+  });
+
+  it('bootstraps API credentials from the shared session in a manually opened tab', async () => {
+    writeAuthSession('shared-admin-token', DEV_AUTH_PRESETS.clinic_admin.profile);
+    window.sessionStorage.clear();
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => toApiSuccessBody({ ok: true }, 'req_shared_tab'),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await apiGet('/v1/shared-tab');
+
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+    expect(calls[0]?.[1].headers).toMatchObject({
+      Authorization: 'Bearer shared-admin-token',
+      'x-dev-user-id': DEV_AUTH_PRESETS.clinic_admin.profile.userId,
+      'x-dev-user-role': 'clinic_admin',
+      'x-dev-clinic-id': DEV_AUTH_PRESETS.clinic_admin.profile.clinicId,
+    });
   });
 
   it('waits for tab session ownership before reading credentials or sending a request', async () => {
@@ -513,6 +539,12 @@ describe('api client', () => {
 
     await expect(apiPost('/v1/save', { value: true })).rejects.toBeInstanceOf(ApiRequestError);
     expect(fetchMock).toHaveBeenCalledOnce();
+    expect(reportBrowserError).toHaveBeenCalledOnce();
+    expect(reportBrowserError).toHaveBeenCalledWith(
+      'api_failure',
+      expect.any(TypeError),
+      expect.objectContaining({ endpoint: '/v1/save', statusCode: 0, method: 'POST' }),
+    );
   });
 
   it('retries an explicitly repeatable mutation after a transient service failure', async () => {
@@ -566,6 +598,7 @@ describe('api client', () => {
         message: 'Authentication is required.',
       },
     });
+    expect(reportBrowserError).not.toHaveBeenCalled();
   });
 
   it('does not expose a structured server error message or details', async () => {
@@ -595,6 +628,260 @@ describe('api client', () => {
       },
     });
   });
+
+  it.each([
+    {
+      reason: 'sender_missing',
+      message: 'Email sender is not configured. Please contact support.',
+    },
+    {
+      reason: 'authentication_failed',
+      message: 'Email service authentication failed. Please contact support.',
+    },
+  ])(
+    'keeps the allowlisted email $reason actionable without trusting the upstream message',
+    async ({ reason, message }) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: {
+                  code: 'PROVIDER_FAILURE',
+                  message: 'Unsafe upstream secret',
+                  details: {
+                    channel: 'email',
+                    provider: 'brevo',
+                    reason,
+                    api_key: 'private-key',
+                    provider_response: 'private diagnostic',
+                  },
+                  request_id: 'req_email_failure',
+                },
+              }),
+              { status: 502 },
+            ),
+        ),
+      );
+      const failure = await apiPost('/v1/auth/send-verification-code', {}).catch(
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(ApiRequestError);
+      expect((failure as ApiRequestError).apiError).toEqual({
+        code: 'PROVIDER_FAILURE',
+        message,
+        requestId: 'req_email_failure',
+        details: { channel: 'email', provider: 'brevo', reason },
+      });
+      expect(JSON.stringify(failure)).not.toContain('Unsafe upstream secret');
+      expect(JSON.stringify(failure)).not.toContain('private-key');
+      expect(JSON.stringify(failure)).not.toContain('private diagnostic');
+    },
+  );
+
+  it('retains an allowlisted email provider status while stripping unrelated fields', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: 'PROVIDER_FAILURE',
+                message: 'Unsafe provider response',
+                details: {
+                  channel: 'email',
+                  provider: 'brevo',
+                  reason: 'authentication_failed',
+                  httpStatus: 401,
+                  url: 'private-url',
+                },
+                request_id: 'req_email_status',
+              },
+            }),
+            { status: 502 },
+          ),
+      ),
+    );
+    await expect(apiPost('/v1/auth/send-verification-code', {})).rejects.toMatchObject({
+      apiError: {
+        code: 'PROVIDER_FAILURE',
+        message: 'Email service authentication failed. Please contact support.',
+        details: {
+          channel: 'email',
+          provider: 'brevo',
+          reason: 'authentication_failed',
+          httpStatus: 401,
+        },
+        requestId: 'req_email_status',
+      },
+    });
+  });
+
+  it.each([
+    {
+      reason: 'configuration_missing',
+      uncertain: false,
+      message: 'Voice agent deployment is not configured. Please contact support.',
+    },
+    {
+      reason: 'timeout',
+      uncertain: true,
+      message:
+        'The voice agent change could not be confirmed. Please check its status before retrying.',
+    },
+    {
+      reason: 'persistence_failed',
+      uncertain: true,
+      message:
+        'The voice agent change could not be fully saved. Please check its status before retrying.',
+    },
+  ])(
+    'keeps a safe voice agent $reason actionable while discarding the Sarvam response',
+    async ({ reason, uncertain, message }) => {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: 'PROVIDER_FAILURE',
+                message: 'PRIVATE_RESPONSE_MESSAGE',
+                request_id: 'req_sarvam_safe',
+                details: {
+                  provider: 'sarvam_deployment',
+                  reason,
+                  outcomeUncertain: uncertain,
+                  retryable: false,
+                  created_by: 'api-key:PRIVATE_API_KEY',
+                  updated_by: 'api-key:PRIVATE_API_KEY',
+                  phone: 'PRIVATE_PHONE',
+                  response: { deployment_id: 'PRIVATE_DEPLOYMENT_ID', api_key: 'PRIVATE_API_KEY' },
+                },
+              },
+            }),
+            { status: 502 },
+          ),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const failure = await apiPost('/v1/clinics/clinic-1/settings', { agent_enabled: true }).catch(
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(ApiRequestError);
+      expect((failure as ApiRequestError).apiError).toEqual({
+        code: 'PROVIDER_FAILURE',
+        message,
+        requestId: 'req_sarvam_safe',
+        details: {
+          provider: 'sarvam_deployment',
+          reason,
+          outcomeUncertain: uncertain,
+          retryable: false,
+        },
+      });
+      expect(JSON.stringify(failure)).not.toContain('PRIVATE_');
+      expect(fetchMock).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    { code: 'PROVIDER_FAILURE', provider: 'sarvam', reason: 'timeout', outcomeUncertain: true },
+    {
+      code: 'PROVIDER_FAILURE',
+      provider: 'sarvam_deployment',
+      reason: 'PRIVATE_UNKNOWN_REASON',
+      outcomeUncertain: true,
+    },
+    {
+      code: 'PROVIDER_FAILURE',
+      provider: 'sarvam_deployment',
+      reason: 'timeout',
+      outcomeUncertain: 'true',
+    },
+    {
+      code: 'INTERNAL_ERROR',
+      provider: 'sarvam_deployment',
+      reason: 'timeout',
+      outcomeUncertain: true,
+    },
+  ])('keeps unsupported voice-agent diagnostics masked: %j', async ({ code, ...details }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code,
+                message: 'PRIVATE_RESPONSE_MESSAGE',
+                details: { ...details, created_by: 'PRIVATE_API_KEY' },
+                request_id: 'req_sarvam_masked',
+              },
+            }),
+            { status: 502 },
+          ),
+      ),
+    );
+    await expect(
+      apiPost('/v1/clinics/clinic-1/settings', { agent_enabled: true }),
+    ).rejects.toMatchObject({
+      apiError: {
+        code,
+        message: 'The service is temporarily unavailable. Please try again shortly.',
+        details: {},
+        requestId: 'req_sarvam_masked',
+      },
+    });
+  });
+
+  it.each([
+    {
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'brevo', reason: 'unknown_reason' },
+    },
+    {
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'database', provider: 'brevo', reason: 'sender_missing' },
+    },
+    {
+      code: 'PROVIDER_FAILURE',
+      details: { channel: 'email', provider: 'unknown', reason: 'sender_missing' },
+    },
+    { code: 'PROVIDER_FAILURE', details: { public: true, message: 'Unsafe secret' } },
+    {
+      code: 'INTERNAL_ERROR',
+      details: { channel: 'email', provider: 'brevo', reason: 'sender_missing' },
+    },
+  ])(
+    'continues masking unsupported or unrelated server failures: %j',
+    async ({ code, details }) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: {
+                  code,
+                  message: 'Unsafe upstream secret',
+                  details,
+                  request_id: 'req_masked_email',
+                },
+              }),
+              { status: 502 },
+            ),
+        ),
+      );
+      await expect(apiPost('/v1/auth/send-verification-code', {})).rejects.toMatchObject({
+        apiError: {
+          code,
+          message: 'The service is temporarily unavailable. Please try again shortly.',
+          details: {},
+          requestId: 'req_masked_email',
+        },
+      });
+    },
+  );
 
   it('sanitizes malformed server errors while retaining available diagnostics', async () => {
     const fetchMock = vi.fn(async () => ({

@@ -15,7 +15,7 @@ import { createTestApp } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
 
 const TIMEZONE = 'Asia/Kolkata';
-const HISTORY_PATIENT_PHONE = '+919700000082';
+const HISTORY_PATIENT_PHONE = '9700000082';
 const HISTORY_PATIENT_PHONE_DIGITS = digitsOnly(HISTORY_PATIENT_PHONE);
 
 function digitsOnly(value: string): string {
@@ -641,7 +641,7 @@ describe('C08 web API to DB connectivity', () => {
       headers: adminHeaders,
       payload: {
         patient_name: 'C08 Pending Patient',
-        patient_phone: '+919700000081',
+        patient_phone: '9700000081',
         patient_age: 34,
         slot_id: pendingSlot?.id,
         doctor_id: SEED.DOCTOR_MURUGAN_ID,
@@ -753,7 +753,7 @@ describe('C08 web API to DB connectivity', () => {
     `;
     expect(cancelledAppointment?.status).toBe('cancelled');
 
-    const visitedDate = addDays(today, 8, TIMEZONE);
+    const visitedDate = today;
     const visitedWindow = buildSlotWindow(visitedDate, '19:00:00', '19:15:00');
     const [visitedSlot] = await sql<{ id: string }[]>`
       INSERT INTO appointment_slots (

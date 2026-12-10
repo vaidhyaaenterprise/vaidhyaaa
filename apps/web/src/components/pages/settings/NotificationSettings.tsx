@@ -1,227 +1,276 @@
 'use client';
 
-import { useState } from 'react';
-import { useAuth } from '@/components/auth/AuthProvider';
-import type { NotificationSettings, NotificationChannel, NotificationEvent } from './types';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { ApiRequestError, isAbortError } from '@/lib/api/client';
+import {
+  fetchAppointmentNotificationSettings,
+  updateAppointmentNotificationSettings,
+  type AppointmentNotificationEvent,
+  type AppointmentNotificationMatrix,
+  type AppointmentNotificationSettings,
+} from '@/lib/api/notification-preferences';
 
-interface NotificationSettingsProps {
-  settings: NotificationSettings;
-  notificationEvents: NotificationEvent[];
-  onUpdateSettings: (settings: Partial<NotificationSettings>) => Promise<void>;
+const notificationRows: Array<{
+  event: AppointmentNotificationEvent;
+  label: string;
+  description: string;
+}> = [
+  {
+    event: 'pending_appointment',
+    label: 'Pending appointment',
+    description: 'An appointment is waiting for confirmation.',
+  },
+  {
+    event: 'confirmed_appointment',
+    label: 'Confirmed appointment',
+    description: 'An appointment is confirmed for the patient.',
+  },
+  {
+    event: 'cancelled_appointment',
+    label: 'Cancelled appointment',
+    description: 'An appointment is cancelled.',
+  },
+  {
+    event: 'missed_appointment_actions',
+    label: 'Missed appointment actions',
+    description: 'A required appointment action is overdue.',
+  },
+  {
+    event: 'visited_appointment',
+    label: 'Visited appointment',
+    description: 'A patient is marked as visited.',
+  },
+  {
+    event: 'reschedule_cancel_requests',
+    label: 'Reschedule or cancel requests',
+    description: 'A patient asks to reschedule or cancel an appointment.',
+  },
+];
+
+const recipients = [
+  { key: 'clinic_admin', label: 'Clinic admin', accessibleLabel: 'clinic admins' },
+  { key: 'doctor', label: 'Doctor', accessibleLabel: 'doctors' },
+] as const;
+
+function matricesMatch(left: AppointmentNotificationMatrix, right: AppointmentNotificationMatrix) {
+  return notificationRows.every(({ event }) =>
+    recipients.every(({ key }) => left[event][key] === right[event][key]),
+  );
 }
 
-export function NotificationSettings({
-  settings,
-  notificationEvents,
-  onUpdateSettings,
-}: NotificationSettingsProps) {
-  const { effectiveRole } = useAuth();
-  const isAdmin = effectiveRole === 'admin';
+function errorMessage(cause: unknown, fallback: string) {
+  return cause instanceof ApiRequestError ? cause.apiError.message : fallback;
+}
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [tempSettings, setTempSettings] = useState<NotificationSettings>(settings);
+export function NotificationSettings({ children }: { children?: ReactNode }) {
+  const clinicId = useActiveClinicId();
+  const activeClinicId = useRef(clinicId);
+  const mounted = useRef(true);
+  activeClinicId.current = clinicId;
+  const [snapshot, setSnapshot] = useState<AppointmentNotificationSettings | null>(null);
+  const [draft, setDraft] = useState<AppointmentNotificationMatrix | null>(null);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
-  const handleEdit = () => {
-    setTempSettings(settings);
-    setSaveError(null);
-    setIsEditing(true);
-  };
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const handleCancel = () => {
-    setIsEditing(false);
-    setTempSettings(settings);
-    setSaveError(null);
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await onUpdateSettings(tempSettings);
-      setIsEditing(false);
-    } catch (error) {
-      setSaveError(
-        error instanceof Error ? error.message : 'Failed to save notification settings.',
-      );
-    } finally {
-      setSaving(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setSnapshot(null);
+    setDraft(null);
+    setError(null);
+    setSaved(false);
+    setSaving(false);
+    setLoading(Boolean(clinicId));
+    if (clinicId) {
+      const operationClinicId = clinicId;
+      void fetchAppointmentNotificationSettings(operationClinicId, controller.signal)
+        .then((value) => {
+          if (controller.signal.aborted || activeClinicId.current !== operationClinicId) return;
+          setSnapshot(value);
+          setDraft(value.appointment_notifications);
+        })
+        .catch((cause: unknown) => {
+          if (
+            controller.signal.aborted ||
+            activeClinicId.current !== operationClinicId ||
+            isAbortError(cause)
+          )
+            return;
+          setError(errorMessage(cause, 'Could not load appointment notification settings.'));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted && activeClinicId.current === operationClinicId)
+            setLoading(false);
+        });
     }
-  };
+    return () => controller.abort();
+  }, [clinicId, retry]);
 
-  const getChannelBadge = (channel: NotificationChannel) => {
-    switch (channel) {
-      case 'whatsapp':
-        return (
-          <span className="rounded-full border-2 border-green-300 bg-green-50 px-3 py-1 text-xs font-bold text-green-700">
-            WhatsApp
-          </span>
-        );
-      case 'sms':
-        return (
-          <span className="rounded-full border-2 border-blue-300 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
-            SMS
-          </span>
-        );
-      case 'email':
-        return (
-          <span className="rounded-full border-2 border-purple-300 bg-purple-50 px-3 py-1 text-xs font-bold text-purple-700">
-            Email
-          </span>
-        );
-      case 'none':
-        return (
-          <span className="rounded-full border-2 border-slate-300 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-700">
-            None
-          </span>
-        );
-    }
-  };
+  const dirty = useMemo(
+    () => Boolean(draft && snapshot && !matricesMatch(draft, snapshot.appointment_notifications)),
+    [draft, snapshot],
+  );
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'sent':
-        return (
-          <span className="rounded-full border-2 border-green-300 bg-green-50 px-3 py-1 text-xs font-bold text-green-700">
-            Sent
-          </span>
-        );
-      case 'failed':
-        return (
-          <span className="rounded-full border-2 border-red-300 bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
-            Failed
-          </span>
-        );
-      case 'pending':
-        return (
-          <span className="rounded-full border-2 border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700">
-            Pending
-          </span>
-        );
-    }
-  };
-
-  if (!isAdmin) {
-    return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-lg font-bold text-slate-900">Notification settings</h3>
-        <p className="text-sm text-slate-500">
-          Access denied. Notification settings are admin-only.
-        </p>
-      </div>
+  const toggle = (
+    event: AppointmentNotificationEvent,
+    recipient: keyof AppointmentNotificationMatrix[AppointmentNotificationEvent],
+  ) => {
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            [event]: {
+              ...current[event],
+              [recipient]: !current[event][recipient],
+            },
+          }
+        : current,
     );
-  }
+    setSaved(false);
+    setError(null);
+  };
 
+  const save = async () => {
+    if (!clinicId || !draft || !dirty || saving) return;
+    const operationClinicId = clinicId;
+    const submitted = draft;
+    setSaving(true);
+    setSaved(false);
+    setError(null);
+    try {
+      const value = await updateAppointmentNotificationSettings(operationClinicId, submitted);
+      if (!mounted.current || activeClinicId.current !== operationClinicId) return;
+      setSnapshot(value);
+      setDraft(value.appointment_notifications);
+      setSaved(true);
+    } catch (cause) {
+      if (mounted.current && activeClinicId.current === operationClinicId)
+        setError(errorMessage(cause, 'Could not save appointment notification settings.'));
+    } finally {
+      if (mounted.current && activeClinicId.current === operationClinicId) setSaving(false);
+    }
+  };
+
+  if (!clinicId) return null;
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="text-lg font-bold text-slate-900">Notification settings</h3>
-        {!isEditing && (
+    <section
+      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+      aria-labelledby="notification-policy-heading"
+    >
+      <h3 id="notification-policy-heading" className="text-lg font-bold text-slate-900">
+        Appointment WhatsApp notifications
+      </h3>
+      <p className="mt-2 text-sm text-slate-500">
+        Choose which appointment updates are sent to clinic administrators and doctors. Changes
+        apply to every active user in that role.
+      </p>
+      {children}
+      {loading ? (
+        <p className="mt-4 text-sm text-slate-500" role="status">
+          Loading appointment notification settings…
+        </p>
+      ) : null}
+      {draft ? (
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full min-w-[620px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <th className="px-4 py-3">Appointment update</th>
+                {recipients.map(({ key, label }) => (
+                  <th key={key} className="w-36 px-4 py-3 text-center">
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {notificationRows.map(({ event, label, description }) => (
+                <tr key={event} className="border-b border-slate-100 align-top last:border-0">
+                  <th scope="row" className="px-4 py-4 font-semibold text-slate-800">
+                    {label}
+                    <span className="mt-1 block text-xs font-normal text-slate-500">
+                      {description}
+                    </span>
+                  </th>
+                  {recipients.map(({ key, accessibleLabel }) => {
+                    const enabled = draft[event][key];
+                    return (
+                      <td key={key} className="px-4 py-4 text-center align-middle">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          aria-label={`${label} notifications for ${accessibleLabel}`}
+                          disabled={saving}
+                          onClick={() => toggle(event, key)}
+                          className={`relative inline-flex h-7 w-12 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                            enabled
+                              ? 'border-teal-700 bg-teal-700'
+                              : 'border-slate-300 bg-slate-200'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                              enabled ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                        <span className="mt-1 block text-xs font-semibold text-slate-500">
+                          {enabled ? 'On' : 'Off'}
+                        </span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="mt-4">
+          <p role="alert" className="text-sm text-red-700">
+            {error}
+          </p>
+          {!draft ? (
+            <button
+              type="button"
+              onClick={() => setRetry((value) => value + 1)}
+              className="mt-2 text-sm font-bold text-teal-700"
+            >
+              Retry notification settings
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {draft ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
-            onClick={handleEdit}
-            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+            type="button"
+            disabled={!dirty || saving}
+            onClick={() => void save()}
+            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Edit
+            {saving ? 'Saving…' : 'Save notification settings'}
           </button>
-        )}
-      </div>
-
-      {!isEditing ? (
-        <div className="space-y-3">
-          <div className="flex justify-between rounded-lg bg-slate-50 p-3">
-            <span className="text-sm font-semibold text-slate-600">
-              Notify staff on pending appointment
-            </span>
-            <span
-              className={`text-sm font-bold ${settings.notifyStaffOnPendingAppointment ? 'text-green-600' : 'text-slate-500'}`}
-            >
-              {settings.notifyStaffOnPendingAppointment ? 'Enabled' : 'Disabled'}
-            </span>
-          </div>
-          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
-            <p className="text-xs font-bold text-blue-800">
-              ℹ Patients are notified only after appointment confirmation
+          {saved ? (
+            <p role="status" className="text-sm font-semibold text-teal-700">
+              Appointment notification settings saved.
             </p>
-          </div>
+          ) : null}
         </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <label className="flex cursor-pointer items-center gap-3">
-              <input
-                type="checkbox"
-                checked={tempSettings.notifyStaffOnPendingAppointment}
-                onChange={(e) =>
-                  setTempSettings({
-                    ...tempSettings,
-                    notifyStaffOnPendingAppointment: e.target.checked,
-                  })
-                }
-                className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
-              />
-              <span className="text-sm font-bold text-slate-900">
-                Notify staff on pending appointment
-              </span>
-            </label>
-          </div>
-
-          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
-            <p className="text-xs font-bold text-blue-800">
-              ℹ Patients are notified only after appointment confirmation
-            </p>
-          </div>
-
-          <div className="flex gap-2">
-            {saveError && (
-              <p className="self-center text-xs font-semibold text-red-600">{saveError}</p>
-            )}
-            <button
-              onClick={() => void handleSave()}
-              disabled={saving}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800"
-            >
-              {saving ? 'Saving…' : 'Save'}
-            </button>
-            <button
-              onClick={handleCancel}
-              disabled={saving}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-
-      {notificationEvents.length > 0 && (
-        <div className="mt-6">
-          <h4 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">
-            Recent notification events
-          </h4>
-          <div className="space-y-2">
-            {notificationEvents.slice(0, 5).map((event) => (
-              <div key={event.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="mb-2 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="break-words text-sm font-semibold text-slate-900">
-                      {event.recipient}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {new Date(event.timestamp).toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap gap-2">
-                    {getChannelBadge(event.channel)}
-                    {getStatusBadge(event.status)}
-                  </div>
-                </div>
-                {event.errorMessage && <p className="text-xs text-red-600">{event.errorMessage}</p>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+      ) : null}
+    </section>
   );
 }

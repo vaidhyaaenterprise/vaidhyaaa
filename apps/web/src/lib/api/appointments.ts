@@ -1,9 +1,15 @@
+import type { EditableAppointmentStatus } from '@vaidya/shared';
+
 import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
+
+export type { EditableAppointmentStatus } from '@vaidya/shared';
 
 export type AppointmentApiRow = {
   id: string;
   patient_name: string;
   patient_phone: string | null;
+  patient_age?: number | null;
+  patient_gender?: string | null;
   doctor_id: string;
   doctor_name: string;
   clinic_service_id: string;
@@ -34,6 +40,10 @@ export type AppointmentActionRequestApiRow = {
   requested_date: string | null;
   requested_time_preference: string | null;
   requested_new_slot_id: string | null;
+  appointment_start?: string;
+  appointment_end?: string;
+  requested_appointment_start?: string | null;
+  requested_appointment_end?: string | null;
   reason: string | null;
   action_type: 'cancel' | 'reschedule';
   status: string;
@@ -70,8 +80,12 @@ export async function fetchAppointments(
   clinicId: string,
   status?: readonly string[],
   signal?: AbortSignal,
+  date?: string,
 ) {
-  const query = status?.length ? `?status=${status.join(',')}` : '';
+  const params: string[] = [];
+  if (status?.length) params.push(`status=${status.join(',')}`);
+  if (date) params.push(`date=${encodeURIComponent(date)}`);
+  const query = params.length ? `?${params.join('&')}` : '';
   const data = await apiGet<{ appointments: AppointmentApiRow[] }>(
     `/v1/clinics/${clinicId}/appointments${query}`,
     signal,
@@ -139,8 +153,6 @@ export async function updateAppointmentPatientName(
     { patient_name: patientName },
   );
 }
-
-export type EditableAppointmentStatus = 'confirmed' | 'cancelled' | 'no_show' | 'visited';
 
 export async function updateAppointmentStatus(
   clinicId: string,

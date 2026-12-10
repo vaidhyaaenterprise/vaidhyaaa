@@ -6,6 +6,7 @@ export type ClinicUserRow = {
   user_id: string;
   role: 'clinic_admin' | 'doctor';
   doctor_id: string | null;
+  notification_phone: string | null;
   active: boolean;
   doctor?: {
     qualification: string | null;
@@ -34,15 +35,23 @@ export type CreateClinicUserLoginPayload = {
   login_name: string;
   password: string;
   doctor_id?: string;
+  phone?: string;
 };
 
 export type UpdateClinicUserLoginPayload = {
   login_name?: string;
   password?: string;
+  phone?: string;
 };
 
 export type ClinicUserLoginMutationResult = {
-  user: { id: string; name: string | null; username: string | null; active: boolean };
+  notification_phone: string | null;
+  user: {
+    id: string;
+    name: string | null;
+    username: string | null;
+    active: boolean;
+  };
   membership: unknown;
 };
 

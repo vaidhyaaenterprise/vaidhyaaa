@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@vaidya/config": "workspace:*",
+    "@vaidya/logging": "workspace:*",
     "@vaidya/shared": "workspace:*",
     "drizzle-orm": "^0.38.2",
     "postgres": "^3.4.5",

@@ -1,10 +1,13 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
   appointmentRequests,
   calls,
+  clinicServices,
+  clinics,
   conversationSessions,
+  doctors,
   patientVisits,
   patients,
 } from '../schema';
@@ -13,8 +16,108 @@ function normalizeName(value: string): string {
   return value.toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
+const appointmentPatientName = sql<string>`regexp_replace(btrim(${appointmentRequests.patientName}), '[[:space:]]+', ' ', 'g')`;
+const normalizedAppointmentPatientName = sql<string>`lower(${appointmentPatientName})`;
+const appointmentPatientPhone = sql<string>`regexp_replace(coalesce(nullif(btrim(${appointmentRequests.patientPhone}), ''), ${patients.normalizedPhone}, ${patients.phone}), '[^0-9]', '', 'g')`;
+
+type ServicePatientLookup = {
+  clinicId: string;
+  serviceKey: string;
+  phoneVariants: string[];
+};
+
 export class PatientsRepository {
   constructor(private readonly db: Database) {}
+
+  private appointmentContactFilters(input: ServicePatientLookup) {
+    return and(
+      eq(appointmentRequests.clinicId, input.clinicId),
+      eq(clinicServices.serviceKey, input.serviceKey),
+      inArray(appointmentPatientPhone, input.phoneVariants),
+      ne(normalizedAppointmentPatientName, ''),
+      // Appointment timestamps are clinic-local wall clocks. Exclude the whole
+      // current clinic day, including appointment times that already elapsed.
+      lt(
+        appointmentRequests.appointmentStart,
+        sql`date_trunc('day', current_timestamp at time zone ${clinics.timezone})`,
+      ),
+    );
+  }
+
+  /** Past appointments retain names even when older rows have no patient_id. */
+  listNamesByPhoneAndService(input: ServicePatientLookup) {
+    return this.db
+      .selectDistinctOn([normalizedAppointmentPatientName], {
+        patientName: appointmentPatientName,
+      })
+      .from(appointmentRequests)
+      .innerJoin(clinics, eq(clinics.id, appointmentRequests.clinicId))
+      .innerJoin(
+        clinicServices,
+        and(
+          eq(clinicServices.clinicId, appointmentRequests.clinicId),
+          eq(clinicServices.id, appointmentRequests.clinicServiceId),
+        ),
+      )
+      .leftJoin(
+        patients,
+        and(
+          eq(patients.clinicId, appointmentRequests.clinicId),
+          eq(patients.id, appointmentRequests.patientId),
+        ),
+      )
+      .where(this.appointmentContactFilters(input))
+      .orderBy(
+        normalizedAppointmentPatientName,
+        desc(appointmentRequests.appointmentStart),
+        desc(appointmentRequests.createdAt),
+        desc(appointmentRequests.id),
+      );
+  }
+
+  findLatestDoctorByPhoneNameAndService(input: ServicePatientLookup & { normalizedName: string }) {
+    return this.db
+      .select({
+        patientName: appointmentPatientName,
+        doctorId: doctors.id,
+        doctorName: doctors.name,
+      })
+      .from(appointmentRequests)
+      .innerJoin(clinics, eq(clinics.id, appointmentRequests.clinicId))
+      .innerJoin(
+        clinicServices,
+        and(
+          eq(clinicServices.clinicId, appointmentRequests.clinicId),
+          eq(clinicServices.id, appointmentRequests.clinicServiceId),
+        ),
+      )
+      .leftJoin(
+        patients,
+        and(
+          eq(patients.clinicId, appointmentRequests.clinicId),
+          eq(patients.id, appointmentRequests.patientId),
+        ),
+      )
+      .leftJoin(
+        doctors,
+        and(
+          eq(doctors.clinicId, appointmentRequests.clinicId),
+          eq(doctors.id, appointmentRequests.doctorId),
+        ),
+      )
+      .where(
+        and(
+          this.appointmentContactFilters(input),
+          eq(normalizedAppointmentPatientName, input.normalizedName),
+        ),
+      )
+      .orderBy(
+        desc(appointmentRequests.appointmentStart),
+        desc(appointmentRequests.createdAt),
+        desc(appointmentRequests.id),
+      )
+      .limit(1);
+  }
 
   findByPhone(clinicId: string, normalizedPhone: string, db: Database = this.db) {
     return db

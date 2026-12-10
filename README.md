@@ -38,7 +38,11 @@ The web application also needs `apps/web/.env.local` with `API_BASE_URL` pointin
 
 ### Vercel web deployment
 
-Browser logins are isolated per tab: the access token and selected account both live in `sessionStorage`; legacy shared `localStorage` profiles are ignored. A new or duplicated tab requires sign-in. Reloads restore a session only after acquiring exclusive document ownership through Web Locks, so a copied tab ID cannot reuse an active tab's login, including while the original is frozen. Browsers without the ownership API fail closed and require sign-in again after reload. SPA navigation keeps the session, and BFCache restores revalidate identity. Signing out clears only the current tab. API requests and authentication checks discard results from an earlier login; failed identity checks never substitute a local mock account. Existing users may need to sign in once after deploying this change.
+Browser login is shared across tabs on the same Vaidhyaa origin. Login writes one atomic, versioned browser-session envelope containing the bearer token and selected account; a duplicated tab or a newly opened deep link copies that envelope into its tab storage and validates it through `/v1/me` before rendering protected content. Account changes and sign-out propagate to every open Vaidhyaa tab. Legacy standalone `localStorage` profiles cannot authenticate a session, credentials are never placed in URLs, and malformed or mismatched shared sessions fail closed. Reloads, SPA navigation and BFCache restores retain and revalidate the current session. API requests and authentication checks discard results from an earlier login and never substitute a local mock account after a failed identity check.
+
+During an upgrade, a retained bearer token without a tab profile is verified through `/v1/me` before reconstructing the profile from the returned memberships. Token scope or an exact legacy account hint may disambiguate those verified memberships; an arbitrary first membership is never selected. A profile alone cannot sign in. A shared signed-out marker prevents a copied older tab from resurrecting a logged-out session.
+
+Doctor navigation uses `/doctor` for Today, `/doctor/activity-log`, `/doctor/analytics`, `/doctor/patient-history`, and `/doctor/settings`. These are real routes: refresh, duplication, opening a link in another tab, and browser Back/Forward retain the selected section. An unauthenticated deep link preserves its destination through sign-in using a role-appropriate internal allowlist; Clinic Admin's home remains `/`.
 
 The root Vercel project deploys the Next.js web application only. The Nest API must run at a publicly reachable HTTPS origin; `localhost` on Vercel is the isolated Vercel runtime, not the computer or server running the API.
 
@@ -63,7 +67,139 @@ Booking-rule cutovers retain an earlier effective configuration and reconcile ea
 
 Saving **All doctors** replaces the weekly schedules of every currently active doctor in that clinic, in one transaction, after validating every doctor’s appointments and clinic-hour coverage. It does not create a default for doctors added later. Select one doctor before editing to change only that doctor.
 
+The Doctor Portal's **Settings** tab uses the same holiday, doctor schedule, and booking-rule records as Clinic setup. Doctors can edit their own weekly hours, slot duration/capacity, and individual holidays; appointment conflicts and safe booking-rule cutovers use the same validation as clinic administrators. Clinic-wide and shared holidays are visible but only clinic administrators can edit them. The API derives doctor ownership from the authenticated clinic membership, rejects requests for other doctors or unlinked profiles, and queues personal holiday updates only for that doctor. Slot update status is scoped to the doctor, while retries remain administrator-only. The sidebar shows the saved doctor qualification and read-only clinic address, with Logout at the bottom. Deploy both web and API changes; no migration is needed.
+
+The Doctor Portal's **Activity Log**, below Today, shows the latest 30 activities by default, with inclusive clinic-local From/To dates, newest/oldest sorting, and pagination. Entries belong to the authenticated doctor and user within their clinic. Activity Log pages are read-only and do not offer manual activity creation. Appointment status/consultation saves and personal schedule, holiday, and booking-rule changes are recorded in their database transactions. Only successful sign-ins, explicit sign-outs, and saved changes are logged. Restoring a session, refreshing, duplicating a tab, opening pages or details, searching patient history, and changing local queue/draft state do not create entries. Activity records do not copy examination notes, diagnoses, or passwords. Tracking starts after deployment; the existing appointment/clinical records retain their own policies.
+
+The clinic administrator portal has **Activity Log** directly below Settings at `/activity-log`. It shows the latest 30 combined administrator and doctor activities for the authenticated clinic, including actor names. Administrators can filter by a doctor, clinic administrators only, and inclusive From/To dates; doctors continue to see only their own entries through their separate endpoint. This scope follows clinic membership: a clinic administrator cannot read another clinic’s logs, and platform/support access does not bypass this endpoint. Administrator bookings, appointment changes, consultation status, and personal schedule/holiday/booking-rule saves record their activity atomically. Other saved clinic, service, user/login, language, and knowledge changes are captured by the authenticated server interceptor. Both portals record actual sign-ins and explicit sign-outs; page navigation, call or patient-history views, searches, previews, and local consultation actions are ignored. The page is read-only and has no **Add activity** option. Previously saved manual entries retain their labels.
+
+Apply the Activity Log migrations in `packages/db/migrations` with `pnpm db:migrate` before deploying the API and web changes. Migrations 025 and 026 create and unify the activity storage; migration 027 removes previously recorded navigation, viewing, searching, and local consultation actions while preserving saved-change records. It also blocks future view/local/manual inserts at the database layer and deduplicates retried sign-in requests. Migration 026 preserves existing doctor entries in the unified append-only `portal_activity_logs` table. Both roles retain three calendar months; the API excludes expired entries and limits date filters to that window. The existing `CLEANUP_DOCTOR_ACTIVITY` job deletes expired administrator and doctor entries in batches daily through the persistent BullMQ worker, or through Vercel's `GET /internal/jobs/doctor-activity-retention` cron at 03:45 UTC. Configure the API's `CRON_SECRET`; other hosts must schedule this endpoint with `Authorization: Bearer <CRON_SECRET>` or run the worker. Physical deletion occurs on the first successful cleanup after expiry. Retry an incomplete cleanup with `pnpm --filter @vaidya/api jobs:run activity-retention` (the earlier `doctor-activity-retention` alias is retained). Existing call, appointment, and clinical data are unaffected by activity-log cleanup.
+
+The doctor appointment dashboard reads confirmed/visited appointments for its selected clinic-local calendar date and signed-in doctor. `GET /v1/clinics/:clinicId/appointments` accepts optional `date=YYYY-MM-DD` alongside its existing status filter; omitting the date retains the existing list behavior. Responses include nullable `patient_age`/`patient_gender` from the linked same-clinic patient and `has_history` from other clinical visits. The dashboard does not substitute sample patient demographics or medical notes. Working-hour labels use the saved weekday/effective doctor schedules within clinic hours, subtracting applicable full-day or partial holidays, and service labels come from active doctor-service mappings. These labels describe working hours, not free appointment slots. The dashboard refreshes on date changes, focus, and returning from doctor Settings.
+
 Tests are the only supported local-database workflow. Set `NODE_ENV=test`/`APP_ENV=local` and use `TEST_DATABASE_URL` for the test Postgres container.
+
+## Centralized logging (New Relic US)
+
+Set **`NEW_RELIC_LICENSE_KEY`** as a **server-only** secret on both Vercel projects (API and web) and on any separate worker. Select Production, Preview and Development as appropriate, then redeploy. Never use a `NEXT_PUBLIC_` name or add this key to `next.config`'s `env` object. Missing configuration emits a server warning and keeps the application working with structured stdout logs. `LOG_LEVEL` controls `debug`, `info`, `warn`, or `error`; the default is `info`. `VERCEL_ENV` takes precedence over `NODE_ENV`, so previews are labelled `preview`.
+
+The Node-only `@vaidya/logging` package is shared by Nest, the worker, database health diagnostics, and the Next server. Logs include `application_name=Vaidhyaa`, uppercase `level`, environment, service name, timestamp and a stable `log_id`. Request logs include request ID, route, method, status and duration; server failures add sanitized error fields and stack frames. Service names distinguish `vaidhyaa-backend`, `vaidhyaa-worker`, `vaidhyaa-web`, `vaidhyaa-browser` and `vaidhyaa-database`. Nest framework/module logs use the existing `AppLogger` wrapper. Startup, shutdown, HTTP failures, failed authorization/validation, jobs and provider diagnostics use the same pipeline. No SQL parameters, request/response bodies, auth headers, OTPs or raw conversational/audit payloads are intentionally collected.
+
+The forwarder posts sanitized batches to the [New Relic US Log API](https://docs.newrelic.com/docs/logs/log-api/introduction-log-api/), authenticating with the server-side key in an HTTP header. Batches stay below the 1 MB API limit. Delivery has a 1.5-second request timeout, at most three attempts for transient failures, exponential backoff and a bounded flush budget. Vercel API requests attach delivery to the runtime request lifecycle; Next routes use [`after()`](https://nextjs.org/docs/app/api-reference/functions/after). Workers and CLI commands flush before shutdown. No idle timer or warm serverless instance is required.
+
+Each sanitized application event is also written once to stdout. Exhausted retries or a full buffer emit an explicit delivery warning, while the original event remains in Vercel/runtime logs. This is a bounded, best-effort HTTP forwarder, not a durable queue: forced function termination and outages longer than its retry budget cannot guarantee remote delivery. For durable platform-managed export, configure a [Vercel Drain](https://vercel.com/docs/drains) with the appropriate retention/retry policy. Restrict its source to sanitized application events; unstructured framework/platform logs need their own redaction before export. Use only one New Relic forwarding path per event to avoid duplicate ingestion; do not add a second drain over events already sent by this forwarder without adjusting that configuration.
+
+Browser JavaScript exceptions, unhandled promise rejections, render errors and terminal critical API failures send restricted metadata to the same-origin `/api/telemetry/browser` route. Only the server forwards those reports to New Relic. Raw error messages, user inputs, response bodies, cookies and authorization headers are excluded. Browser reports have client-side deduplication/rate limits; ingestion checks origin, type, body size and bounded per-instance limits. Instance limits are not a substitute for Vercel firewall/rate controls against distributed traffic. This provides browser error logs; full New Relic Browser performance/session monitoring would require separate Browser account/application settings, not the private server license key.
+
+After building, run the safe verification command from a trusted environment with the server key configured:
+
+```bash
+pnpm logs:verify
+```
+
+It sends one INFO, WARN and ERROR event with a shared `verification_run_id`, verifies the ingestion HTTP acknowledgement, and prints that ID without printing the key. In New Relic, run:
+
+```sql
+SELECT * FROM Log
+WHERE application_name = 'Vaidhyaa'
+  AND verification_run_id = '<printed verification_run_id>'
+SINCE 30 minutes ago
+```
+
+Check all three levels and the ERROR's `error_name`, `error_message` and `stack_trace`. Then open the deployed portal, make an API request, and search its `x-request-id` in `request_id` across web/backend logs. Filter by `environment`, `service_name`, `endpoint` and `error_name` as needed. A successful POST acknowledges acceptance; account-side query results and deployed request logs must still be checked after deployment. Unit tests mock ingestion to verify redaction, retries, timeouts, missing configuration, concurrent request contexts, and browser-report restrictions without using a real license key.
+
+## Verification and password-reset email
+
+Email delivery selects the Brevo transactional HTTP API when `BREVO_API_KEY` is configured, then a complete SMTP configuration, then Resend. Provider selection happens at startup. Brevo uses the existing `EMAIL_PROVIDER_TIMEOUT_MS` setting (default 10 seconds).
+
+Configure these server-only variables on the **API Vercel project**, for each deployment environment that sends email:
+
+```dotenv
+BREVO_API_KEY=<your-brevo-api-key>
+EMAIL_FROM="Vaidhyaa <noreply@your-verified-domain.com>"
+EMAIL_PROVIDER_TIMEOUT_MS=10000
+```
+
+The existing case-sensitive Vercel variable **`Brevo_apikey`** is supported as an alias for `BREVO_API_KEY`. A nonblank canonical `BREVO_API_KEY` takes precedence when both exist; blank values are treated as unset. Keep credentials in Vercel's environment settings or ignored local `.env` files. Redeploy the API after changing its environment variables; existing deployments retain their previous configuration. Keep these variables on the server and never add a `NEXT_PUBLIC_` prefix.
+
+Use a Brevo **API key** for HTTP delivery. Brevo SMTP uses its own SMTP key in `SMTP_PASS`; the two credentials are separate. Register and verify the address in `EMAIL_FROM` with Brevo and authenticate its sending domain before production use. Replace example addresses with the actual verified sender; the local `noreply@vaidya.local` fallback cannot deliver production email. See Brevo's [transactional email setup](https://developers.brevo.com/docs/send-a-transactional-email), [sender/domain verification](https://developers.brevo.com/docs/getting-started-with-senders-and-domains), and [SMTP credential documentation](https://developers.brevo.com/docs/smtp-integration).
+
+If email fails, inspect the response's `error.details.reason` and the API log for its request ID. Email failures distinguish missing provider/sender configuration, rejected credentials or sender, rate limits, and uncertain delivery such as timeouts. Only fixed messages and allowlisted diagnostic fields reach the browser; credentials, verification codes, recipient addresses, and raw provider responses are excluded. Configuration, authentication, sender, and request rejections invalidate the unsent code so the caller can retry after correcting the cause. Provider rate limits retain the resend cooldown to avoid repeated requests while sending is throttled. When delivery is uncertain, the code and cooldown remain valid because the email may still arrive.
+
+Email verification continues through Brevo. Password-reset codes also use WhatsApp when enabled and a phone is saved.
+
+User management additionally emails all active clinic administrators with a valid saved email in the same clinic when a login is created, login details/credentials are changed, or a doctor's access is paused. Messages identify the clinic, account, action, actor, time, and changed field names; passwords, password hashes, salts, OTPs, and phone values are excluded. Events are saved to the existing notification outbox after the user change commits, then sent through the configured email provider. Failed or unchanged edits and repeated pauses do not create emails. Email failures do not undo a saved change. These emails require no additional migration beyond the existing email outbox schema. Clinic-profile, schedule, holiday, and other settings edits remain outside this targeted email feature; WhatsApp follows its separate matrix below.
+
+## Sarvam AI voice agent deployment
+
+Apply `packages/db/migrations/034_sarvam_agent_deployments.sql` before deploying this integration. Configure these case-sensitive, server-only variables on the API project and redeploy:
+
+```dotenv
+sarvam_org_id=<organization-id>
+sarvam_workspace_id=<workspace-id>
+sarvam_api_key=<app-authoring-api-key>
+sarvam_app_id=<app-id>
+sarvam_app_version=22
+```
+
+The lowercase `sarvam_api_key` is the **app-authoring credential**. It is independent of the existing uppercase `SARVAM_API_KEY` used for model/STT/TTS requests. Setting one does not substitute for the other. Optional `sarvam_connection_id` overrides the shared connection; by default the integration uses the supplied `5bc23980-75-29d4b79e-28de` connection for all clinics. No client-side environment variables are needed.
+
+In **Settings → Agent settings**, save **Active** to create the clinic's first deployment with `POST /api/app-authoring/v1/orgs/{org}/workspaces/{workspace}/deployments`. The clinic name and `clinics.primary_phone` supply its name and inbound number; phones are normalized to E.164. Sarvam deployment names use supported characters, retain the phone suffix, and fit the provider's 50-character limit. Inbound hours are `00:00:00–23:59:59`, all seven days, in the clinic timezone (normally `Asia/Kolkata`). The description is `Inbound support line`.
+
+The returned deployment ID is saved in the backend-only `clinic_agent_deployments` table. Later **Inactive** saves use `PUT .../deployments/{stored-id}/status` with `{"action":"pause"}`; later activations use `{"action":"resume"}` and reuse the same ID. Pause/resume require only organization, workspace and authoring key; they do not recreate the app or require creation-only app/version/connection settings. Saving an unchanged toggle or changing language alone does not contact Sarvam. Turning off a clinic with no managed deployment does not create one.
+
+The existing clinic-readiness validation still runs before activation. The API publishes the new Active/Inactive setting only after Sarvam confirms the requested state. Short database transactions and token-guarded operation leases serialize changes without holding a database connection during HTTP requests. Provider calls time out after ten seconds and are never automatically repeated. Concurrent saves receive a conflict instead of creating another deployment. A definitive rejection can be corrected and retried; a successful provider response with a failed local save retains the known ID for recovery.
+
+If creation times out or its response cannot be verified, its result is uncertain: the code blocks another create until the existing deployment is checked in Sarvam. Known deployment IDs remain available for pause/resume reconciliation. Credentials and full provider responses (including `created_by`/`updated_by`, which may contain keys) are never stored or exposed. Current API failures show only fixed, allowlisted diagnostics.
+
+The Home dashboard's **AI Voice Agent** switch reads the current saved status and uses the same activation API as Settings. It shows progress and errors and updates only after the API acknowledges the change. Successful changes synchronize the status controls within the current tab. Agent settings do not display or submit a staff contact number, and Sarvam activation does not require one. Other clinic-readiness prerequisites remain enforced.
+
+Inspect deployment state with a read-only query:
+
+```sql
+SELECT clinic_id, deployment_id, state, last_error_code, updated_at
+FROM public.clinic_agent_deployments
+ORDER BY updated_at DESC;
+```
+
+Existing manually created deployments are not discovered automatically. Name, phone, app ID and app version configure new deployments; pause/resume continues using the saved identity rather than replacing an existing deployment when those values change. See Sarvam's [create-deployment](https://docs.sarvam.ai/voice-agents/api/deployments/create) and [status-update](https://docs.sarvam.ai/voice-agents/api/deployments/update-status) API references.
+
+## WhatsApp notifications (Evolution API 2.3.8)
+
+Apply `packages/db/migrations/029_whatsapp_notifications.sql` before deploying the API. It preserves notification history and adds delivery leases/receipts, opt-in preferences, announcement audiences, and user-bound OTP purposes. Keep these variables on the API/worker only:
+
+```dotenv
+EVOLUTION_ENABLED=true
+EVOLUTION_API_URL=http://your-evolution-server:8080
+EVOLUTION_API_KEY=<server-api-key>
+EVOLUTION_INSTANCE=vaidhyaa
+WHATSAPP_DEFAULT_COUNTRY_CODE=91
+EVOLUTION_TIMEOUT_MS=10000
+EVOLUTION_WEBHOOK_SECRET=<separate-random-secret-at-least-16-characters>
+CRON_SECRET=<random-scheduler-secret>
+```
+
+The connected instance sends text through `POST /message/sendText/{instance}` with the `apikey` header. The only supported notifications are:
+
+| Trigger                                    | Recipients                                     | Details                                                                  |
+| ------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------ |
+| Login, phone verification, password reset  | User                                           | OTP; existing email verification remains enabled                         |
+| Booking created                            | Patient, assigned doctor, active clinic admins | Doctor, date/time, clinic and location; admin gets patient/doctor summary |
+| Appointment actually rescheduled/cancelled | Patient, assigned doctor, active clinic admins | Updated booking and action reason (or “Not provided”)                    |
+| 24-hour and 1-hour reminder                | Patient                                        | Current confirmed appointment only                                       |
+| Daily digest, 08:00 IST                    | Active clinic admins                           | Previous IST day's bookings/cancellations, pending approvals, revenue    |
+
+There is no payment ledger, so digest revenue reads **Not recorded**. Patients receive their own appointment notifications. Reads, settings edits, and temporary queue skips do not send extra WhatsApp messages. Missing/invalid recipient numbers are skipped; there are no invented destinations. Admins and doctors can update their notification number after WhatsApp OTP verification. The admin number control is included in appointment notification settings. WhatsApp app-update announcements and opt-ins are disabled; previously queued announcements are cancelled rather than delivered. Existing appointment notifications, OTPs, reminders, and digests continue through their current policies.
+
+**Scheduling must run continuously.** Start the built API worker (`pnpm --filter @vaidya/api worker`) with the same database/provider environment, or call `GET /internal/jobs/notifications` every minute with `Authorization: Bearer <CRON_SECRET>`. The worker scans schedules every minute and recovers persisted delivery jobs every five seconds. Reminders allow five minutes of scheduling delay, then expire instead of sending a misleading late reminder. Concurrent runs use database deduplication and delivery leases.
+
+The checked-in Vercel cron is a daily digest/recovery fallback at `02:30 UTC` (08:00 IST). **It does not provide minute-level reminders on its own.** Vercel Hobby allows daily crons with hourly precision; a minute cron requires an eligible plan. Use the worker or an external minute timer for reminders and the 08:00 digest. See [Vercel cron limits](https://vercel.com/docs/cron-jobs/usage-and-pricing).
+
+For a Linux scheduler, install `scripts/run-notification-scheduler.mjs` at `/opt/vaidhyaa/run-notification-scheduler.mjs`, copy the service/timer from `infra/notification-scheduler/` to `/etc/systemd/system/`, and create a root-readable `/etc/vaidhyaa-notifications.env` containing `NOTIFICATION_API_BASE_URL=https://your-api-deployment` and `CRON_SECRET` matching the API. Use the API origin, or include `/api/backend` when using the web proxy. Enable with `systemctl daemon-reload` and `systemctl enable --now vaidhyaa-notifications.timer`. These files are deployment artifacts; local tests do not install or activate a timer.
+
+Configure the Evolution instance webhook for `MESSAGES_UPDATE`, `webhookByEvents=false`, callback `https://your-api-deployment/v1/webhooks/evolution`, and header `x-evolution-webhook-secret` matching `EVOLUTION_WEBHOOK_SECRET`. Without a separate webhook secret the API key is accepted as the configured fallback. The callback checks the instance and stores only message ID/status; it sends no automatic replies.
+
+Outbox `sent` means the provider accepted the message; delivered/read receipts are tracked separately. Timeouts, ambiguous provider failures, and abandoned WhatsApp leases become `uncertain` and are **not automatically resent**, because Evolution cannot guarantee an idempotent resend. Inspect the provider before resolving an uncertain delivery. Definite rejections remain safely retryable. OTPs are generated in memory, stored only as hashes, and never placed in the notification outbox. Live delivery still requires the instance to be connected and recipients to have WhatsApp.
 
 ## Quick start
 

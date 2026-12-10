@@ -1,6 +1,8 @@
-import { Body, Controller, Post, Inject } from '@nestjs/common';
+import { Body, Controller, Post, Inject, Req } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 
-import { AppError } from '@vaidya/shared';
+import { AppError, REQUEST_ID_HEADER } from '@vaidya/shared';
+import { REQUEST_ID_CONTEXT_KEY } from '../../common/constants';
 
 import { Public } from '../../common/decorators/public.decorator';
 import {
@@ -19,6 +21,12 @@ import {
 
 import { AuthService } from './auth.service';
 import { ClinicRegistrationService } from './clinic-registration.service';
+
+function signInRequestId(request?: FastifyRequest): [] | [string] {
+  const raw = request?.raw as { [REQUEST_ID_CONTEXT_KEY]?: string } | undefined;
+  const requestId = raw?.[REQUEST_ID_CONTEXT_KEY] ?? request?.headers[REQUEST_ID_HEADER];
+  return typeof requestId === 'string' && requestId.length > 0 ? [requestId] : [];
+}
 
 @Controller('auth')
 export class AuthController {
@@ -41,7 +49,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
-  async loginWithUsernamePassword(@Body() body: unknown) {
+  async loginWithUsernamePassword(@Body() body: unknown, @Req() request?: FastifyRequest) {
     const parsed = loginWithUsernamePasswordSchema.safeParse(body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', 'Invalid login payload.');
@@ -51,6 +59,7 @@ export class AuthController {
       parsed.data.username,
       parsed.data.password,
       parsed.data.role,
+      ...signInRequestId(request),
     );
   }
 
@@ -67,13 +76,13 @@ export class AuthController {
 
   @Public()
   @Post('verify-otp')
-  async verifyOtp(@Body() body: unknown) {
+  async verifyOtp(@Body() body: unknown, @Req() request?: FastifyRequest) {
     const parsed = verifyOtpSchema.safeParse(body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', 'Invalid OTP verification payload.');
     }
 
-    return this.authService.verifyOtp(parsed.data);
+    return this.authService.verifyOtp(parsed.data, ...signInRequestId(request));
   }
 
   @Public()

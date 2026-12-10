@@ -1,4 +1,4 @@
-import { eq, desc, and, isNull, inArray } from 'drizzle-orm';
+import { eq, desc, and, isNull, inArray, or } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -21,6 +21,8 @@ import {
 import { AppointmentLifecycleRepository } from './appointment-lifecycle.repository';
 import { AuthRepository } from './auth.repository';
 import { NotificationRepository } from './notification.repository';
+import { WhatsAppNotificationRepository } from './whatsapp-notification.repository';
+import { SarvamDeploymentRepository } from './sarvam-deployment.repository';
 import { OtpRepository } from './otp.repository';
 import { PlatformOpsRepository } from './platform-ops.repository';
 import { KnowledgeRepository } from './knowledge.repository';
@@ -37,6 +39,8 @@ import { PatientsRepository } from './patients.repository';
 import { ClinicalSetupRepository } from './clinical-setup.repository';
 import { SlotsRepository } from './slots.repository';
 import { CallInboxRepository } from './call-inbox.repository';
+import { DoctorActivityRepository } from './doctor-activity.repository';
+import { PortalActivityRepository } from './portal-activity.repository';
 
 const clinicProfileSelection = {
   name: clinics.name,
@@ -81,6 +85,22 @@ export { ClinicalSetupRepository } from './clinical-setup.repository';
 export { SlotsRepository } from './slots.repository';
 export { AppointmentLifecycleRepository } from './appointment-lifecycle.repository';
 export { NotificationRepository, type NotificationEventRow } from './notification.repository';
+export { SarvamDeploymentRepository, type SarvamDeploymentRow, type SarvamDeploymentOperation, type SarvamDeploymentClaim } from './sarvam-deployment.repository';
+export {
+  APPOINTMENT_NOTIFICATION_EVENT_KEYS,
+  APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES,
+  DEFAULT_APPOINTMENT_NOTIFICATION_MATRIX,
+  WhatsAppNotificationRepository,
+  type AppointmentNotificationEventKey,
+  type AppointmentNotificationMatrix,
+  type AppointmentNotificationPatch,
+  type AppointmentNotificationRecipientRole,
+  type WhatsAppAppointment,
+  type WhatsAppDailyDigest,
+  type WhatsAppAdminContact,
+  type WhatsAppAnnouncement,
+  type WhatsAppAnnouncementCategory,
+} from './whatsapp-notification.repository';
 export { PlatformOpsRepository } from './platform-ops.repository';
 export {
   KnowledgeRepository,
@@ -105,6 +125,14 @@ export {
 } from './reviewed-examples.repository';
 export { VoiceRepository, type CallRow } from './voice.repository';
 export { CallInboxRepository } from './call-inbox.repository';
+export {
+  DoctorActivityRepository,
+  type DoctorActivityScope,
+  type DoctorActivityRow,
+  type DoctorActivityInsert,
+  type DoctorActivityListOptions,
+} from './doctor-activity.repository';
+export { PortalActivityRepository, type PortalActivityInsert, type PortalActivityListOptions, type PortalAuthActivityInsert } from './portal-activity.repository';
 export class ClinicsRepository {
   constructor(private readonly db: Database) {}
 
@@ -168,6 +196,42 @@ export class ClinicsRepository {
       .from(clinicOnboardingChecklist)
       .where(eq(clinicOnboardingChecklist.clinicId, clinicId))
       .limit(1);
+  }
+
+  async completeClinicSetupGuide(clinicId: string) {
+    const completion = {
+      clinicHoursDone: true,
+      doctorsDone: true,
+      servicesDone: true,
+      doctorServiceMappingDone: true,
+      doctorSchedulesDone: true,
+      bookingRulesDone: true,
+      updatedAt: new Date(),
+    } as const;
+    const incomplete = or(
+      eq(clinicOnboardingChecklist.clinicHoursDone, false),
+      eq(clinicOnboardingChecklist.doctorsDone, false),
+      eq(clinicOnboardingChecklist.servicesDone, false),
+      eq(clinicOnboardingChecklist.doctorServiceMappingDone, false),
+      eq(clinicOnboardingChecklist.doctorSchedulesDone, false),
+      eq(clinicOnboardingChecklist.bookingRulesDone, false),
+    );
+    const [updated] = await this.db
+      .update(clinicOnboardingChecklist)
+      .set(completion)
+      .where(and(eq(clinicOnboardingChecklist.clinicId, clinicId), incomplete))
+      .returning();
+    if (updated) return { checklist: updated, completedNow: true };
+
+    const [inserted] = await this.db
+      .insert(clinicOnboardingChecklist)
+      .values({ clinicId, ...completion })
+      .onConflictDoNothing({ target: clinicOnboardingChecklist.clinicId })
+      .returning();
+    if (inserted) return { checklist: inserted, completedNow: true };
+
+    const [checklist] = await this.findOnboardingChecklist(clinicId);
+    return { checklist, completedNow: false };
   }
 
   updateClinicSettings(clinicId: string, values: Partial<typeof clinicSettings.$inferInsert>) {
@@ -518,12 +582,16 @@ export function createRepositories(db: Database) {
     messageIdempotency: new MessageIdempotencyRepository(db),
     appointmentLifecycle: new AppointmentLifecycleRepository(db),
     notification: new NotificationRepository(db),
+    sarvamDeployments: new SarvamDeploymentRepository(db),
+    whatsappNotifications: new WhatsAppNotificationRepository(db),
     platformOps: new PlatformOpsRepository(db),
     knowledge: new KnowledgeRepository(db),
     nluReview: new NluReviewRepository(db),
     reviewedExamples: new ReviewedExamplesRepository(db),
     voice: new VoiceRepository(db),
     callInbox: new CallInboxRepository(db),
+    doctorActivity: new DoctorActivityRepository(db),
+    portalActivity: new PortalActivityRepository(db),
   };
 }
 

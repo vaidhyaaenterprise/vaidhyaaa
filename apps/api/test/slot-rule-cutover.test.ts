@@ -46,17 +46,64 @@ function changeHarness(occupied = false) {
     createBookingRule: vi.fn().mockResolvedValue([]),
     patchBookingRule: vi.fn(async (_clinic, _id, patch) => [{ ...rule, ...patch }]),
   };
-  const repos = { slots, clinicalSetup };
-  const save = vi.fn(async (_clinic, _scope, mutate) => mutate(repos));
+  const transaction = { active: false, committed: false };
+  const doctorActivity = { insert: vi.fn(async () => {
+    if (!transaction.active) throw new Error('Activity escaped the cutover transaction');
+    return [{ id: 'activity-1' }];
+  }) };
+  const portalActivity = { insertAdmin: vi.fn(async () => {
+    if (!transaction.active) throw new Error('Activity escaped the cutover transaction');
+    return [{ id: 'admin-activity-1' }];
+  }) };
+  const repos = { slots, clinicalSetup, doctorActivity, portalActivity };
+  const save = vi.fn(async (_clinic, _scope, mutate) => {
+    transaction.active = true;
+    try {
+      const result = await mutate(repos);
+      transaction.committed = true;
+      return result;
+    } finally {
+      transaction.active = false;
+    }
+  });
   const service = Object.create(
     SlotRuleChangeImpactService.prototype,
   ) as SlotRuleChangeImpactService;
   dependency(service, 'repos', repos);
   dependency(service, 'reconciliation', { save });
-  return { service, rule, slots, clinicalSetup, save };
+  return { service, rule, slots, clinicalSetup, doctorActivity, portalActivity, transaction, save };
 }
 
 describe('deferred booking rule changes', () => {
+  it('records administrator rule cutovers as administrator activity in the same transaction', async () => {
+    const h = changeHarness();
+    await h.service.applyRuleUpdate('clinic-1', 'rule-1', { slot_duration_minutes: 30, implement_from: '2026-10-25 00:00' }, { userId: 'admin-1', role: 'clinic_admin' });
+    expect(h.portalActivity.insertAdmin).toHaveBeenCalledWith(expect.objectContaining({
+      clinicId: 'clinic-1', actorUserId: 'admin-1', source: 'automatic', action: 'booking_rules_updated',
+      summary: 'Updated booking rules: 30-minute slots, 3 patients per slot, effective from 2026-10-25.',
+    }));
+    expect(h.doctorActivity.insert).not.toHaveBeenCalled();
+    expect(h.transaction.committed).toBe(true);
+  });
+
+  it('records the actual rule cutover in its transaction and rolls back if the doctor activity cannot be saved', async () => {
+    const actor = { userId: 'doctor-user-1', doctorId: 'doctor-1' };
+    const patch = { slot_duration_minutes: 30, capacity_per_slot: 2, implement_from: '2026-10-25 00:00' };
+    const saved = changeHarness();
+    await saved.service.applyRuleUpdate('clinic-1', 'rule-1', patch, actor);
+    expect(saved.doctorActivity.insert).toHaveBeenCalledWith({
+      clinicId: 'clinic-1', doctorId: 'doctor-1', actorUserId: 'doctor-user-1',
+      action: 'booking_rules_updated', source: 'automatic', targetType: 'booking_rule', targetId: 'rule-1',
+      summary: 'Updated booking rules: 30-minute slots, 2 patients per slot, effective from 2026-10-25.',
+    });
+    expect(saved.transaction.committed).toBe(true);
+
+    const failed = changeHarness();
+    failed.doctorActivity.insert.mockRejectedValueOnce(new Error('Activity write failed'));
+    await expect(failed.service.applyRuleUpdate('clinic-1', 'rule-1', patch, actor)).rejects.toThrow('Activity write failed');
+    expect(failed.transaction.committed).toBe(false);
+  });
+
   it('saves a 15-minute snapshot before the cutoff and the new 30-minute rule with one job', async () => {
     const { service, clinicalSetup, slots, save } = changeHarness();
     const updated = await service.applyRuleUpdate('clinic-1', 'rule-1', {

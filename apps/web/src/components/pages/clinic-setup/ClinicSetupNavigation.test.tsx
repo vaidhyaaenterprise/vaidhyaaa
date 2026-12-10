@@ -12,7 +12,6 @@ import {
   fetchServices,
   type DoctorApiRow,
 } from '@/lib/api/clinic-clinical';
-import { fetchClinicSettings, type ClinicSettingsResponse } from '@/lib/api/clinic-settings';
 import { fetchClinicUsers } from '@/lib/api/clinic-users';
 
 const FIRST_CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -33,24 +32,6 @@ function doctor(id: string, name: string): DoctorApiRow {
   return { id, name, qualification: 'MD', user_id: null, active: true };
 }
 
-function clinicSettings(clinicId: string): ClinicSettingsResponse {
-  return {
-    clinic_id: clinicId,
-    agent_enabled: true,
-    answering_mode: 'always',
-    fallback_phone: null,
-    overflow_after_rings: null,
-    booking_mode: 'pending_confirmation',
-    max_concurrent_calls: 3,
-    recording_retention_days: 10,
-    transcript_retention_days: 30,
-    notify_staff_on_pending_appointment: true,
-    pending_appointment_notification_channel: null,
-    allow_doctor_service_edit: false,
-    allow_patient_auto_cancel: false,
-  };
-}
-
 vi.mock('@/components/auth/AuthProvider', () => ({
   useAuth: () => ({
     effectiveRole: 'admin',
@@ -65,6 +46,15 @@ vi.mock('@/components/auth/AuthProvider', () => ({
         },
       ],
     },
+  }),
+}));
+
+vi.mock('@/hooks/useClinicSetupStatus', () => ({
+  useClinicSetupStatus: () => ({
+    status: 'ready',
+    data: { complete: true, guidanceComplete: true, completedCount: 4, steps: [] },
+    error: null,
+    refresh: vi.fn(),
   }),
 }));
 
@@ -99,11 +89,6 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
   replaceDoctorSchedules: vi.fn(),
 }));
 
-vi.mock('@/lib/api/clinic-settings', () => ({
-  fetchClinicSettings: vi.fn(),
-  patchClinicSettings: vi.fn(),
-}));
-
 vi.mock('@/lib/api/clinic-subscription', () => ({
   previewBookingRuleChange: vi.fn(),
 }));
@@ -124,7 +109,6 @@ const mockedFetchClinicHours = vi.mocked(fetchClinicHours);
 const mockedFetchHolidays = vi.mocked(fetchHolidays);
 const mockedFetchAllDoctorSchedules = vi.mocked(fetchAllDoctorSchedules);
 const mockedFetchBookingRules = vi.mocked(fetchBookingRules);
-const mockedFetchClinicSettings = vi.mocked(fetchClinicSettings);
 const mockedFetchClinicUsers = vi.mocked(fetchClinicUsers);
 
 beforeEach(() => {
@@ -144,7 +128,6 @@ describe('Clinic Setup navigation safety', () => {
     const firstHolidays = deferred<Awaited<ReturnType<typeof fetchHolidays>>>();
     const firstSchedules = deferred<Awaited<ReturnType<typeof fetchAllDoctorSchedules>>>();
     const firstRules = deferred<Awaited<ReturnType<typeof fetchBookingRules>>>();
-    const firstSettings = deferred<ClinicSettingsResponse>();
     const firstUsers = deferred<Awaited<ReturnType<typeof fetchClinicUsers>>>();
 
     mockedFetchDoctors.mockImplementation((clinicId) =>
@@ -179,11 +162,6 @@ describe('Clinic Setup navigation safety', () => {
     mockedFetchBookingRules.mockImplementation((clinicId) =>
       clinicId === FIRST_CLINIC_ID ? firstRules.promise : Promise.resolve([]),
     );
-    mockedFetchClinicSettings.mockImplementation((clinicId) =>
-      clinicId === FIRST_CLINIC_ID
-        ? firstSettings.promise
-        : Promise.resolve(clinicSettings(SECOND_CLINIC_ID)),
-    );
     mockedFetchClinicUsers.mockImplementation((clinicId) =>
       clinicId === FIRST_CLINIC_ID
         ? firstUsers.promise
@@ -192,14 +170,8 @@ describe('Clinic Setup navigation safety', () => {
 
     const { rerender, unmount } = render(<ClinicSetupPageContent />);
     await waitFor(() => {
-      expect(mockedFetchClinicUsers).toHaveBeenCalledWith(
-        FIRST_CLINIC_ID,
-        expect.any(AbortSignal),
-      );
-      expect(mockedFetchClinicHours).toHaveBeenCalledWith(
-        FIRST_CLINIC_ID,
-        expect.any(AbortSignal),
-      );
+      expect(mockedFetchClinicUsers).toHaveBeenCalledWith(FIRST_CLINIC_ID, expect.any(AbortSignal));
+      expect(mockedFetchClinicHours).toHaveBeenCalledWith(FIRST_CLINIC_ID, expect.any(AbortSignal));
     });
 
     const firstClinicSignals = [
@@ -214,15 +186,14 @@ describe('Clinic Setup navigation safety', () => {
         ([clinicId]) => clinicId === FIRST_CLINIC_ID,
       )?.[1],
       mockedFetchBookingRules.mock.calls.find(([clinicId]) => clinicId === FIRST_CLINIC_ID)?.[1],
-      mockedFetchClinicSettings.mock.calls.find(([clinicId]) => clinicId === FIRST_CLINIC_ID)?.[1],
       mockedFetchClinicUsers.mock.calls.find(([clinicId]) => clinicId === FIRST_CLINIC_ID)?.[1],
     ].filter((signal): signal is AbortSignal => signal instanceof AbortSignal);
 
     activeClinicId = SECOND_CLINIC_ID;
     rerender(<ClinicSetupPageContent />);
 
-    expect(await screen.findAllByText('Second Clinic Doctor')).not.toHaveLength(0);
-    expect(firstClinicSignals).toHaveLength(13);
+    expect(await screen.findAllByText('Dr. Second Clinic Doctor')).not.toHaveLength(0);
+    expect(firstClinicSignals).toHaveLength(12);
     expect(firstClinicSignals.every((signal) => signal.aborted)).toBe(true);
 
     await act(async () => {
@@ -232,7 +203,6 @@ describe('Clinic Setup navigation safety', () => {
       firstHolidays.resolve([]);
       firstSchedules.resolve([]);
       firstRules.resolve([]);
-      firstSettings.resolve(clinicSettings(FIRST_CLINIC_ID));
       firstUsers.resolve({ users: [], clinic_login_number: '1001' });
       await Promise.all([
         firstDoctors.promise,
@@ -241,12 +211,11 @@ describe('Clinic Setup navigation safety', () => {
         firstHolidays.promise,
         firstSchedules.promise,
         firstRules.promise,
-        firstSettings.promise,
         firstUsers.promise,
       ]);
     });
 
-    expect(screen.queryByText('First Clinic Doctor')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dr. First Clinic Doctor')).not.toBeInTheDocument();
     expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
 
     const secondClinicSignals = [
@@ -261,12 +230,11 @@ describe('Clinic Setup navigation safety', () => {
         ([clinicId]) => clinicId === SECOND_CLINIC_ID,
       )?.[1],
       mockedFetchBookingRules.mock.calls.find(([clinicId]) => clinicId === SECOND_CLINIC_ID)?.[1],
-      mockedFetchClinicSettings.mock.calls.find(([clinicId]) => clinicId === SECOND_CLINIC_ID)?.[1],
       mockedFetchClinicUsers.mock.calls.find(([clinicId]) => clinicId === SECOND_CLINIC_ID)?.[1],
     ].filter((signal): signal is AbortSignal => signal instanceof AbortSignal);
 
     unmount();
-    expect(secondClinicSignals).toHaveLength(13);
+    expect(secondClinicSignals).toHaveLength(12);
     expect(secondClinicSignals.every((signal) => signal.aborted)).toBe(true);
   });
 });

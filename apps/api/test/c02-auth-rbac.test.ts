@@ -20,8 +20,8 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
   let appointmentForMuruganId: string;
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ??
-      'postgresql://postgres:postgres@localhost:5433/vaidya_test';
+    process.env.DATABASE_URL =
+      process.env.TEST_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5433/vaidya_test';
     await prepareTestDatabase();
     app = await createTestApp();
     sql = postgres(process.env.DATABASE_URL, { max: 1 });
@@ -75,7 +75,11 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
 
     expect(response.statusCode).toBe(200);
     const body = apiSuccessBodySchema.parse(response.json());
-    const settings = (body.data as { settings: { agent_enabled: boolean; answering_mode: string; booking_mode: string } }).settings;
+    const settings = (
+      body.data as {
+        settings: { agent_enabled: boolean; answering_mode: string; booking_mode: string };
+      }
+    ).settings;
     expect(settings.agent_enabled).toBe(false);
     expect(settings.answering_mode).toBe('off');
     expect(settings.booking_mode).toBe('pending_confirmation');
@@ -251,7 +255,47 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     expect(errorBody.error.code).toBe('DOCTOR_NOT_OWNER');
   });
 
-  it('7. clinic admin can disable clinic user membership', async () => {
+  it('7. doctor can update only their own appointment status', async () => {
+    const headers = devAuthHeaders({
+      userId: SEED.DOCTOR_PRIYA_USER_ID,
+      clinicId: SEED.CLINIC_ID,
+      role: 'doctor',
+      doctorId: SEED.DOCTOR_PRIYA_ID,
+    });
+    const ownResponse = await app.inject({
+      method: 'PATCH',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/${appointmentForPriyaId}/status`,
+      headers,
+      payload: { status: 'no_show' },
+    });
+    expect(ownResponse.statusCode).toBe(200);
+    const ownBody = apiSuccessBodySchema.parse(ownResponse.json());
+    expect((ownBody.data as { appointment: { status: string } }).appointment.status).toBe(
+      'no_show',
+    );
+
+    const forbiddenResponse = await app.inject({
+      method: 'PATCH',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/${appointmentForMuruganId}/status`,
+      headers,
+      payload: { status: 'cancelled' },
+    });
+    expect(forbiddenResponse.statusCode).toBe(403);
+    const forbiddenBody = apiErrorBodySchema.parse(forbiddenResponse.json());
+    expect(forbiddenBody.error.code).toBe('DOCTOR_NOT_OWNER');
+
+    const rows = await sql<{ id: string; status: string }[]>`
+      SELECT id, status
+      FROM appointment_requests
+      WHERE id IN (${appointmentForPriyaId}::uuid, ${appointmentForMuruganId}::uuid)
+    `;
+    expect(rows.find((row) => row.id === appointmentForPriyaId)?.status).toBe('no_show');
+    expect(rows.find((row) => row.id === appointmentForMuruganId)?.status).toBe(
+      'pending_confirmation',
+    );
+  });
+
+  it('8. clinic admin can disable clinic user membership', async () => {
     const response = await app.inject({
       method: 'PATCH',
       url: `/v1/clinics/${createdClinicId}/members/${doctorMembershipId}`,
@@ -268,7 +312,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     expect((body.data as { membership: { active: boolean } }).membership.active).toBe(false);
   });
 
-  it('8. disabled clinic user cannot access clinic APIs', async () => {
+  it('9. disabled clinic user cannot access clinic APIs', async () => {
     const response = await app.inject({
       method: 'POST',
       url: `/v1/clinics/${createdClinicId}/doctors`,
@@ -286,7 +330,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     expect(response.statusCode).toBe(403);
   });
 
-  it('9. platform admin can globally disable a user', async () => {
+  it('10. platform admin can globally disable a user', async () => {
     const response = await app.inject({
       method: 'POST',
       url: `/internal/platform/users/${doctorLoginUserId}/disable`,
@@ -302,7 +346,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     expect((body.data as { user: { active: boolean } }).user.active).toBe(false);
   });
 
-  it('10. normal clinic admin cannot call /internal/platform/*', async () => {
+  it('11. normal clinic admin cannot call /internal/platform/*', async () => {
     const response = await app.inject({
       method: 'GET',
       url: '/internal/platform/clinics',

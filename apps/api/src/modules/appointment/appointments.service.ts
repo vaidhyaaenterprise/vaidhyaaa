@@ -18,6 +18,8 @@ export type AppointmentListItem = {
   id: string;
   patient_name: string;
   patient_phone: string | null;
+  patient_age: number | null;
+  patient_gender: string | null;
   doctor_id: string;
   doctor_name: string;
   clinic_service_id: string;
@@ -45,6 +47,10 @@ export type AppointmentActionRequestItem = {
   doctor_name: string;
   clinic_service_id: string;
   service_name: string;
+  appointment_start: string;
+  appointment_end: string;
+  requested_appointment_start: string | null;
+  requested_appointment_end: string | null;
   requested_date: string | null;
   requested_time_preference: string | null;
   requested_new_slot_id: string | null;
@@ -79,6 +85,126 @@ export type AppointmentActivityItem = {
   appointment_start: string;
   appointment_end: string;
 };
+
+export type DoctorAnalyticsItem = {
+  stats: {
+    confirmed_this_month: number;
+    new_confirmed_this_month: number;
+    follow_up_confirmed_this_month: number;
+    visited_this_month: number;
+    average_confirmed_per_day: number;
+  };
+  trends: {
+    confirmed: DoctorAnalyticsTrendSet;
+    visited: DoctorAnalyticsTrendSet;
+  };
+  top_conditions: Array<{ condition: string; count: number }>;
+  age_groups: Array<{ label: string; count: number }>;
+  monthly_summary: Array<DoctorAnalyticsTrendItem & { average_per_day: number }>;
+};
+
+export type ClinicAnalyticsItem = {
+  analytics: DoctorAnalyticsItem;
+  doctors: Array<{ id: string; name: string; active: boolean }>;
+  filters: {
+    doctor_id: string | null;
+    from: string;
+    to: string;
+    timezone: string;
+    defaulted_to_current_month: boolean;
+  };
+};
+
+export type DoctorAnalyticsTrendSet = {
+  daily: DoctorAnalyticsTrendItem[];
+  weekly: DoctorAnalyticsTrendItem[];
+  monthly: DoctorAnalyticsTrendItem[];
+};
+
+export type DoctorAnalyticsTrendItem = {
+  period_start: string;
+  label: string;
+  total: number;
+  new_patients: number;
+  follow_ups: number;
+};
+
+type AnalyticsRepositoryResult = Awaited<
+  ReturnType<Repositories['appointmentLifecycle']['getDoctorAnalytics']>
+>;
+
+function presentAnalytics(analytics: AnalyticsRepositoryResult): DoctorAnalyticsItem {
+  const mapPoint = (point: (typeof analytics.trends.confirmed.daily)[number]) => ({
+    period_start: point.periodStart,
+    label: point.label,
+    total: point.total,
+    new_patients: point.newPatients,
+    follow_ups: point.followUps,
+  });
+
+  return {
+    stats: {
+      confirmed_this_month: analytics.stats.confirmedThisMonth,
+      new_confirmed_this_month: analytics.stats.newConfirmedThisMonth,
+      follow_up_confirmed_this_month: analytics.stats.followUpConfirmedThisMonth,
+      visited_this_month: analytics.stats.visitedThisMonth,
+      average_confirmed_per_day: analytics.stats.averageConfirmedPerDay,
+    },
+    trends: {
+      confirmed: {
+        daily: analytics.trends.confirmed.daily.map(mapPoint),
+        weekly: analytics.trends.confirmed.weekly.map(mapPoint),
+        monthly: analytics.trends.confirmed.monthly.map(mapPoint),
+      },
+      visited: {
+        daily: analytics.trends.visited.daily.map(mapPoint),
+        weekly: analytics.trends.visited.weekly.map(mapPoint),
+        monthly: analytics.trends.visited.monthly.map(mapPoint),
+      },
+    },
+    top_conditions: analytics.topConditions,
+    age_groups: analytics.ageGroups,
+    monthly_summary: analytics.monthlySummary.map((point) => ({
+      ...mapPoint(point),
+      average_per_day: point.averagePerDay,
+    })),
+  };
+}
+
+function validCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function calendarDayNumber(value: string): number {
+  return Math.floor(new Date(`${value}T00:00:00Z`).getTime() / 86_400_000);
+}
+
+function currentMonthRange(today: string): { from: string; to: string } {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  return {
+    from: `${today.slice(0, 7)}-01`,
+    to: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+  };
+}
+
+function monthlyHistoryRange(
+  from: string,
+  to: string,
+  defaultedToCurrentMonth: boolean,
+): { from: string; to: string } {
+  const toYear = Number(to.slice(0, 4));
+  const toMonthIndex = Number(to.slice(5, 7)) - 1;
+  const sixMonthStart = new Date(Date.UTC(toYear, toMonthIndex - 5, 1)).toISOString().slice(0, 10);
+  const requestedStart = defaultedToCurrentMonth ? sixMonthStart : from;
+
+  return {
+    from: requestedStart < sixMonthStart ? sixMonthStart : requestedStart,
+    to,
+  };
+}
 
 function readJsonString(value: unknown, key: string): string | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -124,13 +250,30 @@ export class AppointmentsService {
     clinicId: string;
     doctorId?: string | null;
     status?: string[];
+    date?: string;
   }): Promise<AppointmentListItem[]> {
+    if (input.date !== undefined) {
+      const parsed = new Date(`${input.date}T00:00:00Z`);
+      if (
+        typeof input.date !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(input.date) ||
+        input.date.startsWith('0000') ||
+        Number.isNaN(parsed.getTime()) ||
+        parsed.toISOString().slice(0, 10) !== input.date
+      ) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'date must be a valid calendar date in YYYY-MM-DD format.',
+        );
+      }
+    }
     // Catch up before reading, including when a scheduled run was delayed.
     await this.repos.appointmentLifecycle.markPastConfirmedNoShows(input.clinicId);
     const rows = await this.repos.appointmentLifecycle.listAppointmentsForClinic({
       clinicId: input.clinicId,
       ...(input.doctorId ? { doctorId: input.doctorId } : {}),
       ...(input.status?.length ? { statuses: input.status } : {}),
+      ...(input.date ? { date: input.date } : {}),
     });
 
     const visitedAppointmentIds = rows
@@ -159,6 +302,8 @@ export class AppointmentsService {
         id: row.id,
         patient_name: row.patientName,
         patient_phone: row.patientPhone,
+        patient_age: row.patientAge ?? null,
+        patient_gender: row.patientGender ?? null,
         doctor_id: row.doctorId,
         doctor_name: doctorMap.get(row.doctorId) ?? 'Doctor',
         clinic_service_id: row.clinicServiceId,
@@ -171,7 +316,7 @@ export class AppointmentsService {
         source: row.createdByUserId ? ('manual' as const) : ('agent' as const),
         status: row.status,
         created_at: row.createdAt.toISOString(),
-        has_history: false,
+        has_history: row.hasHistory ?? false,
         ...(visit ? { visit_reason: visit.reasonForVisit } : {}),
         ...(visit?.examinationNotes !== undefined
           ? { examination_notes: visit.examinationNotes }
@@ -180,6 +325,93 @@ export class AppointmentsService {
         ...(visit?.advice !== undefined ? { advice: visit.advice } : {}),
       };
     });
+  }
+
+  async getDoctorAnalytics(input: {
+    clinicId: string;
+    doctorId: string;
+  }): Promise<DoctorAnalyticsItem> {
+    await this.repos.appointmentLifecycle.markPastConfirmedNoShows(input.clinicId);
+    const analytics = await this.repos.appointmentLifecycle.getDoctorAnalytics(
+      input.clinicId,
+      input.doctorId,
+    );
+    return presentAnalytics(analytics);
+  }
+
+  async getClinicAnalytics(input: {
+    clinicId: string;
+    doctorId?: string;
+    from?: string;
+    to?: string;
+  }): Promise<ClinicAnalyticsItem> {
+    if ((input.from && !input.to) || (!input.from && input.to)) {
+      throw new AppError('VALIDATION_ERROR', 'From and To dates must be selected together.');
+    }
+    if (input.from && !validCalendarDate(input.from)) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'from must be a valid calendar date in YYYY-MM-DD format.',
+      );
+    }
+    if (input.to && !validCalendarDate(input.to)) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'to must be a valid calendar date in YYYY-MM-DD format.',
+      );
+    }
+    if (input.from && input.to) {
+      const rangeDays = calendarDayNumber(input.to) - calendarDayNumber(input.from) + 1;
+      if (rangeDays < 1) {
+        throw new AppError('VALIDATION_ERROR', 'From date must be on or before To date.');
+      }
+      if (rangeDays > 366) {
+        throw new AppError('VALIDATION_ERROR', 'Analytics date range cannot exceed 366 days.');
+      }
+    }
+
+    const [[clinic], doctors] = await Promise.all([
+      this.repos.clinics.findClinicById(input.clinicId),
+      this.repos.clinical.listDoctors(input.clinicId),
+    ]);
+    if (!clinic) {
+      throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+    }
+    if (input.doctorId && !doctors.some((doctor) => doctor.id === input.doctorId)) {
+      throw new AppError('NOT_FOUND', 'Selected doctor was not found in this clinic.');
+    }
+
+    const defaultedToCurrentMonth = !input.from && !input.to;
+    const defaultRange = currentMonthRange(formatDateInTimezone(new Date(), clinic.timezone));
+    const fromDate = input.from ?? defaultRange.from;
+    const toDate = input.to ?? defaultRange.to;
+    const monthlyRange = monthlyHistoryRange(fromDate, toDate, defaultedToCurrentMonth);
+
+    await this.repos.appointmentLifecycle.markPastConfirmedNoShows(input.clinicId);
+    const analytics = await this.repos.appointmentLifecycle.getClinicAnalytics({
+      clinicId: input.clinicId,
+      ...(input.doctorId ? { doctorId: input.doctorId } : {}),
+      fromDate,
+      toDate,
+      monthlyFromDate: monthlyRange.from,
+      monthlyToDate: monthlyRange.to,
+    });
+
+    return {
+      analytics: presentAnalytics(analytics),
+      doctors: doctors
+        .map((doctor) => ({ id: doctor.id, name: doctor.name, active: doctor.active }))
+        .sort(
+          (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
+        ),
+      filters: {
+        doctor_id: input.doctorId ?? null,
+        from: fromDate,
+        to: toDate,
+        timezone: clinic.timezone,
+        defaulted_to_current_month: defaultedToCurrentMonth,
+      },
+    };
   }
 
   async listActionRequests(clinicId: string): Promise<AppointmentActionRequestItem[]> {
@@ -202,6 +434,12 @@ export class AppointmentsService {
       if (!appointment) {
         continue;
       }
+      const hasMatchingRequestedSlot =
+        action.requestType === 'reschedule' &&
+        action.requestedNewSlotId !== null &&
+        action.requestedSlotClinicId === clinicId &&
+        action.requestedSlotDoctorId === appointment.doctorId &&
+        action.requestedSlotClinicServiceId === appointment.clinicServiceId;
       results.push({
         id: action.id,
         appointment_id: action.appointmentId,
@@ -210,6 +448,14 @@ export class AppointmentsService {
         doctor_name: doctorMap.get(appointment.doctorId) ?? 'Doctor',
         clinic_service_id: appointment.clinicServiceId,
         service_name: serviceMap.get(appointment.clinicServiceId) ?? 'Service',
+        appointment_start: appointment.appointmentStart,
+        appointment_end: appointment.appointmentEnd,
+        requested_appointment_start: hasMatchingRequestedSlot
+          ? (action.requestedAppointmentStart ?? null)
+          : null,
+        requested_appointment_end: hasMatchingRequestedSlot
+          ? (action.requestedAppointmentEnd ?? null)
+          : null,
         requested_date: action.requestedNewDate,
         requested_time_preference: action.requestedNewTimePreference,
         requested_new_slot_id: action.requestedNewSlotId,

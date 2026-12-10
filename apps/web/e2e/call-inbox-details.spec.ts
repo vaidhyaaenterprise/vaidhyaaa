@@ -4,14 +4,19 @@ const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
 const ADMIN_ID = '00000000-0000-0000-0000-000000000102';
 
 async function mockCallInbox(page: Page) {
+  const activityRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/\/(?:doctor-activity|activity-log)\/events(?:\?|$)/.test(request.url()))
+      activityRequests.push(request.url());
+  });
   await page.addInitScript(
     ({ clinicId, userId }) => {
       localStorage.setItem(
-        'vaidya_dev_auth',
+        'vaidya_shared_auth_session_v1',
         JSON.stringify({
-          clinicId,
-          userId,
-          role: 'clinic_admin',
+          version: 1,
+          token: 'call-inbox-test-token',
+          profile: { clinicId, userId, role: 'clinic_admin' },
         }),
       );
     },
@@ -51,6 +56,9 @@ async function mockCallInbox(page: Page) {
       data = {
         items: Array.from({ length: 30 }, (_, index) => ({
           id: `call-${index}`,
+          call_id: `call-${index}`,
+          source_type: 'call',
+          source_id: `call-${index}`,
           patient_name: `Patient ${index}`,
           patient_phone: '9876543210',
           occurred_at: '2026-10-24T16:00:00Z',
@@ -76,6 +84,7 @@ async function mockCallInbox(page: Page) {
       }),
     });
   });
+  return activityRequests;
 }
 
 for (const width of [1440, 390]) {
@@ -83,7 +92,7 @@ for (const width of [1440, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 });
-    await mockCallInbox(page);
+    const activityRequests = await mockCallInbox(page);
     await page.goto('/call-inbox');
     const lowerCall = page.getByRole('button', { name: /View call details for Patient 28,/ });
     await lowerCall.scrollIntoViewIfNeeded();
@@ -95,6 +104,7 @@ for (const width of [1440, 390]) {
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Close call details' })).toBeFocused();
     await expect(panel.getByText('Patient 28', { exact: true })).toBeVisible();
+    expect(activityRequests).toEqual([]);
     await expect(panel.getByText('28 Oct 2026 at 9:30 AM')).toBeVisible();
     const bounds = await panel.boundingBox();
     expect(bounds?.y).toBe(0);
@@ -125,5 +135,6 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: `/private/tmp/vaidhyaa-call-details-${width}.png` });
     await panel.getByRole('button', { name: 'Close call details' }).click();
     await expect(panel).not.toBeVisible();
+    expect(activityRequests).toEqual([]);
   });
 }

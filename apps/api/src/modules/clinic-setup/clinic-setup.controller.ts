@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
 
 import {
@@ -77,6 +88,7 @@ function mapClinicUserRows(rows: Awaited<ReturnType<ClinicUsersService['listUser
     user_id: row.membership.userId,
     role: row.membership.role,
     doctor_id: row.membership.doctorId,
+    notification_phone: row.membership.notificationPhone,
     active: row.membership.active,
     doctor:
       row.membership.role === 'doctor'
@@ -182,6 +194,33 @@ export class ClinicSettingsController {
   }
 }
 
+@Controller('clinics/:clinicId/setup-guide')
+@ClinicScoped()
+export class ClinicSetupGuideController {
+  constructor(
+    @Inject(ClinicSettingsService) private readonly settingsService: ClinicSettingsService,
+  ) {}
+
+  @Get()
+  @ClinicAdmin()
+  async getSetupGuide(@Param('clinicId') clinicId: string) {
+    const result = await this.settingsService.getSetupGuide(clinicId);
+    return { setup_guide: { completed_once: result.completedOnce } };
+  }
+
+  @Post()
+  @HttpCode(200)
+  @ClinicAdmin()
+  async completeSetupGuide(
+    @Param('clinicId') clinicId: string,
+    @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
+  ) {
+    const auth = getAuthContext(request);
+    const result = await this.settingsService.completeSetupGuide(clinicId, auth.userId);
+    return { setup_guide: { completed_once: result.completedOnce } };
+  }
+}
+
 @Controller('clinics/:clinicId/users')
 @ClinicScoped()
 export class ClinicUsersController {
@@ -237,9 +276,11 @@ export class ClinicUsersController {
       user: {
         id: result.user.id,
         name: result.user.name,
+        phone: result.user.phone,
         username: result.user.username,
         active: result.user.active,
       },
+      notification_phone: result.membership.notificationPhone,
       membership: result.membership,
     };
   }
@@ -270,9 +311,11 @@ export class ClinicUsersController {
       user: {
         id: result.user.id,
         name: result.user.name,
+        phone: result.user.phone,
         username: result.user.username,
         active: result.user.active,
       },
+      notification_phone: result.membership.notificationPhone,
       membership: result.membership,
     };
   }

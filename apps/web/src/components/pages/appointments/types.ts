@@ -39,6 +39,10 @@ export interface AppointmentActionRequest {
   requestedDate: string;
   requestedTime: string;
   requestedNewSlotId?: string | null;
+  originalDate?: string;
+  originalTime?: string;
+  requestedSlotDate?: string;
+  requestedSlotTime?: string;
   reason: string;
   actionType: 'reschedule' | 'cancel';
   status: 'pending' | 'approved' | 'rejected';

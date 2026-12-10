@@ -258,6 +258,7 @@ export {
   callInboxSourceSchema,
   callTranscriptEntrySchema,
   CALL_INBOX_OUTCOMES,
+  normalizeCallInboxOutcome,
   type CallInboxItem,
   type CallInboxListResponse,
   type CallInboxOutcome,

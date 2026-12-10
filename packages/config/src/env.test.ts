@@ -17,6 +17,119 @@ const validApiEnv: Record<string, string> = {
 };
 
 describe('parseApiEnv', () => {
+  it('keeps optional lowercase Sarvam authoring credentials separate from the model API key', () => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      SARVAM_API_KEY: 'model-test-key',
+      sarvam_api_key: 'authoring-test-key',
+      sarvam_org_id: 'org-test',
+      sarvam_workspace_id: 'workspace-test',
+      sarvam_app_id: 'app-test',
+      sarvam_app_version: '3',
+      sarvam_connection_id: 'connection-test',
+    });
+    expect(env).toMatchObject({
+      SARVAM_API_KEY: 'model-test-key',
+      sarvam_api_key: 'authoring-test-key',
+      sarvam_org_id: 'org-test',
+      sarvam_workspace_id: 'workspace-test',
+      sarvam_app_id: 'app-test',
+      sarvam_app_version: '3',
+      sarvam_connection_id: 'connection-test',
+    });
+  });
+
+  it('defers incomplete or invalid Sarvam deployment setup validation to deployment operations', () => {
+    expect(parseApiEnv(validApiEnv).sarvam_api_key).toBeUndefined();
+    const env = parseApiEnv({ ...validApiEnv, sarvam_org_id: '', sarvam_app_version: 'not-ready' });
+    expect(env.sarvam_app_version).toBe('not-ready');
+    expect(env.sarvam_connection_id).toBeUndefined();
+    expect(
+      parseApiEnv({ ...validApiEnv, SARVAM_API_KEY: 'model-only' }).sarvam_api_key,
+    ).toBeUndefined();
+    expect(
+      parseApiEnv({ ...validApiEnv, sarvam_api_key: 'authoring-only' }).SARVAM_API_KEY,
+    ).toBeUndefined();
+  });
+
+  it('preserves a malformed explicit Sarvam connection for request-time rejection instead of a silent shared default', () => {
+    expect(parseApiEnv({ ...validApiEnv, sarvam_connection_id: '\n' }).sarvam_connection_id).toBe(
+      '\n',
+    );
+    expect(
+      parseApiEnv({ ...validApiEnv, sarvam_connection_id: '   ' }).sarvam_connection_id,
+    ).toBeUndefined();
+  });
+
+  it('defaults Evolution off and the WhatsApp country code to 91', () => {
+    const env = parseApiEnv(validApiEnv);
+    expect(env.EVOLUTION_ENABLED).toBe(false);
+    expect(env.WHATSAPP_DEFAULT_COUNTRY_CODE).toBe('91');
+    expect(env.EVOLUTION_TIMEOUT_MS).toBe(10000);
+  });
+
+  it('parses the configured Evolution provider without altering its key', () => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      EVOLUTION_ENABLED: 'true',
+      EVOLUTION_API_URL: 'https://evolution.example.test',
+      EVOLUTION_API_KEY: 'test-evolution-key',
+      EVOLUTION_INSTANCE: 'clinic instance',
+      WHATSAPP_DEFAULT_COUNTRY_CODE: '91',
+      EVOLUTION_TIMEOUT_MS: '8000',
+    });
+    expect(env).toMatchObject({
+      EVOLUTION_ENABLED: true,
+      EVOLUTION_API_KEY: 'test-evolution-key',
+      EVOLUTION_INSTANCE: 'clinic instance',
+      EVOLUTION_TIMEOUT_MS: 8000,
+    });
+  });
+
+  it('validates Evolution connection fields only when explicitly enabled', () => {
+    expect(() =>
+      parseApiEnv({
+        ...validApiEnv,
+        EVOLUTION_ENABLED: 'false',
+        EVOLUTION_API_URL: 'not-ready',
+        WHATSAPP_DEFAULT_COUNTRY_CODE: 'not-ready',
+      }),
+    ).not.toThrow();
+    expect(() => parseApiEnv({ ...validApiEnv, EVOLUTION_ENABLED: 'true' })).toThrow(
+      'EVOLUTION_API_URL is required',
+    );
+  });
+
+  it.each([
+    { EVOLUTION_API_URL: 'ftp://evolution.example.test' },
+    { EVOLUTION_API_URL: 'https://user:private-value@evolution.example.test' },
+    { EVOLUTION_API_URL: 'https://evolution.example.test?apikey=private-value' },
+    { EVOLUTION_API_URL: 'https://evolution.example.test#fragment' },
+    { EVOLUTION_API_KEY: '' },
+    { EVOLUTION_API_KEY: 'test-key\ninjected' },
+    { EVOLUTION_INSTANCE: '' },
+    { EVOLUTION_INSTANCE: '..' },
+    { EVOLUTION_INSTANCE: 'instance\ninjected' },
+    { WHATSAPP_DEFAULT_COUNTRY_CODE: '+91' },
+    { WHATSAPP_DEFAULT_COUNTRY_CODE: '0' },
+  ])('rejects unsafe or incomplete enabled Evolution configuration: %j', (patch) => {
+    expect(() =>
+      parseApiEnv({
+        ...validApiEnv,
+        EVOLUTION_ENABLED: 'true',
+        EVOLUTION_API_URL: 'https://evolution.example.test',
+        EVOLUTION_API_KEY: 'test-key',
+        EVOLUTION_INSTANCE: 'clinic',
+        ...patch,
+      }),
+    ).toThrow(EnvValidationError);
+  });
+
+  it.each(['0', '30001', 'not-a-timeout'])('bounds the Evolution timeout: %s', (timeout) => {
+    expect(() => parseApiEnv({ ...validApiEnv, EVOLUTION_TIMEOUT_MS: timeout })).toThrow(
+      EnvValidationError,
+    );
+  });
   it('parses valid API environment', () => {
     const env = parseApiEnv(validApiEnv);
     expect(env.API_PORT).toBe(3000);
@@ -24,6 +137,43 @@ describe('parseApiEnv', () => {
     expect(env.QUEUE_MODE).toBe('inline');
     expect(env.JOB_WORKER_ENABLED).toBe(false);
     expect(env.EMBEDDING_DIMENSIONS).toBe(1024);
+  });
+
+  it('accepts the canonical Brevo API key without changing the secret', () => {
+    const key = ' test-brevo-api-key ';
+    const env = parseApiEnv({ ...validApiEnv, BREVO_API_KEY: key });
+    expect(env.BREVO_API_KEY).toBe(key);
+  });
+
+  it('maps the exact existing Vercel Brevo_apikey name to the canonical key', () => {
+    const input = { ...validApiEnv, Brevo_apikey: 'test-brevo-alias-key' };
+    const env = parseApiEnv(input);
+    expect(env.BREVO_API_KEY).toBe('test-brevo-alias-key');
+    expect(env).not.toHaveProperty('Brevo_apikey');
+    expect(input).not.toHaveProperty('BREVO_API_KEY');
+  });
+
+  it('prefers a configured canonical Brevo key when both names are present', () => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      BREVO_API_KEY: 'test-canonical-key',
+      Brevo_apikey: 'test-alias-key',
+    });
+    expect(env.BREVO_API_KEY).toBe('test-canonical-key');
+  });
+
+  it.each(['', '   '])('uses the Brevo alias when the canonical key is blank (%j)', (blank) => {
+    const env = parseApiEnv({
+      ...validApiEnv,
+      BREVO_API_KEY: blank,
+      Brevo_apikey: 'test-alias-key',
+    });
+    expect(env.BREVO_API_KEY).toBe('test-alias-key');
+  });
+
+  it('treats blank Brevo keys as an unconfigured provider', () => {
+    const env = parseApiEnv({ ...validApiEnv, BREVO_API_KEY: ' ', Brevo_apikey: '' });
+    expect(env.BREVO_API_KEY).toBeUndefined();
   });
 
   it('requires a Gemini API key when Gemini embeddings are enabled', () => {

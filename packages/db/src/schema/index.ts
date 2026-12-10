@@ -11,6 +11,9 @@ export * from './tables/slot-management';
 export * from './tables/extended';
 export * from './tables/background-jobs';
 export * from './tables/otp';
+export * from './tables/doctor-activity';
+export * from './tables/whatsapp-notifications';
+export * from './tables/clinic-agent-deployments';
 
 import * as auth from './tables/auth';
 import * as appointments from './tables/appointments';
@@ -22,9 +25,12 @@ import * as conversations from './tables/conversations';
 import * as extended from './tables/extended';
 import * as platform from './tables/platform';
 import * as otp from './tables/otp';
+import * as doctorActivity from './tables/doctor-activity';
 import * as scheduling from './tables/scheduling';
 import * as slotManagement from './tables/slot-management';
 import * as subscriptions from './tables/subscriptions';
+import * as whatsappNotifications from './tables/whatsapp-notifications';
+import * as clinicAgentDeployments from './tables/clinic-agent-deployments';
 
 /** Drizzle schema map — mirrors SQL baseline, not auto-generated. */
 export const schema = {
@@ -41,6 +47,9 @@ export const schema = {
   ...conversations,
   ...backgroundJobs,
   ...otp,
+  ...doctorActivity,
+  ...whatsappNotifications,
+  ...clinicAgentDeployments,
 };
 
 export type VaidyaSchema = typeof schema;

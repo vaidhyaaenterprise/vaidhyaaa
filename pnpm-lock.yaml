@@ -53,6 +53,9 @@ importers:
       '@vaidya/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@vaidya/logging':
+        specifier: workspace:*
+        version: link:../../packages/logging
       '@vaidya/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -108,6 +111,9 @@ importers:
       '@supabase/supabase-js':
         specifier: ^2.112.3
         version: 2.112.3
+      '@vaidya/logging':
+        specifier: workspace:*
+        version: link:../../packages/logging
       '@vaidya/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -176,6 +182,9 @@ importers:
       '@vaidya/config':
         specifier: workspace:*
         version: link:../config
+      '@vaidya/logging':
+        specifier: workspace:*
+        version: link:../logging
       '@vaidya/shared':
         specifier: workspace:*
         version: link:../shared
@@ -192,6 +201,18 @@ importers:
       tsx:
         specifier: ^4.19.2
         version: 4.22.4
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.19.21)(jsdom@25.0.1)(terser@5.48.0)
+
+  packages/logging:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.19.21
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
       vitest:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.19.21)(jsdom@25.0.1)(terser@5.48.0)

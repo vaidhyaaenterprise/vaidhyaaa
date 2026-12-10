@@ -6,14 +6,14 @@ import type { MeResponse } from '@/lib/api/types';
 import {
   AUTH_TOKEN_STORAGE_KEY,
   DEV_AUTH_STORAGE_KEY,
+  SHARED_AUTH_SESSION_STORAGE_KEY,
   type DevAuthProfile,
 } from '@/lib/dev-auth/constants';
 import {
   clearDevAuthProfile,
   readAccessToken,
   readDevAuthProfile,
-  writeAccessToken,
-  writeDevAuthProfile,
+  writeAuthSession,
 } from '@/lib/dev-auth/storage';
 
 vi.mock('@/lib/dev-auth/storage', async (importOriginal) => ({
@@ -79,8 +79,7 @@ function SessionProbe() {
       <button
         type="button"
         onClick={() => {
-          writeAccessToken('admin-token');
-          writeDevAuthProfile(ADMIN_PROFILE);
+          writeAuthSession('admin-token', ADMIN_PROFILE);
           establishSession(ADMIN_SESSION);
         }}
       >
@@ -117,7 +116,7 @@ afterEach(() => {
   window.sessionStorage.clear();
 });
 
-describe('AuthProvider tab-scoped account verification', () => {
+describe('AuthProvider browser-wide account verification', () => {
   it('hydrates a newly signed-in session without a duplicate /me request', async () => {
     renderSession();
     await expectStatus('unauthenticated');
@@ -128,24 +127,167 @@ describe('AuthProvider tab-scoped account verification', () => {
     expect(readAccessToken()).toBe('admin-token');
     expect(readDevAuthProfile()).toEqual(ADMIN_PROFILE);
   });
-  it.each(['profile', 'token'] as const)(
-    'requires both credentials rather than %s alone',
-    async (only) => {
-      if (only === 'profile')
-        window.sessionStorage.setItem(DEV_AUTH_STORAGE_KEY, JSON.stringify(ADMIN_PROFILE));
-      else window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'orphan-token');
-      renderSession();
-      await expectStatus('unauthenticated');
-      expect(apiGet).not.toHaveBeenCalled();
-      expect(screen.getByTestId('auth-user')).toHaveTextContent('no user');
-    },
-  );
-  it('ignores a legacy shared profile even when an access token remains in this tab', async () => {
-    window.localStorage.setItem(DEV_AUTH_STORAGE_KEY, JSON.stringify(ADMIN_PROFILE));
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'copied-token');
+  it('never authenticates from a profile without a bearer credential', async () => {
+    window.sessionStorage.setItem(DEV_AUTH_STORAGE_KEY, JSON.stringify(ADMIN_PROFILE));
     renderSession();
     await expectStatus('unauthenticated');
     expect(apiGet).not.toHaveBeenCalled();
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('no user');
+  });
+  it('recovers a copied bearer credential only after the server validates the exact account', async () => {
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'copied-doctor-token');
+    const pending = deferred<MeResponse>();
+    vi.mocked(apiGet).mockReturnValue(pending.promise);
+    renderSession();
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/v1/me', expect.any(AbortSignal)));
+    expect(screen.getByTestId('auth-status')).toHaveTextContent('loading');
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('no user');
+    await act(async () => {
+      pending.resolve(DOCTOR_SESSION);
+      await pending.promise;
+    });
+    await expectStatus('authenticated');
+    expect(screen.getByTestId('auth-role')).toHaveTextContent('doctor');
+    expect(readDevAuthProfile()).toEqual(DOCTOR_PROFILE);
+    expect(window.localStorage.getItem(SHARED_AUTH_SESSION_STORAGE_KEY)).toBeTruthy();
+  });
+  it('verifies and restores a shared session in a manually opened tab', async () => {
+    writeAuthSession('admin-token', ADMIN_PROFILE);
+    window.sessionStorage.clear();
+
+    renderSession();
+
+    await expectStatus('authenticated');
+    expect(apiGet).toHaveBeenCalledWith('/v1/me', expect.any(AbortSignal));
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('Clinic Admin');
+    expect(readAccessToken()).toBe('admin-token');
+    expect(readDevAuthProfile()).toEqual(ADMIN_PROFILE);
+  });
+  it('publishes a pre-existing tab session only after server verification', async () => {
+    seedSession(ADMIN_PROFILE, 'legacy-admin-token');
+    expect(window.localStorage.getItem(SHARED_AUTH_SESSION_STORAGE_KEY)).toBeNull();
+
+    renderSession();
+    await expectStatus('authenticated');
+
+    expect(window.localStorage.getItem(SHARED_AUTH_SESSION_STORAGE_KEY)).toBeTruthy();
+    window.sessionStorage.clear();
+    expect(readAccessToken()).toBe('legacy-admin-token');
+    expect(readDevAuthProfile()).toEqual(ADMIN_PROFILE);
+  });
+  it('logs this tab out when another tab clears the shared browser session', async () => {
+    writeAuthSession('admin-token', ADMIN_PROFILE);
+    renderSession();
+    await expectStatus('authenticated');
+
+    window.localStorage.removeItem(SHARED_AUTH_SESSION_STORAGE_KEY);
+    fireEvent(
+      window,
+      new StorageEvent('storage', {
+        key: SHARED_AUTH_SESSION_STORAGE_KEY,
+        oldValue: 'shared-session',
+        newValue: null,
+      }),
+    );
+
+    await expectStatus('unauthenticated');
+    expect(readAccessToken()).toBeNull();
+    expect(readDevAuthProfile()).toBeNull();
+  });
+  it('migrates a copied legacy tab from its verified token without trusting an outdated shared role', async () => {
+    window.localStorage.setItem(DEV_AUTH_STORAGE_KEY, JSON.stringify(ADMIN_PROFILE));
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'copied-token');
+    vi.mocked(apiGet).mockResolvedValue(DOCTOR_SESSION);
+    renderSession();
+    await expectStatus('authenticated');
+    expect(apiGet).toHaveBeenCalledWith('/v1/me', expect.any(AbortSignal));
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('Doctor');
+    expect(screen.getByTestId('auth-role')).toHaveTextContent('doctor');
+    expect(readDevAuthProfile()).toEqual(DOCTOR_PROFILE);
+  });
+  it('rejects an expired legacy credential instead of trusting its profile hint', async () => {
+    window.localStorage.setItem(DEV_AUTH_STORAGE_KEY, JSON.stringify(ADMIN_PROFILE));
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'expired-token');
+    vi.mocked(apiGet).mockRejectedValue(
+      new ApiRequestError({ code: 'UNAUTHORIZED', message: 'Session expired' }),
+    );
+    renderSession();
+    await expectStatus('unauthenticated');
+    expect(readAccessToken()).toBeNull();
+    expect(readDevAuthProfile()).toBeNull();
+  });
+  it('does not choose the first membership when a copied token has ambiguous clinic access', async () => {
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'legacy-multi-clinic-token');
+    vi.mocked(apiGet).mockResolvedValue({
+      ...DOCTOR_SESSION,
+      clinics: [
+        DOCTOR_SESSION.clinics[0]!,
+        { ...DOCTOR_SESSION.clinics[0]!, clinic_id: '00000000-0000-0000-0000-000000000099' },
+      ],
+    });
+    renderSession();
+    await expectStatus('unauthenticated');
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('no user');
+    expect(readAccessToken()).toBeNull();
+  });
+  it('uses the server-verified token scope to recover the right clinic from multiple memberships', async () => {
+    const anotherClinic = '00000000-0000-0000-0000-000000000099';
+    const token = `${btoa(JSON.stringify({ sub: DOCTOR_USER_ID, clinicId: CLINIC_ID, clinicRole: 'doctor' }))}.test-signature`;
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    vi.mocked(apiGet).mockResolvedValue({
+      ...DOCTOR_SESSION,
+      clinics: [
+        { ...DOCTOR_SESSION.clinics[0]!, clinic_id: anotherClinic },
+        DOCTOR_SESSION.clinics[0]!,
+      ],
+    });
+    renderSession();
+    await expectStatus('authenticated');
+    expect(readDevAuthProfile()).toEqual(DOCTOR_PROFILE);
+  });
+  it('keeps a missed shared logout signed out while a legacy /me request is pending', async () => {
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'legacy-doctor-token');
+    const pending = deferred<MeResponse>();
+    vi.mocked(apiGet).mockReturnValue(pending.promise);
+    renderSession();
+    await waitFor(() => expect(apiGet).toHaveBeenCalledOnce());
+    // Another document logged out; no synthetic storage event is delivered.
+    window.localStorage.setItem(
+      SHARED_AUTH_SESSION_STORAGE_KEY,
+      JSON.stringify({ version: 1, signed_out: true }),
+    );
+    await act(async () => {
+      pending.resolve(DOCTOR_SESSION);
+      await pending.promise;
+    });
+    await expectStatus('unauthenticated');
+    expect(readAccessToken()).toBeNull();
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('no user');
+  });
+  it('does not migrate a malformed copied profile as a valid legacy session', async () => {
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'copied-token');
+    window.sessionStorage.setItem(DEV_AUTH_STORAGE_KEY, '{malformed');
+    renderSession();
+    await expectStatus('unauthenticated');
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+  it('reconciles an account change missed during a suspended legacy verification', async () => {
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'legacy-doctor-token');
+    const pending = deferred<MeResponse>();
+    vi.mocked(apiGet).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ADMIN_SESSION);
+    renderSession();
+    await waitFor(() => expect(apiGet).toHaveBeenCalledOnce());
+    window.localStorage.setItem(
+      SHARED_AUTH_SESSION_STORAGE_KEY,
+      JSON.stringify({ version: 1, token: 'admin-token', profile: ADMIN_PROFILE }),
+    );
+    await act(async () => {
+      pending.resolve(DOCTOR_SESSION);
+      await pending.promise;
+    });
+    await expectStatus('authenticated');
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('Clinic Admin');
+    expect(readDevAuthProfile()).toEqual(ADMIN_PROFILE);
   });
   it('selects the exact doctor membership even when an admin membership appears first', async () => {
     seedSession(DOCTOR_PROFILE, 'doctor-token');
@@ -240,10 +382,11 @@ describe('AuthProvider tab-scoped account verification', () => {
     expect(readAccessToken()).toBe('admin-token');
     expect(apiGet).toHaveBeenCalledOnce();
   });
-  it('revalidates a BFCache-restored page instead of retaining an old authenticated view', async () => {
+  it('revalidates a BFCache-restored page after the shared browser session was cleared', async () => {
     seedSession();
     renderSession();
     await expectStatus('authenticated');
+    window.localStorage.removeItem(SHARED_AUTH_SESSION_STORAGE_KEY);
     window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
     const event = new Event('pageshow');
     Object.defineProperty(event, 'persisted', { value: true });

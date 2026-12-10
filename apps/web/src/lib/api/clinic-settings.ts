@@ -1,4 +1,4 @@
-import { apiGet, apiPatch } from '@/lib/api/client';
+import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
 
 import type { ClinicProfilePatchInput, ClinicProfileResponse } from '@vaidya/shared';
 
@@ -18,6 +18,17 @@ export type ClinicSettingsResponse = {
   allow_patient_auto_cancel: boolean;
 };
 
+type SettingsListener = (clinicId: string, settings: ClinicSettingsResponse) => void;
+const settingsListeners = new Set<SettingsListener>();
+
+/** Share acknowledged changes between controls in this tab without caching auth data. */
+export function subscribeClinicSettings(listener: SettingsListener): () => void {
+  settingsListeners.add(listener);
+  return () => {
+    settingsListeners.delete(listener);
+  };
+}
+
 export async function fetchClinicSettings(clinicId: string, signal?: AbortSignal) {
   const data = await apiGet<{ settings: ClinicSettingsResponse }>(
     `/v1/clinics/${clinicId}/settings`,
@@ -30,10 +41,7 @@ export type ClinicProfile = ClinicProfileResponse;
 export type ClinicProfilePatch = ClinicProfilePatchInput;
 
 export async function fetchClinicProfile(clinicId: string, signal?: AbortSignal) {
-  const data = await apiGet<{ clinic: ClinicProfile }>(
-    `/v1/clinics/${clinicId}/profile`,
-    signal,
-  );
+  const data = await apiGet<{ clinic: ClinicProfile }>(`/v1/clinics/${clinicId}/profile`, signal);
   return data.clinic;
 }
 
@@ -50,5 +58,27 @@ export async function patchClinicSettings(
     `/v1/clinics/${clinicId}/settings`,
     patch,
   );
+  for (const listener of settingsListeners) listener(clinicId, data.settings);
   return data.settings;
+}
+
+export type ClinicSetupGuideStatus = {
+  completed_once: boolean;
+};
+
+export async function fetchClinicSetupGuideStatus(clinicId: string, signal?: AbortSignal) {
+  const data = await apiGet<{ setup_guide: ClinicSetupGuideStatus }>(
+    `/v1/clinics/${clinicId}/setup-guide`,
+    signal,
+  );
+  return data.setup_guide;
+}
+
+export async function completeClinicSetupGuide(clinicId: string) {
+  const data = await apiPost<{ setup_guide: ClinicSetupGuideStatus }>(
+    `/v1/clinics/${clinicId}/setup-guide`,
+    undefined,
+    { retryTransient: true },
+  );
+  return data.setup_guide;
 }

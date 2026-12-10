@@ -72,6 +72,7 @@ function clinicUsersResponse(): { clinic_login_number: string; users: ClinicUser
         user_id: ADMIN_USER_ID,
         role: 'clinic_admin' as const,
         doctor_id: null,
+        notification_phone: null,
         active: true,
         user: {
           id: ADMIN_USER_ID,
@@ -88,6 +89,7 @@ function clinicUsersResponse(): { clinic_login_number: string; users: ClinicUser
         user_id: DOCTOR_USER_ID,
         role: 'doctor' as const,
         doctor_id: DOCTOR_ID,
+        notification_phone: '8778758463',
         active: true,
         doctor: {
           qualification: 'MD',
@@ -97,7 +99,7 @@ function clinicUsersResponse(): { clinic_login_number: string; users: ClinicUser
           id: DOCTOR_USER_ID,
           name: 'Dr Existing',
           email: null,
-          phone: null,
+          phone: '9999999999',
           username: 'existing.1003',
           active: true,
         },
@@ -126,6 +128,7 @@ function clinicUsersWithDoctorLoginResponse({
         user_id: NEW_DOCTOR_USER_ID,
         role: 'doctor' as const,
         doctor_id: doctorId,
+        notification_phone: '9876543210',
         active: true,
         user: {
           id: NEW_DOCTOR_USER_ID,
@@ -152,6 +155,7 @@ function clinicUsersWithAdminLoginResponse() {
         user_id: NEW_ADMIN_USER_ID,
         role: 'clinic_admin' as const,
         doctor_id: null,
+        notification_phone: null,
         active: true,
         user: {
           id: NEW_ADMIN_USER_ID,
@@ -185,11 +189,23 @@ beforeEach(() => {
     },
   ]);
   mockedCreateClinicUserLogin.mockReset().mockResolvedValue({
-    user: { id: 'new-user', name: 'Dr Priya Kumar', username: 'priya.login.1003', active: true },
+    notification_phone: '9876543210',
+    user: {
+      id: 'new-user',
+      name: 'Dr Priya Kumar',
+      username: 'priya.login.1003',
+      active: true,
+    },
     membership: {},
   });
   mockedUpdateClinicUserLogin.mockReset().mockResolvedValue({
-    user: { id: DOCTOR_USER_ID, name: 'Dr Existing', username: 'updated.1003', active: true },
+    notification_phone: '8778758463',
+    user: {
+      id: DOCTOR_USER_ID,
+      name: 'Dr Existing',
+      username: 'updated.1003',
+      active: true,
+    },
     membership: {},
   });
   mockedDeleteClinicUserLogin.mockReset().mockResolvedValue({
@@ -208,7 +224,7 @@ describe('UserManagement', () => {
     render(<UserManagement />);
 
     expect(await screen.findByText('Merp Admin')).toBeInTheDocument();
-    expect(screen.getByText('Dr Existing')).toBeInTheDocument();
+    expect(screen.getByText('Dr. Existing')).toBeInTheDocument();
     expect(screen.getByText('merp.1003')).toBeInTheDocument();
     expect(screen.getByText('existing.1003')).toBeInTheDocument();
     expect(screen.getByText('MD')).toBeInTheDocument();
@@ -302,6 +318,7 @@ describe('UserManagement', () => {
         },
       ]);
     mockedCreateClinicUserLogin.mockResolvedValueOnce({
+      notification_phone: '9876543210',
       user: {
         id: NEW_DOCTOR_USER_ID,
         name: 'Dr Newly Added',
@@ -319,15 +336,18 @@ describe('UserManagement', () => {
     expect(mockedFetchDoctors).toHaveBeenCalledTimes(2);
 
     const doctorSelect = within(dialog).getByLabelText('Doctor');
-    expect(within(doctorSelect).getByRole('option', { name: 'Dr Newly Added' })).toHaveAttribute(
+    expect(within(doctorSelect).getByRole('option', { name: 'Dr. Newly Added' })).toHaveAttribute(
       'value',
       NEW_DOCTOR_ID,
     );
-    expect(within(doctorSelect).queryByRole('option', { name: 'Dr Existing' })).toBeNull();
+    expect(within(doctorSelect).queryByRole('option', { name: 'Dr. Existing' })).toBeNull();
 
     fireEvent.change(doctorSelect, { target: { value: NEW_DOCTOR_ID } });
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Newly Added' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Doctor mobile number'), {
+      target: { value: '9876543210' },
     });
     fireEvent.change(within(dialog).getByLabelText('Password'), {
       target: { value: 'secure123' },
@@ -343,6 +363,7 @@ describe('UserManagement', () => {
         login_name: 'newly.added',
         password: 'secure123',
         doctor_id: NEW_DOCTOR_ID,
+        phone: '9876543210',
       });
     });
     expect(
@@ -396,7 +417,7 @@ describe('UserManagement', () => {
 
     fireEvent.click(addLogin);
     const dialog = await screen.findByRole('dialog', { name: 'Add a new login' });
-    expect(within(dialog).getByRole('option', { name: 'Dr Newly Added' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('option', { name: 'Dr. Newly Added' })).toBeInTheDocument();
   });
 
   it('prevents an access update from cancelling the Add login refresh', async () => {
@@ -502,6 +523,10 @@ describe('UserManagement', () => {
     expect(within(dialog).getByLabelText('Username')).toHaveValue('dr.priya.kumar');
     expect(within(dialog).getByText('.1003')).toBeInTheDocument();
 
+    fireEvent.change(within(dialog).getByLabelText('Doctor mobile number'), {
+      target: { value: '9876543210' },
+    });
+
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Priya Login' },
     });
@@ -519,6 +544,7 @@ describe('UserManagement', () => {
         login_name: 'priya.login',
         password: 'secure123',
         doctor_id: UNLINKED_DOCTOR_ID,
+        phone: '9876543210',
       });
     });
     expect(
@@ -546,6 +572,7 @@ describe('UserManagement', () => {
       .mockResolvedValueOnce(clinicUsersResponse())
       .mockResolvedValue(clinicUsersWithAdminLoginResponse());
     mockedCreateClinicUserLogin.mockResolvedValueOnce({
+      notification_phone: null,
       user: {
         id: NEW_ADMIN_USER_ID,
         name: 'Front Desk Admin',
@@ -560,6 +587,7 @@ describe('UserManagement', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Add a new login' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Clinic admin' }));
+    expect(within(dialog).queryByLabelText('Doctor mobile number')).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Front Desk Admin' },
     });
@@ -610,13 +638,14 @@ describe('UserManagement', () => {
 
   it('edits only changed credential fields and keeps the clinic suffix server-controlled', async () => {
     render(<UserManagement />);
-    await screen.findByText('Dr Existing');
+    await screen.findByText('Dr. Existing');
     fireEvent.click(screen.getByRole('button', { name: 'Edit credentials for existing.1003' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Edit login credentials' });
     const usernameInput = within(dialog).getByLabelText('Username');
     expect(usernameInput).toHaveValue('existing');
     expect(within(dialog).getByText('.1003')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Doctor mobile number')).toHaveValue('8778758463');
 
     fireEvent.change(usernameInput, { target: { value: 'Doctor Updated' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
@@ -628,9 +657,31 @@ describe('UserManagement', () => {
     });
   });
 
+  it('requires a 10-digit doctor mobile number and allows updating it independently', async () => {
+    render(<UserManagement />);
+    await screen.findByText('Dr. Existing');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit credentials for existing.1003' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Edit login credentials' });
+    const phoneInput = within(dialog).getByLabelText('Doctor mobile number');
+    fireEvent.change(phoneInput, { target: { value: '12345' } });
+    expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    fireEvent.submit(phoneInput.closest('form')!);
+    expect(within(dialog).getByText('Enter a valid 10-digit doctor mobile number.')).toBeVisible();
+
+    fireEvent.change(phoneInput, { target: { value: '9988776655' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(mockedUpdateClinicUserLogin).toHaveBeenCalledWith(CLINIC_ID, DOCTOR_MEMBERSHIP_ID, {
+        phone: '9988776655',
+      });
+    });
+  });
+
   it('requires confirmation before revoking a doctor login', async () => {
     render(<UserManagement />);
-    await screen.findByText('Dr Existing');
+    await screen.findByText('Dr. Existing');
     fireEvent.click(screen.getByRole('button', { name: 'Delete login for existing.1003' }));
 
     const dialog = screen.getByRole('alertdialog', { name: 'Delete this login?' });

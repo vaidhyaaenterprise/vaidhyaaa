@@ -1,3 +1,4 @@
+import type { MessagingProvider } from '@vaidya/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { type ApiEnv } from '@vaidya/config';
@@ -49,8 +50,10 @@ describe('AuthService password login', () => {
       {} as DatabaseService,
       { JWT_SECRET: 'test-secret' } as ApiEnv,
       {} as EmailService,
+      {} as MessagingProvider,
     );
     (service as unknown as { repos: Repositories }).repos = {
+      portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) },
       auth: {
         findUserByUsernameOrEmail,
         touchUserLastLogin,
@@ -108,6 +111,7 @@ describe('AuthService password login', () => {
       {} as DatabaseService,
       { JWT_SECRET: 'test-secret' } as ApiEnv,
       {} as EmailService,
+      {} as MessagingProvider,
     );
     (service as unknown as { repos: Repositories }).repos = {
       auth: {
@@ -163,8 +167,12 @@ describe('role-specific password sessions', () => {
       {} as DatabaseService,
       { JWT_SECRET: 'test-secret' } as ApiEnv,
       {} as EmailService,
+      {} as MessagingProvider,
     );
-    (service as unknown as { repos: Repositories }).repos = { auth } as unknown as Repositories;
+    (service as unknown as { repos: Repositories }).repos = {
+      auth,
+      portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) },
+    } as unknown as Repositories;
     return { service, auth };
   }
 

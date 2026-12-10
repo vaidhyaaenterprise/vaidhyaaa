@@ -1,11 +1,19 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
+import { getApiLogger } from '../../common/logger/logger.service';
 
 import { type ApiEnv } from '@vaidya/config';
 import { createRepositories, DatabaseService, type Repositories } from '@vaidya/db';
-import { AppError, type AuthContext, type ClinicRole, type PlatformRole } from '@vaidya/shared';
+import {
+  AppError,
+  ADAPTER_TOKENS,
+  type AuthContext,
+  type ClinicRole,
+  type MessagingProvider,
+  type PlatformRole,
+} from '@vaidya/shared';
 
 import { hashPassword, verifyPassword } from '../../common/crypto/password';
 import { generateOtp, hashOtp, verifyOtp } from '../../common/crypto/otp';
@@ -13,6 +21,8 @@ import { DEV_AUTH_HEADERS } from '../../common/constants/auth.constants';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../../modules/database/database.module';
 import { EmailService } from '../email/email.service';
+import { normalizeWhatsAppRecipient } from '../../common/adapters/whatsapp-message-templates';
+import { isDefiniteOtpDeliveryFailure, sendWhatsAppOtp } from './otp-delivery';
 import type { DatabaseConnection, OtpPurpose } from '@vaidya/db';
 import type {
   ForgotPasswordInput,
@@ -64,12 +74,15 @@ type AccessTokenPayload = {
 export class AuthService {
   private readonly repos: Repositories;
   private readonly passwordResetCooldowns = new Map<string, number>();
+  private readonly activityLogger = new Logger('AuthActivity');
+  private readonly emailLogger = new Logger('AuthEmail');
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(API_ENV) private readonly env: ApiEnv,
     @Inject(EmailService) private readonly emailService: EmailService,
+    @Inject(ADAPTER_TOKENS.MessagingProvider) private readonly messaging: MessagingProvider,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -242,16 +255,53 @@ export class AuthService {
       throw new AppError('UNAUTHORIZED', 'Login is allowed only for invited users.');
     }
 
-    const otp = DEV_STUB_OTP;
+    const localStub =
+      this.env.EVOLUTION_ENABLED === false &&
+      this.env.APP_ENV === 'local' &&
+      this.env.NODE_ENV === 'test' &&
+      !this.env.EVOLUTION_API_URL &&
+      !this.env.EVOLUTION_API_KEY &&
+      !this.env.EVOLUTION_INSTANCE;
+    if (!localStub && !this.env.EVOLUTION_ENABLED) {
+      throw new AppError('PROVIDER_FAILURE', 'WhatsApp messaging is not enabled.', {
+        channel: 'whatsapp',
+        provider: 'evolution',
+        reason: 'provider_disabled',
+      });
+    }
+    const phone = localStub
+      ? null
+      : normalizeWhatsAppRecipient(user.phone ?? '', this.env.WHATSAPP_DEFAULT_COUNTRY_CODE);
+    const otp = localStub ? DEV_STUB_OTP : generateOtp(6);
     const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-    const [challenge] = await this.repos.auth.createOtpChallenge({
-      identifier,
+    const purpose = `login:${user.id}`;
+    const { challenge, retryAfterMs } = await this.repos.auth.issueBoundOtpChallenge({
+      identifier: user.id,
+      purpose,
       otpHash: this.hashOtp(otp),
       expiresAt,
     });
 
+    if (retryAfterMs > 0)
+      throw new AppError('RATE_LIMITED', 'Please wait a minute before requesting another code.');
+
     if (!challenge) {
       throw new AppError('INTERNAL_ERROR', 'Failed to create OTP challenge.');
+    }
+
+    if (phone) {
+      try {
+        await sendWhatsAppOtp(this.messaging, phone, otp, 'portal login');
+      } catch (error) {
+        if (isDefiniteOtpDeliveryFailure(error)) {
+          try {
+            await this.repos.auth.invalidateOtpChallenge(challenge.id, purpose);
+          } catch {
+            this.emailLogger.warn('A rejected sign-in code could not be invalidated.');
+          }
+        }
+        throw error;
+      }
     }
 
     return {
@@ -262,19 +312,28 @@ export class AuthService {
 
   async verifyOtp(
     input: VerifyOtpInput,
+    activityRequestId?: string,
   ): Promise<{ access_token: string; user: MeResponse['user']; clinics: MeResponse['clinics'] }> {
     const [challenge] = await this.repos.auth.findActiveOtpChallenge(input.challenge_id);
 
-    if (!challenge || !this.verifyOtpHash(input.otp, challenge.otpHash)) {
+    if (!challenge || challenge.purpose !== `login:${challenge.identifier}`) {
       throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
     }
-
-    await this.repos.auth.consumeOtpChallenge(challenge.id);
-
-    const [user] = await this.repos.auth.findUserByIdentifier(challenge.identifier);
+    if (!this.verifyOtpHash(input.otp, challenge.otpHash)) {
+      await this.repos.auth.rejectOtpChallengeAttempt(challenge.id, challenge.purpose);
+      throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
+    }
+    const [user] = await this.repos.auth.findUserById(challenge.identifier);
     if (!user || !user.active) {
       throw new AppError('UNAUTHORIZED', 'User account is inactive or not found.');
     }
+
+    const consumed = await this.repos.auth.consumeOtpChallenge(
+      challenge.id,
+      challenge.purpose,
+      challenge.otpHash,
+    );
+    if (consumed.length !== 1) throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
 
     const auth = await this.resolveAuthContext({
       userId: user.id,
@@ -282,14 +341,21 @@ export class AuthService {
     });
 
     const me = await this.getMe(auth);
+    const accessToken = this.createAccessToken(user.id);
+    await this.recordSuccessfulSignIn(auth, activityRequestId);
     return {
-      access_token: this.createAccessToken(user.id),
+      access_token: accessToken,
       user: me.user,
       clinics: me.clinics,
     };
   }
 
-  async loginWithUsernamePassword(username: string, password: string, requestedRole?: ClinicRole) {
+  async loginWithUsernamePassword(
+    username: string,
+    password: string,
+    requestedRole?: ClinicRole,
+    activityRequestId?: string,
+  ) {
     const normalized = username.trim().toLowerCase();
     const invalidCredentialsMessage = requestedRole
       ? 'Invalid username or password for the selected role.'
@@ -310,6 +376,7 @@ export class AuthService {
     const platformRole = user.platformRole as PlatformRole | null;
     let clinics: MeResponse['clinics'] = [];
     let loginScope: LoginScope | undefined;
+    let activityAuth: AuthContext | undefined;
 
     if (requestedRole && (platformRole === 'platform_admin' || platformRole === 'support')) {
       throw new AppError('FORBIDDEN', 'This account cannot sign in with the selected clinic role.');
@@ -337,6 +404,13 @@ export class AuthService {
       }
 
       loginScope = { clinicId: membership.clinicId, clinicRole };
+      activityAuth = {
+        userId: user.id,
+        ...loginScope,
+        ...(clinicRole === 'doctor' && membership.doctorId
+          ? { doctorId: membership.doctorId }
+          : {}),
+      };
 
       clinics = memberships.map((row) => ({
         clinic_id: row.clinicId,
@@ -347,9 +421,11 @@ export class AuthService {
     }
 
     await this.repos.auth.touchUserLastLogin(user.id);
+    const accessToken = this.createAccessToken(user.id, loginScope);
+    if (activityAuth) await this.recordSuccessfulSignIn(activityAuth, activityRequestId);
 
     return {
-      access_token: this.createAccessToken(user.id, loginScope),
+      access_token: accessToken,
       user: {
         id: user.id,
         name: user.name,
@@ -465,7 +541,12 @@ export class AuthService {
       throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
     }
 
-    await send(otp);
+    try {
+      await send(otp);
+    } catch (error) {
+      await this.invalidateRejectedEmailOtp(token.id, error);
+      throw error;
+    }
   }
 
   private async issuePasswordResetCode(email: string): Promise<void> {
@@ -499,7 +580,47 @@ export class AuthService {
       throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
     }
 
-    await this.emailService.sendPasswordResetCode(email, otp);
+    let phone: string | null = null;
+    if (this.env.EVOLUTION_ENABLED && user.phone) {
+      try {
+        phone = normalizeWhatsAppRecipient(user.phone, this.env.WHATSAPP_DEFAULT_COUNTRY_CODE);
+      } catch {
+        /* An invalid saved phone cannot replace the valid email destination. */
+      }
+    }
+    const deliveries = await Promise.allSettled([
+      this.emailService.sendPasswordResetCode(email, otp),
+      ...(phone ? [sendWhatsAppOtp(this.messaging, phone, otp, 'password reset')] : []),
+    ]);
+    if (!deliveries.some((delivery) => delivery.status === 'fulfilled')) {
+      const failures = deliveries.filter(
+        (delivery): delivery is PromiseRejectedResult => delivery.status === 'rejected',
+      );
+      const error: unknown =
+        failures[0]?.reason ??
+        new AppError('PROVIDER_FAILURE', 'Verification delivery could not be confirmed.');
+      const invalidated =
+        failures.every((failure) => isDefiniteOtpDeliveryFailure(failure.reason)) &&
+        (await this.invalidateRejectedEmailOtp(token.id, error));
+      if (invalidated && this.passwordResetCooldowns.get(email) === now) {
+        this.passwordResetCooldowns.delete(email);
+      }
+      throw error;
+    }
+  }
+
+  private async invalidateRejectedEmailOtp(tokenId: string, error: unknown): Promise<boolean> {
+    if (!isDefiniteOtpDeliveryFailure(error)) return false;
+
+    try {
+      // Scope cleanup to this attempt. A concurrent request may have issued a
+      // newer token while the email provider was responding.
+      await this.repos.otp.markUsed(tokenId);
+      return true;
+    } catch {
+      this.emailLogger.warn('A rejected email verification code could not be invalidated.');
+      return false;
+    }
   }
 
   private async verifyOtpToken(
@@ -539,6 +660,38 @@ export class AuthService {
       await this.repos.otp.markVerified(token.id);
     } else {
       await this.repos.otp.markVerifiedOnly(token.id);
+    }
+  }
+
+  /** Called only after a new password/OTP sign-in succeeds, never for token restoration. */
+  private async recordSuccessfulSignIn(auth: AuthContext, requestId?: string): Promise<void> {
+    getApiLogger().info('Portal sign-in succeeded', {
+      event: 'authentication_succeeded',
+      user_id: auth.userId,
+      ...(requestId ? { request_id: requestId } : {}),
+    });
+    if (!auth.clinicId) return;
+    const attribution = {
+      clinicId: auth.clinicId,
+      actorUserId: auth.userId,
+      requestId: requestId || randomUUID(),
+    };
+    try {
+      if (auth.clinicRole === 'doctor' && auth.doctorId) {
+        await this.repos.portalActivity.insertAuthEvent({
+          ...attribution,
+          actorRole: 'doctor',
+          doctorId: auth.doctorId,
+        });
+      } else if (auth.clinicRole === 'clinic_admin') {
+        await this.repos.portalActivity.insertAuthEvent({
+          ...attribution,
+          actorRole: 'clinic_admin',
+        });
+      }
+    } catch {
+      // A telemetry outage must not change valid credential verification or leak credentials.
+      this.activityLogger.warn('A successful portal sign-in could not be recorded.');
     }
   }
 

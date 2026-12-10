@@ -10,5 +10,13 @@ export const APPOINTMENT_STATUSES = [
   'conflict_required',
 ] as const;
 
+export const EDITABLE_APPOINTMENT_STATUSES = [
+  'confirmed',
+  'cancelled',
+  'no_show',
+  'visited',
+] as const;
+
 export const appointmentStatusSchema = z.enum(APPOINTMENT_STATUSES);
 export type AppointmentStatus = z.infer<typeof appointmentStatusSchema>;
+export type EditableAppointmentStatus = (typeof EDITABLE_APPOINTMENT_STATUSES)[number];

@@ -1,0 +1,278 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  auditLogs,
+  clinicSettings,
+  createRepositories,
+  DatabaseService,
+  eq,
+  type Database,
+  type DatabaseConnection,
+  type Repositories,
+  type SarvamDeploymentOperation,
+} from '@vaidya/db';
+import { AppError } from '@vaidya/shared';
+import {
+  SarvamDeploymentError,
+  SarvamDeploymentProvider,
+} from '../../common/adapters/sarvam-deployment.provider';
+import { DATABASE_CONNECTION } from '../database/database.module';
+
+type Settings = typeof clinicSettings.$inferSelect;
+type SettingsPatch = Partial<typeof clinicSettings.$inferInsert>;
+type OperationPlan = {
+  kind: 'operation';
+  operation: SarvamDeploymentOperation;
+  token: string;
+  deploymentId: string | null;
+  previousState: 'not_created' | 'active' | 'paused';
+  previousCertain: boolean;
+};
+type Plan = OperationPlan | { kind: 'saved'; settings: Settings } | { kind: 'uncertain' };
+const LEASE_MS = 60_000;
+function busy(): AppError {
+  return new AppError(
+    'CONFLICT',
+    'Another voice agent change is being processed. Please wait and try again.',
+  );
+}
+function uncertain(
+  reason: 'outcome_uncertain' | 'persistence_failed',
+  retryable = false,
+): AppError {
+  return new AppError(
+    'PROVIDER_FAILURE',
+    'The voice agent deployment change could not be confirmed.',
+    { provider: 'sarvam_deployment', reason, outcomeUncertain: true, retryable },
+  );
+}
+
+/** HTTP calls never hold database locks; identity is retained before publishing Active. */
+@Injectable()
+export class ClinicAgentDeploymentService {
+  private readonly repos: Repositories;
+  private readonly logger = new Logger(ClinicAgentDeploymentService.name);
+  constructor(
+    @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
+    @Inject(DatabaseService) private readonly dbService: DatabaseService,
+    @Inject(SarvamDeploymentProvider) private readonly provider: SarvamDeploymentProvider,
+  ) {
+    this.repos = createRepositories(connection.db);
+  }
+
+  async apply(
+    clinicId: string,
+    enabled: boolean,
+    patch: SettingsPatch,
+    actorUserId: string,
+  ): Promise<Settings> {
+    const clinic = enabled ? await this.dbService.findClinicById(clinicId) : null;
+    const plan = await this.prepare(clinicId, enabled, patch, actorUserId);
+    if (plan.kind === 'saved') return plan.settings;
+    if (plan.kind === 'uncertain') throw uncertain('outcome_uncertain');
+    let confirmed = false;
+    let createdId: string | null = null;
+    try {
+      if (plan.operation === 'create') {
+        if (!clinic) throw new SarvamDeploymentError('invalid_input');
+        const result = await this.provider.create({
+          clinicName: clinic.name,
+          clinicPhone: clinic.primaryPhone ?? '',
+          timezone: clinic.timezone,
+        });
+        confirmed = true;
+        createdId = result.deploymentId;
+        const linked = await this.repos.sarvamDeployments.recordCreated({
+          clinicId,
+          token: plan.token,
+          deploymentId: createdId,
+        });
+        if (!linked) throw busy();
+      } else {
+        if (!plan.deploymentId) throw new SarvamDeploymentError('invalid_input');
+        await this.provider.setStatus(plan.deploymentId, plan.operation);
+        confirmed = true;
+      }
+      return await this.dbService.withTransaction(async (tx) => {
+        const current = await this.lockSettings(tx, clinicId);
+        const completed = await createRepositories(tx).sarvamDeployments.complete({
+          clinicId,
+          token: plan.token,
+          state: enabled ? 'active' : 'paused',
+        });
+        if (!completed) throw busy();
+        return this.saveSettings(
+          tx,
+          current,
+          patch,
+          enabled,
+          actorUserId,
+          plan.operation === 'create',
+        );
+      });
+    } catch (error) {
+      // Re-linking a known ID/token is safe; repeating a provider POST is not.
+      if (createdId) {
+        try {
+          await this.repos.sarvamDeployments.recordCreated({
+            clinicId,
+            token: plan.token,
+            deploymentId: createdId,
+          });
+        } catch {
+          this.logger.warn('The created voice deployment identity could not be saved.');
+        }
+      }
+      const known = error instanceof SarvamDeploymentError;
+      const outcomeUncertain =
+        confirmed || !known || error.outcomeUncertain || !plan.previousCertain;
+      try {
+        await this.repos.sarvamDeployments.fail({
+          clinicId,
+          token: plan.token,
+          uncertain: outcomeUncertain,
+          reason: known ? error.reason : confirmed ? 'persistence_failed' : 'operation_failed',
+          previousState: plan.previousState,
+        });
+      } catch {
+        this.logger.warn('Voice deployment recovery state could not be saved.');
+      }
+      if (known) throw error;
+      if (error instanceof AppError && error.code === 'CONFLICT') throw error;
+      if (confirmed) throw uncertain('persistence_failed', Boolean(createdId || plan.deploymentId));
+      throw uncertain('outcome_uncertain', Boolean(plan.deploymentId));
+    }
+  }
+  private async prepare(
+    clinicId: string,
+    enabled: boolean,
+    patch: SettingsPatch,
+    actorUserId: string,
+  ): Promise<Plan> {
+    return this.dbService.withTransaction(async (tx): Promise<Plan> => {
+      const current = await this.lockSettings(tx, clinicId);
+      const repository = createRepositories(tx).sarvamDeployments;
+      const row = await repository.find(clinicId);
+      const now = Date.now();
+      if (
+        row?.operationToken &&
+        (!row.operationExpiresAt || row.operationExpiresAt.getTime() > now)
+      )
+        throw busy();
+      if (row && !row.deploymentId && (row.state === 'creating' || row.state === 'uncertain')) {
+        if (row.operationToken && row.state === 'creating') {
+          await repository.fail({
+            clinicId,
+            token: row.operationToken,
+            uncertain: true,
+            reason: 'operation_expired',
+            previousState: 'not_created',
+          });
+        }
+        return { kind: 'uncertain' };
+      }
+      if (!enabled && (!row || (!row.deploymentId && row.state === 'not_created'))) {
+        return {
+          kind: 'saved',
+          settings: await this.saveSettings(tx, current, patch, false, actorUserId),
+        };
+      }
+      if (
+        row?.deploymentId &&
+        row.state === (enabled ? 'active' : 'paused') &&
+        !row.operationToken
+      ) {
+        return {
+          kind: 'saved',
+          settings: await this.saveSettings(tx, current, patch, enabled, actorUserId),
+        };
+      }
+      if (row && !row.deploymentId && row.state !== 'not_created')
+        throw uncertain('outcome_uncertain');
+      const scope = this.provider.getScope();
+      if (
+        row &&
+        (row.deploymentId || row.state !== 'not_created') &&
+        (row.orgId !== scope.orgId || row.workspaceId !== scope.workspaceId)
+      ) {
+        throw new AppError(
+          'CONFLICT',
+          'This clinic is linked to a different Sarvam workspace. Check the deployment configuration before changing its status.',
+        );
+      }
+      const operation: SarvamDeploymentOperation = row?.deploymentId
+        ? enabled
+          ? 'resume'
+          : 'pause'
+        : 'create';
+      if (operation === 'create') this.provider.getConfiguration();
+      const token = randomUUID();
+      const claimed = await repository.claim({
+        clinicId,
+        orgId: scope.orgId,
+        workspaceId: scope.workspaceId,
+        operation,
+        token,
+        expiresAt: new Date(now + LEASE_MS),
+      });
+      if (!claimed) throw busy();
+      return {
+        kind: 'operation',
+        operation,
+        token,
+        deploymentId: claimed.deploymentId,
+        previousState: row?.deploymentId
+          ? row.state === 'active' || row.state === 'paused'
+            ? row.state
+            : current.agentEnabled
+              ? 'active'
+              : 'paused'
+          : 'not_created',
+        previousCertain:
+          !row ||
+          (row.state === 'not_created' && !row.deploymentId) ||
+          row.state === 'active' ||
+          row.state === 'paused',
+      };
+    });
+  }
+  private async lockSettings(tx: Database, clinicId: string): Promise<Settings> {
+    const [current] = await tx
+      .select()
+      .from(clinicSettings)
+      .where(eq(clinicSettings.clinicId, clinicId))
+      .for('update')
+      .limit(1);
+    if (!current) throw new AppError('NOT_FOUND', 'Clinic settings not found.');
+    return current;
+  }
+  private async saveSettings(
+    tx: Database,
+    current: Settings,
+    patch: SettingsPatch,
+    enabled: boolean,
+    actorUserId: string,
+    created = false,
+  ): Promise<Settings> {
+    const [updated] = await tx
+      .update(clinicSettings)
+      .set({ ...patch, agentEnabled: enabled, updatedByUserId: actorUserId, updatedAt: new Date() })
+      .where(eq(clinicSettings.clinicId, current.clinicId))
+      .returning();
+    if (!updated) throw new AppError('INTERNAL_ERROR', 'Failed to update clinic settings.');
+    if (current.agentEnabled !== enabled || created) {
+      await tx.insert(auditLogs).values({
+        clinicId: current.clinicId,
+        actorUserId,
+        actorType: 'clinic_admin',
+        eventType: enabled ? 'clinic.agent.enabled' : 'clinic.agent.disabled',
+        entityType: 'clinic_settings',
+        entityId: current.clinicId,
+        oldValuesJson: { agent_enabled: current.agentEnabled },
+        newValuesJson: { agent_enabled: enabled },
+        source: 'clinic_settings',
+      });
+    }
+    return updated;
+  }
+}

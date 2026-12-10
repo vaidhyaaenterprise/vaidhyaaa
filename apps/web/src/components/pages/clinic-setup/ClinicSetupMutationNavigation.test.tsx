@@ -12,7 +12,6 @@ import {
   type BookingRuleApiRow,
   type HolidayApiRow,
 } from '@/lib/api/clinic-clinical';
-import { fetchClinicSettings, patchClinicSettings } from '@/lib/api/clinic-settings';
 import { previewBookingRuleChange } from '@/lib/api/clinic-subscription';
 
 const FIRST_CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -80,11 +79,6 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
   patchHoliday: vi.fn(),
 }));
 
-vi.mock('@/lib/api/clinic-settings', () => ({
-  fetchClinicSettings: vi.fn(),
-  patchClinicSettings: vi.fn(),
-}));
-
 vi.mock('@/lib/api/clinic-subscription', () => ({
   previewBookingRuleChange: vi.fn(),
 }));
@@ -99,8 +93,6 @@ const mockedFetchDoctors = vi.mocked(fetchDoctors);
 const mockedFetchHolidays = vi.mocked(fetchHolidays);
 const mockedPatchBookingRule = vi.mocked(patchBookingRule);
 const mockedPatchHoliday = vi.mocked(patchHoliday);
-const mockedFetchClinicSettings = vi.mocked(fetchClinicSettings);
-const mockedPatchClinicSettings = vi.mocked(patchClinicSettings);
 const mockedPreviewBookingRuleChange = vi.mocked(previewBookingRuleChange);
 
 beforeEach(() => {
@@ -131,23 +123,6 @@ beforeEach(() => {
   mockedFetchHolidays.mockImplementation((clinicId) =>
     Promise.resolve(clinicId === FIRST_CLINIC_ID ? [FIRST_HOLIDAY, SECOND_HOLIDAY] : []),
   );
-  mockedFetchClinicSettings.mockImplementation((clinicId) =>
-    Promise.resolve({
-      clinic_id: clinicId,
-      agent_enabled: true,
-      answering_mode: 'always',
-      fallback_phone: null,
-      overflow_after_rings: null,
-      booking_mode: 'pending_confirmation',
-      max_concurrent_calls: 3,
-      recording_retention_days: 10,
-      transcript_retention_days: 30,
-      notify_staff_on_pending_appointment: true,
-      pending_appointment_notification_channel: null,
-      allow_doctor_service_edit: false,
-      allow_patient_auto_cancel: false,
-    }),
-  );
 });
 
 afterEach(() => {
@@ -177,9 +152,13 @@ describe('Clinic Setup mutation navigation safety', () => {
     expect(
       screen.queryByText(/Booking horizon|Edit cutoff|Max edit shift/i),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText('Doctor service edit')).not.toBeInTheDocument();
     fireEvent.click(edit);
     expect(
       screen.queryByLabelText(/Booking horizon|Edit cutoff|Max edit shift/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('checkbox', { name: 'Allow doctor service edit' }),
     ).not.toBeInTheDocument();
     expect(screen.getAllByRole('textbox')).toHaveLength(2);
   });
@@ -244,14 +223,13 @@ describe('Clinic Setup mutation navigation safety', () => {
     });
   });
 
-  it('does not patch later booking rules or settings after an A-B-A clinic switch', async () => {
+  it('does not patch later booking rules after an A-B-A clinic switch', async () => {
     const firstPatch = deferred<BookingRuleApiRow>();
     mockedPatchBookingRule.mockReturnValueOnce(firstPatch.promise);
 
     const { rerender } = render(<BookingRules />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Capacity per slot'), { target: { value: '3' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Allow doctor service edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
@@ -270,7 +248,6 @@ describe('Clinic Setup mutation navigation safety', () => {
     });
 
     expect(mockedPatchBookingRule).toHaveBeenCalledTimes(1);
-    expect(mockedPatchClinicSettings).not.toHaveBeenCalled();
     expect(screen.queryByText('Failed to save booking rules.')).not.toBeInTheDocument();
   });
 

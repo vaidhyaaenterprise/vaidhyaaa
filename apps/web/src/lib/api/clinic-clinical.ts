@@ -61,6 +61,8 @@ export type HolidayApiRow = {
   active: boolean;
   applies_to_clinic: boolean;
   doctor_ids: string[];
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 export type DoctorScheduleApiRow = {
@@ -70,6 +72,9 @@ export type DoctorScheduleApiRow = {
   start_time: string;
   end_time: string;
   active: boolean;
+  doctor_service_id?: string | null;
+  effective_from?: string | null;
+  effective_to?: string | null;
 };
 
 export type CallApiRow = {
@@ -98,6 +103,8 @@ export type CallInboxApiRow = {
   patient_name: string | null;
   patient_id: string | null;
   occurred_at: string;
+  /** IST wall-clock value for display, without a timezone suffix. */
+  occurred_at_local?: string;
   started_at: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
@@ -107,7 +114,8 @@ export type CallInboxApiRow = {
     | 'appointment_rescheduled'
     | 'general_inquiry'
     | 'callback_requested'
-    | 'emergency';
+    | 'emergency'
+    | 'other';
   action_needed:
     | 'confirmation_needed'
     | 'appointment_action_needed'
@@ -393,17 +401,35 @@ export type CallbackRequestApiRow = {
   patient_name: string | null;
   patient_phone: string | null;
   reason: string | null;
-  status: string;
+  status: 'pending' | 'completed' | 'cancelled';
   source_session_id: string | null;
   source_call_id: string | null;
   created_at: string;
+  updated_at: string;
 };
 
-export async function fetchCallbackRequests(clinicId: string) {
+export async function fetchCallbackRequests(
+  clinicId: string,
+  status?: CallbackRequestApiRow['status'],
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams();
+  if (status) {
+    params.set('status', status);
+  }
+  const query = params.size > 0 ? `?${params.toString()}` : '';
   const data = await apiGet<{ callback_requests: CallbackRequestApiRow[] }>(
-    clinicPath(clinicId, '/callback-requests'),
+    clinicPath(clinicId, `/callback-requests${query}`),
+    signal,
   );
   return data.callback_requests;
+}
+
+export async function completeCallbackRequest(clinicId: string, callbackRequestId: string) {
+  const data = await apiPatch<{ callback_request: CallbackRequestApiRow }>(
+    clinicPath(clinicId, `/callback-requests/${callbackRequestId}/complete`),
+  );
+  return data.callback_request;
 }
 
 export async function searchPatientHistory(

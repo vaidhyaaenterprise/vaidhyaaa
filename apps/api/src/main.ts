@@ -3,7 +3,9 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { FastifyInstance } from 'fastify';
-import { RequestMethod } from '@nestjs/common';
+import { Logger, RequestMethod } from '@nestjs/common';
+import { flushAllLogs, initializeProcessLogging, setLogFlushScheduler } from '@vaidya/logging';
+import { retainServerlessTask } from './common/logger/serverless-lifecycle';
 
 import { parseApiEnv, loadLocalEnv } from '@vaidya/config';
 import { REQUEST_ID_HEADER } from '@vaidya/shared';
@@ -11,17 +13,27 @@ import { REQUEST_ID_HEADER } from '@vaidya/shared';
 import { DEV_AUTH_HEADERS } from './common/constants/auth.constants';
 
 import { AppModule } from './app.module';
-import { AppLogger } from './common/logger/logger.service';
+import { AppLogger, getApiLogger } from './common/logger/logger.service';
+import { registerApiRequestLogging } from './common/logger/request-logging';
 
 loadLocalEnv();
+initializeProcessLogging('vaidhyaa-backend');
+if (process.env.VERCEL || process.env.VERCEL_ENV) {
+  setLogFlushScheduler('vaidhyaa-backend', (flush) => {
+    retainServerlessTask(flush());
+  });
+}
 
 async function bootstrap(): Promise<void> {
   const env = parseApiEnv();
+  const bootstrapLogger = new AppLogger(env);
+  Logger.overrideLogger(bootstrapLogger);
+  bootstrapLogger.info('Initializing API application', { event: 'application_initializing' });
 
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({ logger: false }),
-    { bufferLogs: true },
+    { logger: bootstrapLogger, abortOnError: false },
   );
 
   const logger = app.get(AppLogger);
@@ -29,17 +41,7 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks();
 
   const fastify = app.getHttpAdapter().getInstance() as FastifyInstance;
-  fastify.addHook('preHandler', async (request) => {
-    const url = request.raw.url ?? '';
-    if (!url.includes('/api/tools')) return;
-    logger.log(
-      `Incoming tool request >> ${request.method} ${url} | metadata=${JSON.stringify({
-        'content-type': request.headers['content-type'],
-        'x-request-id': request.headers['x-request-id'],
-      })}`,
-      'SarvamPayload',
-    );
-  });
+  registerApiRequestLogging(fastify);
 
   const corsOrigins = env.CORS_ORIGINS.split(',')
     .map((origin: string) => origin.trim())
@@ -70,9 +72,11 @@ async function bootstrap(): Promise<void> {
   const port = env.PORT ?? env.API_PORT;
   await app.listen(port, '0.0.0.0');
   logger.log(`Vaidhyaa API listening on port ${port}`, 'Bootstrap');
+  await flushAllLogs();
 }
 
-bootstrap().catch((error: unknown) => {
-  console.error('Failed to start API', error);
+bootstrap().catch(async (error: unknown) => {
+  getApiLogger().error(error, { event: 'application_startup_failed' });
+  await flushAllLogs();
   process.exit(1);
 });

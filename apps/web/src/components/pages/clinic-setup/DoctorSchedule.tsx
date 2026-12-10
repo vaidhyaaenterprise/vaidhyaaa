@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { replaceDoctorSchedulesSchema } from '@vaidya/shared';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
@@ -18,6 +20,7 @@ import { conflictsFromApiError } from '@/lib/api/conflict-helpers';
 import { dayLabel, dayNumber } from '@/lib/clinic-scheduling';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
+import { notifyClinicSetupUpdated } from './clinicSetupEvents';
 
 type DoctorScheduleSlot = {
   id: string;
@@ -72,7 +75,7 @@ export function DoctorSchedule() {
     if (!request) {
       return;
     }
-    if (!clinicId) {
+    if (!clinicId || (!isAdmin && !authenticatedDoctorId)) {
       if (request.isCurrent()) {
         setDoctors([]);
         setSchedules([]);
@@ -98,17 +101,20 @@ export function DoctorSchedule() {
       }
       const doctorOptions = doctorRows
         .filter((row) => row.active)
+        .filter((row) => isAdmin || row.id === authenticatedDoctorId)
         .map((row) => ({ id: row.id, name: row.name }));
       setDoctors(doctorOptions);
 
-      const mapped = scheduleRows.map((row) => ({
-        id: row.id,
-        doctorId: row.doctor_id,
-        day: dayLabel(row.day_of_week),
-        startTime: normalizeTime(row.start_time),
-        endTime: normalizeTime(row.end_time),
-        active: row.active,
-      }));
+      const mapped = scheduleRows
+        .filter((row) => isAdmin || row.doctor_id === authenticatedDoctorId)
+        .map((row) => ({
+          id: row.id,
+          doctorId: row.doctor_id,
+          day: dayLabel(row.day_of_week),
+          startTime: normalizeTime(row.start_time),
+          endTime: normalizeTime(row.end_time),
+          active: row.active,
+        }));
       setSchedules(mapped);
       setTempSchedules(mapped);
     } catch (err) {
@@ -205,6 +211,7 @@ export function DoctorSchedule() {
       setIsEditing(false);
       setConflicts([]);
       setNotice('Working hours saved. Appointment slots are updating in the background.');
+      notifyClinicSetupUpdated(clinicId);
     } catch (err) {
       if (!isActive()) {
         return;
@@ -300,7 +307,7 @@ export function DoctorSchedule() {
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-lg font-bold text-slate-900">Doctor schedules</h3>
-        {!isEditing && (
+        {!isEditing && (isAdmin || authenticatedDoctorId) && (
           <button
             onClick={handleEdit}
             className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
@@ -328,7 +335,7 @@ export function DoctorSchedule() {
             <option value="all">All doctors</option>
             {doctors.map((doctor) => (
               <option key={doctor.id} value={doctor.id}>
-                {doctor.name}
+                {formatDoctorName(doctor.name)}
               </option>
             ))}
           </select>
@@ -343,14 +350,14 @@ export function DoctorSchedule() {
 
       {!isEditing ? (
         <div className="space-y-4">
-          {selectedDoctorId === 'all' ? (
+          {currentDoctorId === 'all' || !isAdmin ? (
             doctors.map((doctor) => {
               const doctorSchedule = getScheduleForDoctor(doctor.id);
               if (doctorSchedule.length === 0) return null;
 
               return (
                 <div key={doctor.id} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                  <h4 className="mb-3 font-bold text-slate-900">{doctor.name}</h4>
+                  <h4 className="mb-3 font-bold text-slate-900">{formatDoctorName(doctor.name)}</h4>
                   <div className="space-y-2">
                     {DAYS.map((day) => {
                       const dayHours = getHoursForDay(doctor.id, day);
@@ -377,7 +384,7 @@ export function DoctorSchedule() {
           ) : (
             <div className="space-y-2">
               {DAYS.map((day) => {
-                const dayHours = getHoursForDay(selectedDoctorId, day);
+                const dayHours = getHoursForDay(currentDoctorId ?? '', day);
                 if (dayHours.length === 0) return null;
 
                 return (

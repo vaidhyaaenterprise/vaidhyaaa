@@ -8,6 +8,7 @@ export const clinicUserResponseSchema = z.object({
   user_id: uuidSchema,
   role: z.enum(['clinic_admin', 'doctor']),
   doctor_id: uuidSchema.nullable(),
+  notification_phone: z.string().nullable(),
   active: z.boolean(),
   user: z.object({
     id: uuidSchema,
@@ -44,6 +45,11 @@ const clinicLoginPasswordSchema = z
   .min(6, 'Password must be at least 6 characters.')
   .max(128, 'Password must be 128 characters or fewer.');
 
+const clinicUserPhoneSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9]{10}$/, 'Mobile number must contain exactly 10 digits.');
+
 export const inviteClinicUserSchema = z.object({
   name: z.string().min(1),
   email: z.string().email().optional(),
@@ -52,21 +58,37 @@ export const inviteClinicUserSchema = z.object({
   doctor_id: uuidSchema.optional(),
 });
 
-export const createClinicUserLoginSchema = z.object({
-  role: z.enum(['clinic_admin', 'doctor']),
-  login_name: clinicLoginNameSchema,
-  password: clinicLoginPasswordSchema,
-  doctor_id: uuidSchema.optional(),
-});
+export const createClinicUserLoginSchema = z
+  .object({
+    role: z.enum(['clinic_admin', 'doctor']),
+    login_name: clinicLoginNameSchema,
+    password: clinicLoginPasswordSchema,
+    doctor_id: uuidSchema.optional(),
+    phone: clinicUserPhoneSchema.optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.role === 'doctor' && !value.phone) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['phone'],
+        message: 'Doctor mobile number is required.',
+      });
+    }
+  });
 
 export const updateClinicUserLoginSchema = z
   .object({
     login_name: clinicLoginNameSchema.optional(),
     password: clinicLoginPasswordSchema.optional(),
+    phone: clinicUserPhoneSchema.optional(),
   })
-  .refine((value) => value.login_name !== undefined || value.password !== undefined, {
-    message: 'Provide a username or password to update.',
-  });
+  .refine(
+    (value) =>
+      value.login_name !== undefined || value.password !== undefined || value.phone !== undefined,
+    {
+      message: 'Provide a username, password, or mobile number to update.',
+    },
+  );
 
 export const loginWithUsernamePasswordSchema = z.object({
   username: z.string().min(1).max(80),

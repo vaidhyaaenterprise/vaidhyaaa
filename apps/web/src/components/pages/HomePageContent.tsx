@@ -1,8 +1,11 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
+import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
 import { PageHeader } from '@/components/layout/PageHeader';
 import {
   ManualAppointmentModal,
@@ -10,6 +13,7 @@ import {
 } from '@/components/pages/appointments/ManualAppointmentModal';
 import { LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
 import type { Appointment, BookingRules } from '@/components/pages/appointments/types';
 import { mapAppointmentRow } from '@/lib/api/appointment-mappers';
 import {
@@ -18,8 +22,15 @@ import {
   createManualAppointment,
   fetchAppointments,
 } from '@/lib/api/appointments';
-import { fetchDoctorServices, fetchDoctors, fetchServices } from '@/lib/api/clinic-clinical';
-import { fetchClinicSettings } from '@/lib/api/clinic-settings';
+import {
+  completeCallbackRequest,
+  fetchCallbackRequests,
+  fetchDoctorServices,
+  fetchDoctors,
+  fetchServices,
+  type CallbackRequestApiRow,
+} from '@/lib/api/clinic-clinical';
+import { fetchClinicSettings, subscribeClinicSettings } from '@/lib/api/clinic-settings';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import {
   filterAppointmentsBookedOnClinicDate,
@@ -69,6 +80,22 @@ function formatInstantTime(instant: string, timezone: string): string {
   }).format(date);
 }
 
+function getInstantClinicDate(instant: string, timezone: string): string | null {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  try {
+    return getClinicDate(date, timezone);
+  } catch {
+    return null;
+  }
+}
+
+function callbackCallerLabel(callback: CallbackRequestApiRow): string {
+  return callback.patient_name?.trim() || callback.patient_phone?.trim() || 'Unknown caller';
+}
+
 function appointmentStatusLabel(status: Appointment['status']): string {
   if (status === 'pending_confirmation') {
     return 'Pending';
@@ -98,7 +125,7 @@ function AppointmentActionCard({
         <div>
           <p className="text-sm font-bold text-slate-900">{appointment.patientName}</p>
           <p className="mt-0.5 text-xs text-slate-600">
-            {appointment.doctorName} ·{' '}
+            {formatDoctorName(appointment.doctorName)} ·{' '}
             <span className="font-semibold">{formatTime(appointment.appointmentTime)}</span>
             {appointment.appointmentDate ? ` · ${formatDate(appointment.appointmentDate)}` : ''}
           </p>
@@ -141,7 +168,7 @@ function MissedAppointmentListItem({ appointment }: { appointment: Appointment }
       <div>
         <p className="text-sm font-bold text-slate-900">{appointment.patientName}</p>
         <p className="mt-0.5 text-xs text-slate-600">
-          {appointment.doctorName} ·{' '}
+          {formatDoctorName(appointment.doctorName)} ·{' '}
           <span className="font-semibold">{formatTime(appointment.appointmentTime)}</span>
           {appointment.appointmentDate ? ` · ${formatDate(appointment.appointmentDate)}` : ''}
         </p>
@@ -153,6 +180,94 @@ function MissedAppointmentListItem({ appointment }: { appointment: Appointment }
       <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-end">
         <span className="rounded-full border-2 border-rose-300 bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-700">
           Missed
+        </span>
+        <span className="text-xs font-semibold text-slate-500">No action taken</span>
+      </div>
+    </li>
+  );
+}
+
+function CallbackActionCard({
+  callback,
+  timezone,
+  isUpdating,
+  onComplete,
+}: {
+  callback: CallbackRequestApiRow;
+  timezone: string;
+  isUpdating: boolean;
+  onComplete: (id: string) => Promise<void>;
+}) {
+  const caller = callbackCallerLabel(callback);
+  const requestedTime = formatInstantTime(callback.created_at, timezone);
+
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3" aria-busy={isUpdating}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="break-words text-sm font-bold text-slate-900">{caller}</p>
+          {callback.patient_phone ? (
+            <a
+              href={`tel:${callback.patient_phone}`}
+              className="mt-0.5 block break-all text-xs font-semibold text-teal-700 hover:underline"
+            >
+              {callback.patient_phone}
+            </a>
+          ) : null}
+          {callback.reason ? (
+            <p className="mt-1 break-words text-xs text-slate-600">{callback.reason}</p>
+          ) : null}
+          {requestedTime ? (
+            <p className="mt-1 text-xs text-slate-500">Requested at {requestedTime}</p>
+          ) : null}
+        </div>
+        <span className="shrink-0 rounded-full border-2 border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-700">
+          Callback
+        </span>
+      </div>
+      <button
+        type="button"
+        disabled={isUpdating}
+        aria-label={`Mark callback completed for ${caller}`}
+        onClick={() => void onComplete(callback.id)}
+        className="mt-3 rounded-xl border-2 border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-700 transition-colors hover:bg-teal-100 disabled:cursor-wait disabled:opacity-60"
+      >
+        {isUpdating ? 'Completing…' : 'Callback completed'}
+      </button>
+    </div>
+  );
+}
+
+function MissedCallbackListItem({
+  callback,
+  timezone,
+}: {
+  callback: CallbackRequestApiRow;
+  timezone: string;
+}) {
+  const caller = callbackCallerLabel(callback);
+  const requestedDate = getInstantClinicDate(callback.created_at, timezone);
+  const requestedTime = formatInstantTime(callback.created_at, timezone);
+
+  return (
+    <li className="flex flex-col gap-3 bg-rose-50/50 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        <p className="break-words text-sm font-bold text-slate-900">{caller}</p>
+        {callback.patient_phone ? (
+          <p className="mt-0.5 break-all text-xs text-slate-600">{callback.patient_phone}</p>
+        ) : null}
+        {callback.reason ? (
+          <p className="mt-1 break-words text-xs text-slate-500">{callback.reason}</p>
+        ) : null}
+        {requestedDate && requestedTime ? (
+          <p className="mt-1 text-xs text-slate-500">
+            Requested {formatDate(requestedDate)} at {requestedTime}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-end">
+        <span className="rounded-full border-2 border-rose-300 bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-700">
+          Missed callback
         </span>
         <span className="text-xs font-semibold text-slate-500">No action taken</span>
       </div>
@@ -182,7 +297,7 @@ function TodayBookingListItem({
           <p className="mt-0.5 break-all text-xs text-slate-500">{appointment.patientPhone}</p>
         ) : null}
         <p className="mt-1 break-words text-xs text-slate-600">
-          {appointment.doctorName} · {appointment.serviceName}
+          {formatDoctorName(appointment.doctorName)} · {appointment.serviceName}
         </p>
         <p className="mt-0.5 break-words text-xs text-slate-600">
           Appointment: {formatDate(appointment.appointmentDate)} at{' '}
@@ -218,6 +333,7 @@ export function HomePageContent() {
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [bookingRules, setBookingRules] = useState<BookingRules>(DEFAULT_BOOKING_RULES);
   const [activeAppointments, setActiveAppointments] = useState<Appointment[]>([]);
+  const [callbackRequests, setCallbackRequests] = useState<CallbackRequestApiRow[]>([]);
   const [doctorOptions, setDoctorOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [serviceOptions, setServiceOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [doctorServiceMappings, setDoctorServiceMappings] = useState<
@@ -232,6 +348,8 @@ export function HomePageContent() {
     () => new Set(),
   );
   const updatingAppointmentIdsRef = useRef(new Set<string>());
+  const [updatingCallbackIds, setUpdatingCallbackIds] = useState<Set<string>>(() => new Set());
+  const updatingCallbackIdsRef = useRef(new Set<string>());
   const dashboardLoadSequenceRef = useRef(0);
   const dashboardAbortControllerRef = useRef<AbortController | null>(null);
   const manualReferenceLoadSequenceRef = useRef(0);
@@ -241,17 +359,29 @@ export function HomePageContent() {
   } | null>(null);
   const manualReferenceCacheRef = useRef(new Map<string, ManualReferenceData>());
   const activeClinicIdRef = useRef(clinicId);
+  const agentSettingsRevisionRef = useRef(0);
+
+  useEffect(() => {
+    if (!isAdmin || !clinicId) return;
+    return subscribeClinicSettings((changedClinicId, saved) => {
+      if (isAdmin && changedClinicId === clinicId && activeClinicIdRef.current === clinicId) {
+        agentSettingsRevisionRef.current += 1;
+        setAgentStatus(saved.agent_enabled ? 'active' : 'inactive');
+      }
+    });
+  }, [clinicId, isAdmin]);
 
   // Call inbox / emergency stats require backend endpoints not yet implemented (P04/P08).
   const todayCalls = 0;
-  const callbacks = 0;
   const emergencyAlerts = 0;
 
   const loadDashboard = useCallback(
     async (includeSettings = true, signal?: AbortSignal) => {
       const loadSequence = ++dashboardLoadSequenceRef.current;
+      const agentRevision = agentSettingsRevisionRef.current;
       if (!clinicId) {
         setActiveAppointments([]);
+        setCallbackRequests([]);
         setIsManualModalOpen(false);
         setLoading(false);
         return;
@@ -259,7 +389,9 @@ export function HomePageContent() {
 
       if (includeSettings) {
         setLoading(true);
+        setAgentStatus('unknown');
         setActiveAppointments([]);
+        setCallbackRequests([]);
       }
       setActionError(null);
       try {
@@ -272,8 +404,12 @@ export function HomePageContent() {
                 return null;
               })
             : Promise.resolve(null);
-        const [appointments, settings] = await Promise.all([
+        const callbacksRequest = isAdmin
+          ? fetchCallbackRequests(clinicId, 'pending', signal)
+          : Promise.resolve([]);
+        const [appointments, callbacks, settings] = await Promise.all([
           fetchAppointments(clinicId, ['pending_confirmation', 'confirmed', 'visited'], signal),
+          callbacksRequest,
           settingsRequest,
         ]);
 
@@ -281,8 +417,11 @@ export function HomePageContent() {
           return;
         }
         setActiveAppointments(appointments.map(mapAppointmentRow));
+        setCallbackRequests(callbacks);
         if (settings) {
-          setAgentStatus(settings.agent_enabled ? 'active' : 'inactive');
+          if (agentRevision === agentSettingsRevisionRef.current) {
+            setAgentStatus(settings.agent_enabled ? 'active' : 'inactive');
+          }
           setBookingRules({
             ...DEFAULT_BOOKING_RULES,
             allowDoctorServiceEdit: settings.allow_doctor_service_edit,
@@ -396,6 +535,9 @@ export function HomePageContent() {
   useEffect(() => {
     activeClinicIdRef.current = clinicId;
     setIsManualModalOpen(false);
+    setCallbackRequests([]);
+    updatingCallbackIdsRef.current.clear();
+    setUpdatingCallbackIds(new Set());
     manualReferenceRequestRef.current?.controller.abort();
     manualReferenceRequestRef.current = null;
     manualReferenceLoadSequenceRef.current += 1;
@@ -463,6 +605,16 @@ export function HomePageContent() {
         clinicProfileStatus === 'idle' ||
         clinicProfileStatus === 'loading'));
 
+  const checkInitialSetup =
+    isAdmin &&
+    Boolean(clinicId) &&
+    !dashboardLoading &&
+    !actionError &&
+    !clinicProfileError &&
+    activeAppointments.length === 0 &&
+    callbackRequests.length === 0;
+  const setup = useClinicSetupStatus(checkInitialSetup);
+
   const roleScopedAppointments = useMemo(
     () =>
       isAdmin
@@ -509,6 +661,25 @@ export function HomePageContent() {
     [clinicDate, clinicProfile?.timezone, roleScopedAppointments],
   );
   const actionableTodayPending = isAdmin ? visibleTodayPending : [];
+  const groupedCallbacks = useMemo(() => {
+    const today: CallbackRequestApiRow[] = [];
+    const missed: CallbackRequestApiRow[] = [];
+    const timezone = clinicProfile?.timezone;
+    if (!isAdmin || !clinicDate || !timezone) {
+      return { today, missed };
+    }
+
+    for (const callback of callbackRequests) {
+      if (callback.status !== 'pending') continue;
+      const callbackDate = getInstantClinicDate(callback.created_at, timezone);
+      if (callbackDate === clinicDate) {
+        today.push(callback);
+      } else if (callbackDate && callbackDate < clinicDate) {
+        missed.push(callback);
+      }
+    }
+    return { today, missed };
+  }, [callbackRequests, clinicDate, clinicProfile?.timezone, isAdmin]);
 
   const runAppointmentAction = async (
     id: string,
@@ -546,6 +717,37 @@ export function HomePageContent() {
   const handleCancel = (id: string) =>
     runAppointmentAction(id, cancelAppointment, 'Failed to cancel appointment.');
 
+  const handleCompleteCallback = async (id: string) => {
+    if (!clinicId || updatingCallbackIdsRef.current.has(id)) {
+      return;
+    }
+
+    const targetClinicId = clinicId;
+    updatingCallbackIdsRef.current.add(id);
+    setUpdatingCallbackIds(new Set(updatingCallbackIdsRef.current));
+    setActionError(null);
+    try {
+      await completeCallbackRequest(targetClinicId, id);
+      if (activeClinicIdRef.current === targetClinicId) {
+        setCallbackRequests((current) => current.filter((callback) => callback.id !== id));
+        await loadDashboard(false, dashboardAbortControllerRef.current?.signal);
+      }
+    } catch (err) {
+      if (activeClinicIdRef.current === targetClinicId) {
+        setActionError(
+          err instanceof ApiRequestError
+            ? err.apiError.message
+            : 'Failed to mark the callback as completed.',
+        );
+      }
+    } finally {
+      updatingCallbackIdsRef.current.delete(id);
+      if (activeClinicIdRef.current === targetClinicId) {
+        setUpdatingCallbackIds(new Set(updatingCallbackIdsRef.current));
+      }
+    }
+  };
+
   const handleCreateAppointment = async (data: ManualAppointmentData) => {
     if (!clinicId) {
       throw new Error('Select a clinic before creating an appointment.');
@@ -572,15 +774,24 @@ export function HomePageContent() {
   };
 
   const pendingConfirmations = actionableTodayPending.length;
-  const missedActions = visibleMissedPending.length;
+  const callbacks = groupedCallbacks.today.length;
+  const missedActions = visibleMissedPending.length + groupedCallbacks.missed.length;
   const pendingStaffActions = pendingConfirmations + callbacks + emergencyAlerts;
+
+  const showSetupWelcome =
+    checkInitialSetup &&
+    ((setup.data && !setup.data.guidanceComplete) || (setup.status === 'loading' && !setup.data));
 
   return (
     <>
       <PageHeader
-        title="Home"
-        description="What the receptionist or doctor needs to act on now."
-        showAgentToggle
+        title={showSetupWelcome ? 'Welcome to your clinic' : 'Home'}
+        description={
+          showSetupWelcome
+            ? 'A few steps to get your clinic ready for bookings.'
+            : 'What the receptionist or doctor needs to act on now.'
+        }
+        showAgentToggle={!showSetupWelcome}
         actions={
           isAdmin && (
             <button
@@ -594,7 +805,16 @@ export function HomePageContent() {
         }
       />
 
-      {dashboardLoading ? (
+      {showSetupWelcome ? (
+        setup.data ? (
+          <ClinicGettingStarted data={setup.data} />
+        ) : (
+          <LoadingState
+            title="Checking your clinic setup"
+            description="Finding the next step for your clinic."
+          />
+        )
+      ) : dashboardLoading ? (
         <LoadingState
           title="Loading dashboard"
           description="Fetching appointments and clinic settings."
@@ -612,7 +832,7 @@ export function HomePageContent() {
                 <p className="mt-2 text-sm text-teal-100">
                   {effectiveRole === 'doctor'
                     ? 'You see only your appointments and schedule tools in this milestone shell.'
-                    : `${pendingConfirmations} appointment requests need confirmation today.${
+                    : `${pendingStaffActions} ${pendingStaffActions === 1 ? 'request needs' : 'requests need'} action today.${
                         missedActions > 0
                           ? ` ${missedActions} missed ${
                               missedActions === 1 ? 'request is' : 'requests are'
@@ -659,6 +879,15 @@ export function HomePageContent() {
                     isUpdating={updatingAppointmentIds.has(appointment.id)}
                     onConfirm={handleConfirm}
                     onCancel={handleCancel}
+                  />
+                ))}
+                {groupedCallbacks.today.map((callback) => (
+                  <CallbackActionCard
+                    key={`callback-${callback.id}`}
+                    callback={callback}
+                    timezone={clinicProfile?.timezone ?? 'Asia/Kolkata'}
+                    isUpdating={updatingCallbackIds.has(callback.id)}
+                    onComplete={handleCompleteCallback}
                   />
                 ))}
                 {actionableTodayPending.length === 0 &&
@@ -713,7 +942,9 @@ export function HomePageContent() {
                           <p className="text-sm font-semibold text-slate-900">
                             {appointment.patientName}
                           </p>
-                          <p className="text-xs text-slate-500">{appointment.doctorName}</p>
+                          <p className="text-xs text-slate-500">
+                            {formatDoctorName(appointment.doctorName)}
+                          </p>
                         </div>
                         <span className="text-sm font-bold text-slate-900">
                           {formatTime(appointment.appointmentTime)}
@@ -736,12 +967,22 @@ export function HomePageContent() {
             <p className="mb-4 text-xs text-slate-500">
               Previous-day requests where no clinic-admin action was taken
             </p>
-            {visibleMissedPending.length === 0 ? (
+            {visibleMissedPending.length === 0 && groupedCallbacks.missed.length === 0 ? (
               <p className="text-sm text-slate-500">No missed actions</p>
             ) : (
               <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200">
                 {visibleMissedPending.map((appointment) => (
-                  <MissedAppointmentListItem key={appointment.id} appointment={appointment} />
+                  <MissedAppointmentListItem
+                    key={`appointment-${appointment.id}`}
+                    appointment={appointment}
+                  />
+                ))}
+                {groupedCallbacks.missed.map((callback) => (
+                  <MissedCallbackListItem
+                    key={`callback-${callback.id}`}
+                    callback={callback}
+                    timezone={clinicProfile?.timezone ?? 'Asia/Kolkata'}
+                  />
                 ))}
               </ul>
             )}
@@ -778,6 +1019,7 @@ export function HomePageContent() {
         isOpen={isManualModalOpen}
         onClose={() => setIsManualModalOpen(false)}
         bookingRules={bookingRules}
+        clinicTimezone={clinicProfile?.timezone ?? null}
         doctors={doctors}
         services={services}
         doctorServiceMappings={doctorServiceMappings}

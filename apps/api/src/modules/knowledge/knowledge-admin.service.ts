@@ -18,7 +18,9 @@ import { KnowledgeEmbeddingService } from './knowledge-embedding.service';
 import {
   VAIDYA_MANUAL_QA_TEMPLATE,
   VAIDYA_MANUAL_TEMPLATE_SOURCE,
+  getManualQaTemplateKey,
 } from './manual-qa-template.catalog';
+import { isRetiredManualQaTemplateEntry } from './manual-qa-template.revisions';
 
 type TemplateUiStatus = 'draft' | 'approved' | 'inactive';
 
@@ -78,7 +80,9 @@ export class KnowledgeAdminService {
 
   async listEntries(clinicId: string) {
     const rows = await this.repos.knowledge.listKnowledgeEntries(clinicId);
-    return rows.map((row) => this.buildManualEntryResponse(row));
+    return rows
+      .filter((row) => !isRetiredManualQaTemplateEntry(row))
+      .map((row) => this.buildManualEntryResponse(row));
   }
 
   private ensureNonMedicalAnswer(answer: string) {
@@ -245,7 +249,7 @@ export class KnowledgeAdminService {
     }
 
     for (const preset of VAIDYA_MANUAL_QA_TEMPLATE) {
-      const templateKey = `${preset.sectionKey}::${preset.question}`;
+      const templateKey = getManualQaTemplateKey(preset);
       catalogTemplateKeys.add(templateKey);
       const sectionOverride = sectionOverrides.get(preset.sectionKey);
       if (sectionOverride?.active === false) {
@@ -259,7 +263,13 @@ export class KnowledgeAdminService {
 
       const row = this.toTemplateQuestionResponse({
         row: existing
-          ? this.buildManualEntryResponse(existing)
+          ? {
+              ...this.buildManualEntryResponse(existing),
+              question:
+                existing.question === templateKey.split('::')[1]
+                  ? preset.question
+                  : existing.question,
+            }
           : {
               id: `template:${preset.sectionKey}:${preset.question}`,
               clinic_id: clinicId,
@@ -323,6 +333,7 @@ export class KnowledgeAdminService {
     for (const existing of existingRows) {
       if (
         existing.removedAt ||
+        isRetiredManualQaTemplateEntry(existing) ||
         !existing.sectionKey ||
         catalogTemplateKeys.has(existing.templateKey ?? '')
       ) {
@@ -330,12 +341,9 @@ export class KnowledgeAdminService {
       }
 
       // Do not reintroduce blank rows imported from the older, larger starter
-      // template, including rows with stale approval flags. Answered legacy
-      // rows remain visible as clinic data.
-      if (
-        existing.templateKey &&
-        existing.answer.trim().length === 0
-      ) {
+      // template, including rows with stale approval flags. Other answered
+      // legacy rows remain visible as clinic data.
+      if (existing.templateKey && existing.answer.trim().length === 0) {
         continue;
       }
 
@@ -553,7 +561,7 @@ export class KnowledgeAdminService {
         throw new AppError('NOT_FOUND', 'Knowledge question not found.');
       }
 
-      const templateKey = `${preset.sectionKey}::${preset.question}`;
+      const templateKey = getManualQaTemplateKey(preset);
       const [existing] = await this.repos.knowledge.findByTemplateKey(input.clinicId, templateKey);
       if (existing) {
         if (existing.removedAt) {
@@ -608,7 +616,7 @@ export class KnowledgeAdminService {
     const importedKnowledgeIds: string[] = [];
 
     for (const preset of VAIDYA_MANUAL_QA_TEMPLATE) {
-      const templateKey = `${preset.sectionKey}::${preset.question}`;
+      const templateKey = getManualQaTemplateKey(preset);
       const [existing] = await this.repos.knowledge.findByTemplateKey(input.clinicId, templateKey);
       if (existing) {
         existingCount += 1;

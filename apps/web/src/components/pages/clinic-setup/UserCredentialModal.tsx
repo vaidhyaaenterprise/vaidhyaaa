@@ -1,8 +1,11 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 
+import { DigitsInput } from '@/components/ui/DigitsInput';
 import type { DoctorApiRow } from '@/lib/api/clinic-clinical';
 import type {
   CreateClinicUserLoginPayload,
@@ -21,6 +24,7 @@ export type EditableClinicLogin = {
   username: string;
   role: 'admin' | 'doctor';
   doctorId: string | null;
+  phone: string | null;
 };
 
 type CreatedCredentials = {
@@ -43,6 +47,11 @@ type UserCredentialModalProps = {
 const inputClassName =
   'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-semibold text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-teal-600 focus:ring-4 focus:ring-teal-600/10 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
 const labelClassName = 'mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500';
+
+function normalizeDoctorPhone(value: string | null | undefined): string {
+  const digits = value?.replace(/\D/g, '') ?? '';
+  return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+}
 
 function EyeIcon({ hidden }: { hidden: boolean }) {
   return hidden ? (
@@ -94,6 +103,7 @@ export function UserCredentialModal({
     extractLoginPrefix(editingUser?.username ?? null, clinicLoginNumber),
   );
   const [prefixWasEdited, setPrefixWasEdited] = useState(false);
+  const [phone, setPhone] = useState(() => normalizeDoctorPhone(editingUser?.phone));
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -115,15 +125,23 @@ export function UserCredentialModal({
   );
   const passwordMatches = password === confirmPassword;
   const passwordLongEnough = password.length >= 6;
+  const phoneIsValid = /^[0-9]{10}$/.test(phone);
+  const originalPhone = useMemo(
+    () => normalizeDoctorPhone(editingUser?.phone),
+    [editingUser?.phone],
+  );
+  const phoneChanged = isEditing && editingUser?.role === 'doctor' && phone !== originalPhone;
   const usernameChanged = isEditing && normalizedPrefix !== originalPrefix;
   const passwordChanged = isEditing && password.length > 0;
   const canSubmit = isEditing
     ? normalizedPrefix.length > 0 &&
-      (usernameChanged || passwordChanged) &&
+      (editingUser?.role !== 'doctor' || phoneIsValid) &&
+      (usernameChanged || passwordChanged || phoneChanged) &&
       (!passwordChanged || (passwordLongEnough && passwordMatches))
     : normalizedPrefix.length > 0 &&
       Boolean(clinicLoginNumber) &&
       (role === 'admin' || Boolean(doctorId)) &&
+      (role === 'admin' || phoneIsValid) &&
       passwordLongEnough &&
       passwordMatches;
 
@@ -167,6 +185,9 @@ export function UserCredentialModal({
   }, [onClose]);
 
   const selectDoctor = (nextDoctorId: string) => {
+    if (nextDoctorId !== doctorId) {
+      setPhone('');
+    }
     setDoctorId(nextDoctorId);
     setError(null);
     if (!prefixWasEdited) {
@@ -178,6 +199,7 @@ export function UserCredentialModal({
   const selectRole = (nextRole: 'doctor' | 'admin') => {
     setRole(nextRole);
     setDoctorId('');
+    setPhone('');
     setLoginPrefix('');
     setPrefixWasEdited(false);
     setError(null);
@@ -202,6 +224,9 @@ export function UserCredentialModal({
         if (passwordChanged) {
           patch.password = password;
         }
+        if (phoneChanged) {
+          patch.phone = phone;
+        }
         await onUpdate(editingUser.id, patch);
         setPassword('');
         setConfirmPassword('');
@@ -211,7 +236,7 @@ export function UserCredentialModal({
           role: role === 'admin' ? 'clinic_admin' : 'doctor',
           login_name: normalizedPrefix,
           password,
-          ...(role === 'doctor' ? { doctor_id: doctorId } : {}),
+          ...(role === 'doctor' ? { doctor_id: doctorId, phone } : {}),
         });
         setCreatedCredentials({ username: result.username, password });
         setPassword('');
@@ -277,7 +302,7 @@ export function UserCredentialModal({
               {createdCredentials
                 ? 'Share these credentials securely. The password is shown only this time.'
                 : isEditing
-                  ? `Update access for ${editingUser?.name ?? 'this user'}.`
+                  ? `Update access for ${editingUser?.role === 'doctor' ? formatDoctorName(editingUser.name) : (editingUser?.name ?? 'this user')}.`
                   : 'Create secure access for a doctor or another clinic administrator.'}
             </p>
           </div>
@@ -371,7 +396,11 @@ export function UserCredentialModal({
             ) : (
               <div className="mb-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                 <div>
-                  <p className="text-sm font-bold text-slate-900">{editingUser?.name}</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {editingUser?.role === 'doctor'
+                      ? formatDoctorName(editingUser.name)
+                      : editingUser?.name}
+                  </p>
                   <p className="text-xs text-slate-500">
                     Role and doctor association cannot be changed
                   </p>
@@ -398,7 +427,7 @@ export function UserCredentialModal({
                   <option value="">Select a doctor</option>
                   {doctors.map((doctor) => (
                     <option key={doctor.id} value={doctor.id}>
-                      {doctor.name}
+                      {formatDoctorName(doctor.name)}
                     </option>
                   ))}
                 </select>
@@ -410,6 +439,43 @@ export function UserCredentialModal({
                 ) : null}
               </div>
             ) : null}
+
+            {(role === 'doctor' || editingUser?.role === 'doctor') && (
+              <div className="mt-5">
+                <label htmlFor="login-doctor-phone" className={labelClassName}>
+                  Doctor mobile number
+                </label>
+                <DigitsInput
+                  id="login-doctor-phone"
+                  value={phone}
+                  onValueChange={(value) => {
+                    setPhone(value);
+                    setError(null);
+                  }}
+                  className={inputClassName}
+                  placeholder="9876543210"
+                  minLength={10}
+                  maxLength={10}
+                  autoComplete="tel-national"
+                  aria-describedby="login-doctor-phone-help"
+                  aria-invalid={phone.length > 0 && !phoneIsValid}
+                  disabled={submitting}
+                  required
+                />
+                <p
+                  id="login-doctor-phone-help"
+                  className={`mt-2 text-xs ${
+                    (submitAttempted || phone.length > 0) && !phoneIsValid
+                      ? 'font-semibold text-red-600'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {(submitAttempted || phone.length > 0) && !phoneIsValid
+                    ? 'Enter a valid 10-digit doctor mobile number.'
+                    : 'This 10-digit mobile number receives WhatsApp appointment notifications.'}
+                </p>
+              </div>
+            )}
 
             <div className="mt-5">
               <label htmlFor="login-prefix" className={labelClassName}>

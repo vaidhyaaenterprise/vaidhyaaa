@@ -1,5 +1,7 @@
 'use client';
 
+import { formatDoctorName } from '@/lib/doctor-name';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { DigitsInput } from '@/components/ui/DigitsInput';
@@ -10,12 +12,14 @@ import {
 } from '@/lib/api/appointments';
 import { fetchHolidays, searchPatientHistory, type HolidayApiRow } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
+import { getClinicDate } from '@/lib/home-dashboard';
 import type { BookingRules } from './types';
 
 interface ManualAppointmentModalProps {
   isOpen: boolean;
   onClose: () => void;
   bookingRules: BookingRules;
+  clinicTimezone: string | null;
   doctors: Array<{ id: string; name: string }>;
   services: Array<{ id: string; name: string }>;
   doctorServiceMappings: Array<{ doctorId: string; serviceId: string }>;
@@ -126,6 +130,18 @@ function buildCalendarDays(visibleMonth: Date): CalendarDay[] {
   });
 }
 
+function getCurrentClinicDate(timezone: string | null): string | null {
+  if (!timezone) {
+    return null;
+  }
+
+  try {
+    return getClinicDate(new Date(), timezone);
+  } catch {
+    return null;
+  }
+}
+
 function extractTime(isoLike: string): string {
   const match = isoLike.match(/(?:T|\s)(\d{2}:\d{2})/);
   return match?.[1] ?? '';
@@ -181,6 +197,7 @@ export function ManualAppointmentModal({
   isOpen,
   onClose,
   bookingRules: _bookingRules,
+  clinicTimezone,
   doctors,
   services,
   doctorServiceMappings,
@@ -208,9 +225,14 @@ export function ManualAppointmentModal({
     overrideReason: '',
   });
 
-  const todayIsoDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const [todayIsoDate, setTodayIsoDate] = useState<string | null>(() =>
+    getCurrentClinicDate(clinicTimezone),
+  );
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
-  const [calendarMonth, setCalendarMonth] = useState(() => startOfMonth(new Date()));
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    return startOfMonth((clinicToday && parseIsoDate(clinicToday)) || new Date());
+  });
   const [holidayRows, setHolidayRows] = useState<HolidayApiRow[]>([]);
   const datePickerRef = useRef<HTMLDivElement | null>(null);
 
@@ -228,6 +250,39 @@ export function ManualAppointmentModal({
   const [checkingFollowupIdentity, setCheckingFollowupIdentity] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const refreshClinicDate = () => {
+      const clinicToday = getCurrentClinicDate(clinicTimezone);
+      setTodayIsoDate(clinicToday);
+      if (!clinicToday) {
+        setIsDatePickerOpen(false);
+        return;
+      }
+
+      const currentMonth = parseIsoDate(clinicToday);
+      if (!currentMonth) {
+        return;
+      }
+      setCalendarMonth((previous) =>
+        formatIsoDate(previous).slice(0, 7) < clinicToday.slice(0, 7)
+          ? startOfMonth(currentMonth)
+          : previous,
+      );
+    };
+
+    refreshClinicDate();
+    const timer = window.setInterval(refreshClinicDate, 60_000);
+    document.addEventListener('visibilitychange', refreshClinicDate);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshClinicDate);
+    };
+  }, [clinicTimezone, isOpen]);
 
   useEffect(() => {
     setManualOverrideTime(null);
@@ -403,9 +458,17 @@ export function ManualAppointmentModal({
     if (!isOpen) {
       return;
     }
-    if (!clinicId || !formData.doctorId || !formData.serviceId || !formData.appointmentDate) {
+    if (
+      !clinicId ||
+      !formData.doctorId ||
+      !formData.serviceId ||
+      !formData.appointmentDate ||
+      !todayIsoDate ||
+      formData.appointmentDate < todayIsoDate
+    ) {
       setSlotOptions([]);
       setSlotsError(null);
+      setSlotsLoading(false);
       return;
     }
 
@@ -485,7 +548,14 @@ export function ManualAppointmentModal({
     return () => {
       controller.abort();
     };
-  }, [clinicId, formData.appointmentDate, formData.doctorId, formData.serviceId, isOpen]);
+  }, [
+    clinicId,
+    formData.appointmentDate,
+    formData.doctorId,
+    formData.serviceId,
+    isOpen,
+    todayIsoDate,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !clinicId || formData.visitType !== 'follow_up') {
@@ -632,6 +702,17 @@ export function ManualAppointmentModal({
       return;
     }
 
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    setTodayIsoDate(clinicToday);
+    if (!clinicToday) {
+      setSubmitError('The clinic date is unavailable. Refresh the page and try again.');
+      return;
+    }
+    if (formData.appointmentDate < clinicToday) {
+      setSubmitError('Appointment date cannot be in the past. Choose today or a future date.');
+      return;
+    }
+
     if (
       formData.visitType === 'follow_up' &&
       !formData.patientDateOfBirth &&
@@ -678,12 +759,30 @@ export function ManualAppointmentModal({
   };
 
   const openDatePicker = () => {
-    const selectedDate = parseIsoDate(formData.appointmentDate) ?? new Date();
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    setTodayIsoDate(clinicToday);
+    if (!clinicToday) {
+      setSubmitError('The clinic date is unavailable. Refresh the page and try again.');
+      return;
+    }
+    const selectedDate =
+      formData.appointmentDate >= clinicToday
+        ? parseIsoDate(formData.appointmentDate)
+        : parseIsoDate(clinicToday);
+    if (!selectedDate) {
+      return;
+    }
     setCalendarMonth(startOfMonth(selectedDate));
     setIsDatePickerOpen(true);
   };
 
   const handleDateSelection = (isoDate: string, selectedDate: Date) => {
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    setTodayIsoDate(clinicToday);
+    if (!clinicToday || isoDate < clinicToday) {
+      return;
+    }
+    setSubmitError(null);
     setFormData((previous) => ({
       ...previous,
       appointmentDate: isoDate,
@@ -709,21 +808,28 @@ export function ManualAppointmentModal({
   };
 
   const pickTodayDate = () => {
-    const today = new Date();
-    handleDateSelection(formatIsoDate(today), today);
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
+    const today = clinicToday ? parseIsoDate(clinicToday) : null;
+    if (clinicToday && today) {
+      handleDateSelection(clinicToday, today);
+    }
   };
+
+  const canViewPreviousMonth = Boolean(
+    todayIsoDate && formatIsoDate(calendarMonth).slice(0, 7) > todayIsoDate.slice(0, 7),
+  );
 
   if (!isOpen) return null;
 
   if (referenceDataStatus !== 'ready') {
     const hasReferenceError = referenceDataStatus === 'error';
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/50 p-2 sm:p-4">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="manual-appointment-title"
-          className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+          className="max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:max-h-[calc(100dvh-2rem)] sm:p-6"
         >
           <div className="mb-6">
             <h3 id="manual-appointment-title" className="text-xl font-bold text-slate-900">
@@ -775,14 +881,14 @@ export function ManualAppointmentModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/50 p-2 sm:p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="manual-appointment-title"
-        className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+        className="flex max-h-[calc(100dvh-1rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl sm:max-h-[calc(100dvh-2rem)]"
       >
-        <div className="mb-6">
+        <div className="shrink-0 border-b border-slate-100 px-4 py-4 sm:px-6 sm:py-5">
           <h3 id="manual-appointment-title" className="text-xl font-bold text-slate-900">
             New manual appointment
           </h3>
@@ -791,437 +897,469 @@ export function ManualAppointmentModal({
           </p>
         </div>
 
-        <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-              Patient name *
-            </label>
-            <input
-              type="text"
-              value={formData.patientName}
-              onChange={(e) => setFormData({ ...formData, patientName: e.target.value })}
-              placeholder="Enter patient name"
-              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-              required
-            />
-          </div>
-
-          <div>
-            <label htmlFor="manual-patient-phone" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-              Patient phone *
-            </label>
-            <DigitsInput
-              id="manual-patient-phone"
-              value={formData.patientPhone}
-              onValueChange={(value) => setFormData({ ...formData, patientPhone: value })}
-              placeholder="9876543210"
-              minLength={10}
-              maxLength={10}
-              autoComplete="tel-national"
-              aria-describedby="manual-patient-phone-help"
-              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-              required
-            />
-            <p id="manual-patient-phone-help" className="mt-1.5 text-xs text-slate-500">Enter 10 digits without a country code.</p>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
+        <form
+          onSubmit={(event) => void handleSubmit(event)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Patient age *
-              </label>
-              <DigitsInput
-                min={0}
-                max={130}
-                value={formData.patientAge}
-                onValueChange={(value) => setFormData({ ...formData, patientAge: value })}
-                placeholder="e.g. 38"
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Patient DOB (optional)
+                Patient name *
               </label>
               <input
-                type="date"
-                value={formData.patientDateOfBirth}
-                onChange={(e) => setFormData({ ...formData, patientDateOfBirth: e.target.value })}
+                type="text"
+                value={formData.patientName}
+                onChange={(e) => setFormData({ ...formData, patientName: e.target.value })}
+                placeholder="Enter patient name"
                 className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-                max={todayIsoDate}
+                required
               />
-              {formData.visitType === 'follow_up' &&
-                !formData.patientDateOfBirth &&
-                checkingFollowupIdentity && (
-                  <p className="mt-1 text-xs font-semibold text-slate-500">
-                    Checking follow-up patient match...
-                  </p>
-                )}
-              {formData.visitType === 'follow_up' &&
-                !formData.patientDateOfBirth &&
-                followupIdentityHint && (
-                  <p className="mt-1 text-xs font-semibold text-amber-700">
-                    {followupIdentityHint}
-                  </p>
-                )}
             </div>
-          </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Doctor *
+              <label
+                htmlFor="manual-patient-phone"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500"
+              >
+                Patient phone *
               </label>
-              <select
-                value={formData.doctorId}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    doctorId: e.target.value,
-                    slotId: '',
-                    appointmentTime: '',
-                    appointmentStart: undefined,
-                    appointmentEnd: undefined,
-                  })
-                }
+              <DigitsInput
+                id="manual-patient-phone"
+                value={formData.patientPhone}
+                onValueChange={(value) => setFormData({ ...formData, patientPhone: value })}
+                placeholder="9876543210"
+                minLength={10}
+                maxLength={10}
+                autoComplete="tel-national"
+                aria-describedby="manual-patient-phone-help"
                 className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                 required
-              >
-                {availableDoctors.map((doctor) => (
-                  <option key={doctor.id} value={doctor.id}>
-                    {doctor.name}
-                  </option>
-                ))}
-              </select>
+              />
+              <p id="manual-patient-phone-help" className="mt-1.5 text-xs text-slate-500">
+                Enter 10 digits without a country code.
+              </p>
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Service *
-              </label>
-              <select
-                value={formData.serviceId}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    serviceId: e.target.value,
-                    slotId: '',
-                    appointmentTime: '',
-                    appointmentStart: undefined,
-                    appointmentEnd: undefined,
-                  })
-                }
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-                required
-              >
-                {serviceOptionsForDoctor.map((service) => (
-                  <option key={service.id} value={service.id}>
-                    {service.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Patient age *
+                </label>
+                <DigitsInput
+                  min={0}
+                  max={130}
+                  value={formData.patientAge}
+                  onValueChange={(value) => setFormData({ ...formData, patientAge: value })}
+                  placeholder="e.g. 38"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  required
+                />
+              </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Date *
-              </label>
-              <div className="relative" ref={datePickerRef}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isDatePickerOpen) {
-                      setIsDatePickerOpen(false);
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Patient DOB (optional)
+                </label>
+                <input
+                  type="date"
+                  value={formData.patientDateOfBirth}
+                  onChange={(e) => setFormData({ ...formData, patientDateOfBirth: e.target.value })}
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  max={todayIsoDate ?? undefined}
+                />
+                {formData.visitType === 'follow_up' &&
+                  !formData.patientDateOfBirth &&
+                  checkingFollowupIdentity && (
+                    <p className="mt-1 text-xs font-semibold text-slate-500">
+                      Checking follow-up patient match...
+                    </p>
+                  )}
+                {formData.visitType === 'follow_up' &&
+                  !formData.patientDateOfBirth &&
+                  followupIdentityHint && (
+                    <p className="mt-1 text-xs font-semibold text-amber-700">
+                      {followupIdentityHint}
+                    </p>
+                  )}
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Doctor *
+                </label>
+                <select
+                  value={formData.doctorId}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      doctorId: e.target.value,
+                      slotId: '',
+                      appointmentTime: '',
+                      appointmentStart: undefined,
+                      appointmentEnd: undefined,
+                    })
+                  }
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  required
+                >
+                  {availableDoctors.map((doctor) => (
+                    <option key={doctor.id} value={doctor.id}>
+                      {formatDoctorName(doctor.name)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Service *
+                </label>
+                <select
+                  value={formData.serviceId}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      serviceId: e.target.value,
+                      slotId: '',
+                      appointmentTime: '',
+                      appointmentStart: undefined,
+                      appointmentEnd: undefined,
+                    })
+                  }
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  required
+                >
+                  {serviceOptionsForDoctor.map((service) => (
+                    <option key={service.id} value={service.id}>
+                      {service.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Date *
+                </label>
+                <div className="relative" ref={datePickerRef}>
+                  <button
+                    type="button"
+                    disabled={!todayIsoDate}
+                    onClick={() => {
+                      if (isDatePickerOpen) {
+                        setIsDatePickerOpen(false);
+                        return;
+                      }
+                      openDatePicker();
+                    }}
+                    aria-haspopup="dialog"
+                    aria-expanded={isDatePickerOpen}
+                    className="flex w-full items-center justify-between rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                  >
+                    <span>
+                      {formData.appointmentDate
+                        ? formatDisplayDate(formData.appointmentDate)
+                        : todayIsoDate
+                          ? 'Select date'
+                          : 'Clinic date unavailable'}
+                    </span>
+                    <span aria-hidden="true" className="text-base leading-none text-slate-400">
+                      ▾
+                    </span>
+                  </button>
+                  {isDatePickerOpen && (
+                    <div className="absolute left-0 z-30 mt-2 w-[min(18rem,calc(100vw-3rem))] rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                      <div className="mb-3 flex items-center justify-between">
+                        <button
+                          type="button"
+                          disabled={!canViewPreviousMonth}
+                          onClick={() => {
+                            if (canViewPreviousMonth) {
+                              setCalendarMonth((previous) => addMonths(previous, -1));
+                            }
+                          }}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-300"
+                          aria-label="Previous month"
+                        >
+                          ←
+                        </button>
+                        <p className="text-sm font-bold text-slate-900">
+                          {monthLabel(calendarMonth)}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setCalendarMonth((previous) => addMonths(previous, 1))}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
+                          aria-label="Next month"
+                        >
+                          →
+                        </button>
+                      </div>
+
+                      <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        {WEEKDAY_LABELS.map((label) => (
+                          <span key={label}>{label}</span>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-7 gap-1">
+                        {calendarDays.map((day) => {
+                          const isSelected = day.isoDate === formData.appointmentDate;
+                          const isToday = day.isoDate === todayIsoDate;
+                          const isSunday = day.date.getDay() === 0;
+                          const holidayReason = holidayByDate.get(day.isoDate);
+                          const isHoliday = Boolean(holidayReason);
+                          const isPastDate = !todayIsoDate || day.isoDate < todayIsoDate;
+
+                          let styleClass = day.inCurrentMonth
+                            ? 'text-slate-700 hover:bg-slate-100'
+                            : 'text-slate-300 hover:bg-slate-50';
+
+                          if (isSunday && day.inCurrentMonth) {
+                            styleClass = 'bg-rose-50 text-rose-700 hover:bg-rose-100';
+                          }
+                          if (isHoliday) {
+                            styleClass = 'bg-amber-100 text-amber-900 hover:bg-amber-200';
+                          }
+                          if (isSelected) {
+                            styleClass = 'bg-teal-700 text-white shadow-sm hover:bg-teal-800';
+                          } else if (isToday) {
+                            styleClass = `${styleClass} ring-1 ring-teal-300`;
+                          }
+
+                          const title = [
+                            isHoliday ? holidayReason : null,
+                            isSunday ? 'Sunday' : null,
+                            isPastDate ? 'Past date unavailable' : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ');
+
+                          return (
+                            <button
+                              key={day.isoDate}
+                              type="button"
+                              disabled={isPastDate}
+                              aria-label={`${isPastDate ? 'Unavailable' : 'Select'} ${day.isoDate}`}
+                              aria-current={isToday ? 'date' : undefined}
+                              aria-pressed={isSelected}
+                              title={title || undefined}
+                              onClick={() => handleDateSelection(day.isoDate, day.date)}
+                              className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${styleClass}`}
+                            >
+                              {day.date.getDate()}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-500">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-3 w-3 rounded-sm bg-amber-100 ring-1 ring-amber-200" />
+                          Holiday
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-3 w-3 rounded-sm bg-rose-50 ring-1 ring-rose-200" />
+                          Sunday
+                        </span>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2">
+                        <button
+                          type="button"
+                          onClick={clearDateSelection}
+                          className="text-xs font-bold text-slate-500 hover:text-slate-700"
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!todayIsoDate}
+                          onClick={pickTodayDate}
+                          className="text-xs font-bold text-teal-700 hover:text-teal-800 disabled:cursor-not-allowed disabled:text-slate-300"
+                        >
+                          Today
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="manual-appointment-slot"
+                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500"
+                >
+                  Time *
+                </label>
+                <select
+                  id="manual-appointment-slot"
+                  value={formData.slotId ?? ''}
+                  onChange={(e) => {
+                    const selected = slotOptions.find((slot) => slot.slotId === e.target.value);
+                    if (!selected) {
+                      setFormData((previous) => ({
+                        ...previous,
+                        slotId: '',
+                        appointmentTime: '',
+                        appointmentStart: undefined,
+                        appointmentEnd: undefined,
+                      }));
                       return;
                     }
-                    openDatePicker();
+                    setFormData((previous) => ({
+                      ...previous,
+                      slotId: selected.slotId,
+                      appointmentTime: extractTime(selected.appointmentStart),
+                      appointmentStart: selected.appointmentStart,
+                      appointmentEnd: selected.appointmentEnd,
+                    }));
                   }}
-                  aria-haspopup="dialog"
-                  aria-expanded={isDatePickerOpen}
-                  className="flex w-full items-center justify-between rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  required={!showOverride}
+                  disabled={slotsLoading || (!showOverride && slotOptions.length === 0)}
                 >
-                  <span>
-                    {formData.appointmentDate
-                      ? formatDisplayDate(formData.appointmentDate)
-                      : 'Select date'}
-                  </span>
-                  <span className="text-base leading-none text-slate-400">▾</span>
-                </button>
-                {isDatePickerOpen && (
-                  <div className="absolute left-0 z-30 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
-                    <div className="mb-3 flex items-center justify-between">
-                      <button
-                        type="button"
-                        onClick={() => setCalendarMonth((previous) => addMonths(previous, -1))}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
-                        aria-label="Previous month"
-                      >
-                        ←
-                      </button>
-                      <p className="text-sm font-bold text-slate-900">
-                        {monthLabel(calendarMonth)}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setCalendarMonth((previous) => addMonths(previous, 1))}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
-                        aria-label="Next month"
-                      >
-                        →
-                      </button>
-                    </div>
-
-                    <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      {WEEKDAY_LABELS.map((label) => (
-                        <span key={label}>{label}</span>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-7 gap-1">
-                      {calendarDays.map((day) => {
-                        const isSelected = day.isoDate === formData.appointmentDate;
-                        const isToday = day.isoDate === todayIsoDate;
-                        const isSunday = day.date.getDay() === 0;
-                        const holidayReason = holidayByDate.get(day.isoDate);
-                        const isHoliday = Boolean(holidayReason);
-
-                        let styleClass = day.inCurrentMonth
-                          ? 'text-slate-700 hover:bg-slate-100'
-                          : 'text-slate-300 hover:bg-slate-50';
-
-                        if (isSunday && day.inCurrentMonth) {
-                          styleClass = 'bg-rose-50 text-rose-700 hover:bg-rose-100';
-                        }
-                        if (isHoliday) {
-                          styleClass = 'bg-amber-100 text-amber-900 hover:bg-amber-200';
-                        }
-                        if (isSelected) {
-                          styleClass = 'bg-teal-700 text-white shadow-sm hover:bg-teal-800';
-                        } else if (isToday) {
-                          styleClass = `${styleClass} ring-1 ring-teal-300`;
-                        }
-
-                        const title = [isHoliday ? holidayReason : null, isSunday ? 'Sunday' : null]
-                          .filter(Boolean)
-                          .join(' · ');
-
-                        return (
-                          <button
-                            key={day.isoDate}
-                            type="button"
-                            title={title || undefined}
-                            onClick={() => handleDateSelection(day.isoDate, day.date)}
-                            className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-semibold transition-colors ${styleClass}`}
-                          >
-                            {day.date.getDate()}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-500">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-3 w-3 rounded-sm bg-amber-100 ring-1 ring-amber-200" />
-                        Holiday
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-3 w-3 rounded-sm bg-rose-50 ring-1 ring-rose-200" />
-                        Sunday
-                      </span>
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2">
-                      <button
-                        type="button"
-                        onClick={clearDateSelection}
-                        className="text-xs font-bold text-slate-500 hover:text-slate-700"
-                      >
-                        Clear
-                      </button>
-                      <button
-                        type="button"
-                        onClick={pickTodayDate}
-                        className="text-xs font-bold text-teal-700 hover:text-teal-800"
-                      >
-                        Today
-                      </button>
-                    </div>
+                  <option value="">
+                    {slotsLoading
+                      ? 'Loading slots...'
+                      : slotOptions.length === 0
+                        ? 'No open slots available'
+                        : 'Select time from open slots'}
+                  </option>
+                  {slotOptions.map((slot) => (
+                    <option key={slot.slotId} value={slot.slotId}>
+                      {slot.label} ({slot.availableCount} left)
+                    </option>
+                  ))}
+                </select>
+                {slotsError && <p className="mt-1 text-xs text-red-600">{slotsError}</p>}
+                {!slotsError && selectedSlot && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Slot ends at {formatSlotLabel(selectedSlot.appointmentEnd)}
+                  </p>
+                )}
+                {!showOverride && slotOptions.length === 0 && !slotsLoading && !slotsError && (
+                  <p className="mt-1 text-xs text-amber-700">
+                    No open DB slots for this doctor/service/date. Enable override only if needed.
+                  </p>
+                )}
+                {showOverride && (
+                  <div className="mt-2">
+                    <label
+                      htmlFor="manual-appointment-override-time"
+                      className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500"
+                    >
+                      Manual override time *
+                    </label>
+                    <input
+                      id="manual-appointment-override-time"
+                      type="time"
+                      value={effectiveAppointmentTime}
+                      onChange={(e) => setManualOverrideTime(e.target.value)}
+                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                      required={showOverride}
+                    />
                   </div>
                 )}
               </div>
             </div>
 
             <div>
-              <label
-                htmlFor="manual-appointment-slot"
-                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500"
-              >
-                Time *
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                Reason for visit *
               </label>
-              <select
-                id="manual-appointment-slot"
-                value={formData.slotId ?? ''}
-                onChange={(e) => {
-                  const selected = slotOptions.find((slot) => slot.slotId === e.target.value);
-                  if (!selected) {
-                    setFormData((previous) => ({
-                      ...previous,
-                      slotId: '',
-                      appointmentTime: '',
-                      appointmentStart: undefined,
-                      appointmentEnd: undefined,
-                    }));
-                    return;
-                  }
-                  setFormData((previous) => ({
-                    ...previous,
-                    slotId: selected.slotId,
-                    appointmentTime: extractTime(selected.appointmentStart),
-                    appointmentStart: selected.appointmentStart,
-                    appointmentEnd: selected.appointmentEnd,
-                  }));
-                }}
+              <textarea
+                value={formData.reasonForVisit}
+                onChange={(e) => setFormData({ ...formData, reasonForVisit: e.target.value })}
+                placeholder="Describe the reason for visit"
                 className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-                required={!showOverride}
-                disabled={slotsLoading || (!showOverride && slotOptions.length === 0)}
-              >
-                <option value="">
-                  {slotsLoading
-                    ? 'Loading slots...'
-                    : slotOptions.length === 0
-                      ? 'No open slots available'
-                      : 'Select time from open slots'}
-                </option>
-                {slotOptions.map((slot) => (
-                  <option key={slot.slotId} value={slot.slotId}>
-                    {slot.label} ({slot.availableCount} left)
-                  </option>
-                ))}
-              </select>
-              {slotsError && <p className="mt-1 text-xs text-red-600">{slotsError}</p>}
-              {!slotsError && selectedSlot && (
-                <p className="mt-1 text-xs text-slate-500">
-                  Slot ends at {formatSlotLabel(selectedSlot.appointmentEnd)}
-                </p>
-              )}
-              {!showOverride && slotOptions.length === 0 && !slotsLoading && !slotsError && (
-                <p className="mt-1 text-xs text-amber-700">
-                  No open DB slots for this doctor/service/date. Enable override only if needed.
-                </p>
-              )}
-              {showOverride && (
-                <div className="mt-2">
-                  <label
-                    htmlFor="manual-appointment-override-time"
-                    className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500"
-                  >
-                    Manual override time *
-                  </label>
-                  <input
-                    id="manual-appointment-override-time"
-                    type="time"
-                    value={effectiveAppointmentTime}
-                    onChange={(e) => setManualOverrideTime(e.target.value)}
-                    className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-                    required={showOverride}
-                  />
-                </div>
-              )}
+                rows={3}
+                required
+              />
             </div>
-          </div>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-              Reason for visit *
-            </label>
-            <textarea
-              value={formData.reasonForVisit}
-              onChange={(e) => setFormData({ ...formData, reasonForVisit: e.target.value })}
-              placeholder="Describe the reason for visit"
-              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-              rows={3}
-              required
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-              Visit type
-            </label>
-            <div className="flex gap-4">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name="visitType"
-                  value="new"
-                  checked={formData.visitType === 'new'}
-                  onChange={(e) =>
-                    setFormData({ ...formData, visitType: e.target.value as 'new' | 'follow_up' })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
-                />
-                <span className="text-sm font-semibold text-slate-900">New patient</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name="visitType"
-                  value="follow_up"
-                  checked={formData.visitType === 'follow_up'}
-                  onChange={(e) =>
-                    setFormData({ ...formData, visitType: e.target.value as 'new' | 'follow_up' })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
-                />
-                <span className="text-sm font-semibold text-slate-900">Follow-up</span>
-              </label>
-            </div>
-          </div>
-
-          {isAdmin && (
             <div>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={showOverride}
-                  onChange={(e) => setShowOverride(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
-                />
-                <span className="text-sm font-semibold text-slate-900">Override clinic hours</span>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                Visit type
               </label>
-
-              {showOverride && (
-                <div className="mt-2">
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Override reason *
-                  </label>
+              <div className="flex gap-4">
+                <label className="flex cursor-pointer items-center gap-2">
                   <input
-                    type="text"
-                    value={formData.overrideReason}
-                    onChange={(e) => setFormData({ ...formData, overrideReason: e.target.value })}
-                    placeholder="Explain why this appointment is outside normal hours"
-                    className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
-                    required={showOverride}
+                    type="radio"
+                    name="visitType"
+                    value="new"
+                    checked={formData.visitType === 'new'}
+                    onChange={(e) =>
+                      setFormData({ ...formData, visitType: e.target.value as 'new' | 'follow_up' })
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
                   />
-                </div>
-              )}
+                  <span className="text-sm font-semibold text-slate-900">New patient</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="radio"
+                    name="visitType"
+                    value="follow_up"
+                    checked={formData.visitType === 'follow_up'}
+                    onChange={(e) =>
+                      setFormData({ ...formData, visitType: e.target.value as 'new' | 'follow_up' })
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                  />
+                  <span className="text-sm font-semibold text-slate-900">Follow-up</span>
+                </label>
+              </div>
             </div>
-          )}
 
-          {submitError ? (
-            <p
-              role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
-            >
-              {submitError}
-            </p>
-          ) : null}
+            {isAdmin && (
+              <div>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={showOverride}
+                    onChange={(e) => setShowOverride(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                  />
+                  <span className="text-sm font-semibold text-slate-900">
+                    Override clinic hours
+                  </span>
+                </label>
 
-          <div className="flex gap-2 pt-4">
+                {showOverride && (
+                  <div className="mt-2">
+                    <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Override reason *
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.overrideReason}
+                      onChange={(e) => setFormData({ ...formData, overrideReason: e.target.value })}
+                      placeholder="Explain why this appointment is outside normal hours"
+                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                      required={showOverride}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {submitError ? (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
+              >
+                {submitError}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 gap-2 border-t border-slate-100 bg-white px-4 py-4 sm:px-6">
             <button
               type="submit"
               disabled={

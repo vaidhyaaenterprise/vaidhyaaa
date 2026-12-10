@@ -1,7 +1,9 @@
 'use client';
 
+import { formatDoctorName, stripDoctorPrefix } from '@/lib/doctor-name';
+
 import { PREDEFINED_CLINIC_SERVICES, findPredefinedClinicService } from '@vaidya/shared';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -51,11 +53,29 @@ type DoctorServiceMapping = {
   active: boolean;
 };
 
+type DoctorManagementProps = {
+  addDoctorRequest?: number;
+};
+
+function createDoctorDraft(index: number): Doctor {
+  return {
+    id: `new-${Date.now()}-${index}`,
+    name: '',
+    specialization: '',
+    serviceId: '',
+    serviceKey: '',
+    serviceName: '',
+    fee: 0,
+    active: true,
+    userId: null,
+  };
+}
+
 function displayServiceName(serviceKey: string, fallback: string): string {
   return findPredefinedClinicService(serviceKey)?.service_name ?? (fallback || 'Unassigned');
 }
 
-export function DoctorManagement() {
+export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps = {}) {
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
@@ -69,6 +89,15 @@ export function DoctorManagement() {
   const [tempDoctors, setTempDoctors] = useState<Doctor[]>([]);
   const [deletedDoctorIds, setDeletedDoctorIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [togglingDoctorId, setTogglingDoctorId] = useState<string | null>(null);
+  const [availabilityError, setAvailabilityError] = useState<{
+    doctorId: string;
+    message: string;
+  } | null>(null);
+  const handledAddDoctorRequestRef = useRef(0);
+  const shouldFocusDoctorNameRef = useRef(false);
+  const doctorNameInputRef = useRef<HTMLInputElement | null>(null);
+  const availabilityMutationRef = useRef<symbol | null>(null);
   const { beginLoad, cancelLoad, isActive } = useAbortableLoad(JSON.stringify([clinicId, isAdmin]));
 
   const loadData = useCallback(
@@ -168,19 +197,23 @@ export function DoctorManagement() {
     setDeletedDoctorIds([]);
     setError(null);
     setSaving(false);
+    setTogglingDoctorId(null);
+    setAvailabilityError(null);
+    availabilityMutationRef.current = null;
     void loadData();
     return cancelLoad;
   }, [cancelLoad, loadData]);
 
   const handleEdit = () => {
-    setTempDoctors(doctors.map((doctor) => ({ ...doctor })));
+    setTempDoctors(doctors.map((doctor) => ({ ...doctor, name: stripDoctorPrefix(doctor.name) })));
     setDeletedDoctorIds([]);
     setError(null);
+    setAvailabilityError(null);
     setIsEditing(true);
   };
 
   const handleCancel = () => {
-    setTempDoctors(doctors.map((doctor) => ({ ...doctor })));
+    setTempDoctors(doctors.map((doctor) => ({ ...doctor, name: stripDoctorPrefix(doctor.name) })));
     setDeletedDoctorIds([]);
     setError(null);
     setIsEditing(false);
@@ -200,21 +233,25 @@ export function DoctorManagement() {
       );
 
       for (const doctor of doctorsToSave) {
-        const doctorName = doctor.name.trim();
+        const doctorName = stripDoctorPrefix(doctor.name);
         if (!doctorName) {
           throw new Error('Doctor name cannot be empty.');
         }
         if (!doctor.serviceKey) {
-          throw new Error(`Select a service for ${doctorName}.`);
+          throw new Error(`Select a service for ${formatDoctorName(doctorName)}.`);
         }
-        if (String(doctor.fee).trim() === '' || !Number.isFinite(Number(doctor.fee)) || Number(doctor.fee) < 0) {
-          throw new Error(`Enter a valid consultation fee for ${doctorName}.`);
+        if (
+          String(doctor.fee).trim() === '' ||
+          !Number.isFinite(Number(doctor.fee)) ||
+          Number(doctor.fee) < 0
+        ) {
+          throw new Error(`Enter a valid consultation fee for ${formatDoctorName(doctorName)}.`);
         }
         if (
           !findPredefinedClinicService(doctor.serviceKey) &&
           !services.some((service) => service.key === doctor.serviceKey)
         ) {
-          throw new Error(`Select a predefined service for ${doctorName}.`);
+          throw new Error(`Select a predefined service for ${formatDoctorName(doctorName)}.`);
         }
       }
 
@@ -281,10 +318,12 @@ export function DoctorManagement() {
       }
 
       for (const doctor of doctorsToSave) {
-        const doctorName = doctor.name.trim();
+        const doctorName = stripDoctorPrefix(doctor.name);
         const resolvedServiceId = serviceIdByKey.get(doctor.serviceKey);
         if (!resolvedServiceId) {
-          throw new Error(`Could not save the selected service for ${doctorName}.`);
+          throw new Error(
+            `Could not save the selected service for ${formatDoctorName(doctorName)}.`,
+          );
         }
 
         const consultationFeeAmount = Number(doctor.fee);
@@ -318,7 +357,7 @@ export function DoctorManagement() {
         const persistedDoctor = doctors.find((entry) => entry.id === doctor.id);
         if (
           persistedDoctor &&
-          (persistedDoctor.name !== doctorName ||
+          (stripDoctorPrefix(persistedDoctor.name) !== doctorName ||
             persistedDoctor.specialization !== doctor.specialization.trim())
         ) {
           if (!isActive()) {
@@ -438,21 +477,46 @@ export function DoctorManagement() {
   };
 
   const addDoctor = () => {
-    setTempDoctors((current) => [
-      ...current,
-      {
-        id: `new-${Date.now()}-${current.length}`,
-        name: '',
-        specialization: '',
-        serviceId: '',
-        serviceKey: '',
-        serviceName: '',
-        fee: 0,
-        active: true,
-        userId: null,
-      },
-    ]);
+    shouldFocusDoctorNameRef.current = true;
+    setTempDoctors((current) => [...current, createDoctorDraft(current.length)]);
   };
+
+  useEffect(() => {
+    handledAddDoctorRequestRef.current = 0;
+    shouldFocusDoctorNameRef.current = false;
+  }, [clinicId]);
+
+  useEffect(() => {
+    if (
+      !isAdmin ||
+      loading ||
+      addDoctorRequest <= 0 ||
+      handledAddDoctorRequestRef.current >= addDoctorRequest
+    ) {
+      return;
+    }
+
+    handledAddDoctorRequestRef.current = addDoctorRequest;
+    shouldFocusDoctorNameRef.current = true;
+    setDeletedDoctorIds([]);
+    setError(null);
+    setIsEditing(true);
+    setTempDoctors((current) => {
+      const base = isEditing
+        ? current
+        : doctors.map((doctor) => ({ ...doctor, name: stripDoctorPrefix(doctor.name) }));
+      if (base.some((doctor) => doctor.id.startsWith('new-') && !doctor.name.trim())) {
+        return [...base];
+      }
+      return [...base, createDoctorDraft(base.length)];
+    });
+  }, [addDoctorRequest, doctors, isAdmin, isEditing, loading]);
+
+  useEffect(() => {
+    if (!isEditing || !shouldFocusDoctorNameRef.current || !doctorNameInputRef.current) return;
+    shouldFocusDoctorNameRef.current = false;
+    doctorNameInputRef.current.focus();
+  }, [isEditing, tempDoctors]);
 
   const removeDoctor = (id: string) => {
     setTempDoctors((current) => current.filter((doctor) => doctor.id !== id));
@@ -467,8 +531,8 @@ export function DoctorManagement() {
     );
   };
 
-  const toggleDoctorActive = async (id: string) => {
-    if (!clinicId || !isActive()) {
+  const toggleAppointmentAvailability = async (id: string) => {
+    if (!clinicId || !isActive() || availabilityMutationRef.current) {
       return;
     }
 
@@ -481,29 +545,54 @@ export function DoctorManagement() {
     }
 
     const nextActive = !doctor.active;
-    await patchDoctorService(clinicId, currentMapping.id, { active: nextActive });
-    if (!isActive()) {
-      return;
-    }
+    const mutation = Symbol(id);
+    availabilityMutationRef.current = mutation;
+    setTogglingDoctorId(id);
+    setAvailabilityError(null);
 
-    const service = services.find((entry) => entry.id === currentMapping.serviceId);
-    const hasOtherActiveDoctor = doctorServiceMappings.some(
-      (mapping) =>
-        mapping.doctorId !== id && mapping.serviceId === currentMapping.serviceId && mapping.active,
-    );
-    const shouldBeActive = nextActive || hasOtherActiveDoctor;
-    if (service && service.active !== shouldBeActive) {
-      await patchService(clinicId, service.id, { active: shouldBeActive });
+    try {
+      await patchDoctorService(clinicId, currentMapping.id, { active: nextActive });
       if (!isActive()) {
         return;
       }
-    }
-    if (!isActive()) {
-      return;
-    }
-    await loadData();
-    if (isActive()) {
-      notifyClinicDoctorDetailsUpdated(clinicId);
+
+      const service = services.find((entry) => entry.id === currentMapping.serviceId);
+      const hasOtherActiveDoctor = doctorServiceMappings.some(
+        (mapping) =>
+          mapping.doctorId !== id &&
+          mapping.serviceId === currentMapping.serviceId &&
+          mapping.active,
+      );
+      const shouldBeActive = nextActive || hasOtherActiveDoctor;
+      if (service && service.active !== shouldBeActive) {
+        await patchService(clinicId, service.id, { active: shouldBeActive });
+        if (!isActive()) {
+          return;
+        }
+      }
+      await loadData(false);
+      if (isActive()) {
+        notifyClinicDoctorDetailsUpdated(clinicId);
+      }
+    } catch (err) {
+      if (!isActive()) {
+        return;
+      }
+      setAvailabilityError({
+        doctorId: id,
+        message:
+          err instanceof ApiRequestError
+            ? err.apiError.message
+            : 'Could not update appointment availability. Please try again.',
+      });
+      await loadData(false);
+    } finally {
+      if (availabilityMutationRef.current === mutation) {
+        availabilityMutationRef.current = null;
+        if (isActive()) {
+          setTogglingDoctorId(null);
+        }
+      }
     }
   };
 
@@ -553,7 +642,8 @@ export function DoctorManagement() {
           <button
             type="button"
             onClick={handleEdit}
-            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+            disabled={Boolean(togglingDoctorId)}
+            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100 disabled:cursor-wait disabled:opacity-60"
           >
             Edit
           </button>
@@ -569,36 +659,96 @@ export function DoctorManagement() {
             <p className="text-sm text-slate-500">No doctors configured.</p>
           ) : (
             <div className="space-y-2">
-              {doctors.map((doctor) => (
-                <div
-                  key={doctor.id}
-                  className={`doctor-summary-row flex min-w-0 flex-col gap-3 rounded-lg border p-3 ${
-                    doctor.active ? 'border-slate-200 bg-white' : 'border-red-200 bg-red-50'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="break-words font-bold text-slate-900">{doctor.name}</p>
-                    <p className="break-words text-sm text-slate-500">
-                      {doctor.specialization || 'No qualification'}
-                    </p>
-                    <p className="break-words text-xs font-semibold uppercase tracking-wide text-slate-400">
-                      Service: {displayServiceName(doctor.serviceKey, doctor.serviceName)}
-                    </p>
+              {doctors.map((doctor) => {
+                const doctorName = formatDoctorName(doctor.name);
+                const isToggling = togglingDoctorId === doctor.id;
+                const statusId = `doctor-availability-status-${doctor.id}`;
+                const errorId = `doctor-availability-error-${doctor.id}`;
+                const rowError =
+                  availabilityError?.doctorId === doctor.id ? availabilityError.message : null;
+
+                return (
+                  <div
+                    key={doctor.id}
+                    className={`doctor-summary-row grid min-w-0 items-center gap-4 rounded-xl border p-4 ${
+                      doctor.active ? 'border-slate-200 bg-white' : 'border-amber-200 bg-amber-50'
+                    }`}
+                  >
+                    <div className="doctor-summary-details min-w-0">
+                      <p className="break-words font-bold text-slate-900">{doctorName}</p>
+                      <p className="break-words text-sm text-slate-500">
+                        {doctor.specialization || 'No qualification'}
+                      </p>
+                      <p className="break-words text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        Service: {displayServiceName(doctor.serviceKey, doctor.serviceName)}
+                      </p>
+                    </div>
+                    <div className="doctor-summary-actions grid min-w-0 gap-3">
+                      <span className="doctor-summary-fee block min-w-[7rem]">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          Consultation fee
+                        </span>
+                        <span className="block whitespace-nowrap text-base font-bold tabular-nums text-slate-900">
+                          Rs.{doctor.fee}
+                        </span>
+                      </span>
+                      <div className="doctor-summary-availability flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2">
+                        <span className="min-w-0">
+                          <span className="block text-xs font-bold text-slate-700">
+                            Accept appointments
+                          </span>
+                          <span
+                            id={statusId}
+                            aria-live="polite"
+                            className={`block text-[11px] font-semibold ${
+                              doctor.active ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {isToggling
+                              ? doctor.active
+                                ? 'Disabling…'
+                                : 'Enabling…'
+                              : doctor.active
+                                ? 'Active'
+                                : 'Disabled'}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={doctor.active}
+                          aria-busy={isToggling}
+                          aria-label={`${doctor.active ? 'Disable' : 'Enable'} appointments for ${doctorName}`}
+                          aria-describedby={`${statusId}${rowError ? ` ${errorId}` : ''}`}
+                          disabled={Boolean(togglingDoctorId)}
+                          onClick={() => void toggleAppointmentAvailability(doctor.id)}
+                          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-wait disabled:opacity-70 ${
+                            doctor.active
+                              ? 'border-teal-700 bg-teal-700'
+                              : 'border-slate-300 bg-slate-200'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                              doctor.active ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                    {rowError && (
+                      <p
+                        id={errorId}
+                        role="alert"
+                        className="doctor-summary-error rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
+                      >
+                        {rowError}
+                      </p>
+                    )}
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-3">
-                    <span className="text-sm font-bold text-slate-900">Rs.{doctor.fee}</span>
-                    <button
-                      type="button"
-                      onClick={() => void toggleDoctorActive(doctor.id)}
-                      className={`rounded-lg px-2 py-1 text-xs font-bold ${
-                        doctor.active ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                      }`}
-                    >
-                      {doctor.active ? 'Active' : 'Disabled'}
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -648,13 +798,25 @@ export function DoctorManagement() {
                         Doctor name
                       </span>
                       <input
+                        ref={
+                          doctor.id.startsWith('new-') && !doctor.name.trim()
+                            ? doctorNameInputRef
+                            : undefined
+                        }
                         type="text"
                         value={doctor.name}
                         onChange={(event) => updateDoctor(doctor.id, 'name', event.target.value)}
                         placeholder="Doctor name"
                         aria-label="Doctor name"
+                        aria-describedby={`doctor-name-help-${doctor.id}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                       />
+                      <p
+                        id={`doctor-name-help-${doctor.id}`}
+                        className="mt-1 text-xs text-slate-500"
+                      >
+                        Enter the name without the Dr. prefix. It is added automatically.
+                      </p>
                     </label>
                     <label className="block min-w-0">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -667,7 +829,7 @@ export function DoctorManagement() {
                           updateDoctor(doctor.id, 'specialization', event.target.value)
                         }
                         placeholder="Qualification"
-                        aria-label={`Qualification for ${doctor.name || 'new doctor'}`}
+                        aria-label={`Qualification for ${formatDoctorName(doctor.name, 'new doctor')}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                       />
                     </label>
@@ -684,7 +846,7 @@ export function DoctorManagement() {
                             updateDoctor(doctor.id, 'serviceName', selected.service_name);
                           }
                         }}
-                        aria-label={`Service for ${doctor.name || 'new doctor'}`}
+                        aria-label={`Service for ${formatDoctorName(doctor.name, 'new doctor')}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                         required
                       >
@@ -707,11 +869,9 @@ export function DoctorManagement() {
                       </span>
                       <DigitsInput
                         value={doctor.fee}
-                        onValueChange={(value) =>
-                          updateDoctor(doctor.id, 'fee', value)
-                        }
+                        onValueChange={(value) => updateDoctor(doctor.id, 'fee', value)}
                         placeholder="Fee"
-                        aria-label={`Fee for ${doctor.name || 'new doctor'}`}
+                        aria-label={`Fee for ${formatDoctorName(doctor.name, 'new doctor')}`}
                         className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
                         min={0}
                       />
@@ -719,7 +879,7 @@ export function DoctorManagement() {
                     <div className="flex min-w-0 items-end justify-end">
                       <RemoveIconButton
                         onClick={() => removeDoctor(doctor.id)}
-                        label={`Remove ${doctor.name || 'new doctor'}`}
+                        label={`Remove ${formatDoctorName(doctor.name, 'new doctor')}`}
                       />
                     </div>
                   </div>

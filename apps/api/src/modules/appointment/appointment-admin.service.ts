@@ -19,6 +19,8 @@ import { DATABASE_CONNECTION } from '../database/database.module';
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { AppointmentLifecycleService } from './appointment-lifecycle.service';
+import { appointmentActivitySummary } from '../audit/doctor-activity-capture';
+import { AppointmentWhatsAppService } from '../notification/appointment-whatsapp.service';
 
 function normalizePhone(phone: string): string {
   return phone.replace(/\D/g, '');
@@ -41,6 +43,7 @@ export class AppointmentAdminService {
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(AppointmentLifecycleService)
     private readonly lifecycleService: AppointmentLifecycleService,
+    @Inject(AppointmentWhatsAppService) private readonly whatsapp: AppointmentWhatsAppService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -105,6 +108,20 @@ export class AppointmentAdminService {
           appointmentEnd = slotWindow[0].endTime;
         }
       }
+    }
+
+    const [clinic] = await this.repos.slots.findClinicTimezone(clinicId);
+    if (!clinic) {
+      throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+    }
+    const appointmentDate = appointmentStart.trim().slice(0, 10);
+    const clinicToday = formatClinicLocalTimestamp(new Date(), clinic.timezone).slice(0, 10);
+    if (appointmentDate < clinicToday) {
+      throw new AppError('VALIDATION_ERROR', 'Appointment date cannot be in the past.', {
+        appointment_date: appointmentDate,
+        clinic_today: clinicToday,
+        timezone: clinic.timezone,
+      });
     }
 
     const [holiday] = await this.repos.slots.isDoctorHolidayForWindow(
@@ -246,48 +263,59 @@ export class AppointmentAdminService {
       followupOfVisitId = recentVisits[0]?.id ?? null;
     }
 
-    const [appointment] = await this.repos.slots.insertAppointment({
-      clinicId,
-      slotId,
-      slotHoldId: input.slot_hold_id ?? null,
-      patientId,
-      patientName: input.patient_name,
-      patientPhone: input.patient_phone ?? null,
-      doctorId: input.doctor_id,
-      clinicServiceId: input.clinic_service_id,
-      reasonForVisit: input.reason_for_visit,
-      normalizedReason: input.reason_for_visit.toLowerCase(),
-      appointmentStart,
-      appointmentEnd,
-      status: input.status ?? 'confirmed',
-      isFollowup: input.is_followup ?? false,
-      followupOfVisitId,
-      routingSource: input.override_reason ? 'admin_action' : 'manual',
-      sourceSessionId: input.source_session_id ?? null,
-      createdByUserId: actorUserId,
+    const result = await this.dbService.withTransaction(async (tx) => {
+      const [appointment] = await this.repos.slots.insertAppointment(
+        {
+          clinicId,
+          slotId,
+          slotHoldId: input.slot_hold_id ?? null,
+          patientId,
+          patientName: input.patient_name,
+          patientPhone: input.patient_phone ?? null,
+          doctorId: input.doctor_id,
+          clinicServiceId: input.clinic_service_id,
+          reasonForVisit: input.reason_for_visit,
+          normalizedReason: input.reason_for_visit.toLowerCase(),
+          appointmentStart,
+          appointmentEnd,
+          status: input.status ?? 'confirmed',
+          isFollowup: input.is_followup ?? false,
+          followupOfVisitId,
+          routingSource: input.override_reason ? 'admin_action' : 'manual',
+          sourceSessionId: input.source_session_id ?? null,
+          createdByUserId: actorUserId,
+        },
+        tx,
+      );
+
+      if (!appointment) {
+        throw new AppError('INTERNAL_ERROR', 'Failed to create appointment.');
+      }
+
+      await this.repos.appointmentLifecycle.insertAppointmentEvent(
+        {
+          clinicId,
+          appointmentRequestId: appointment.id,
+          eventType: 'appointment.created_manual',
+          actorType: 'clinic_admin',
+          actorUserId,
+          newValuesJson: {
+            status: appointment.status,
+            patient_age: input.patient_age,
+            ...(input.patient_date_of_birth
+              ? { patient_date_of_birth: input.patient_date_of_birth }
+              : {}),
+            ...(input.override_reason ? { override_reason: input.override_reason } : {}),
+          },
+        },
+        tx,
+      );
+
+      await this.whatsapp.created(clinicId, appointment.id, tx);
+      return appointment;
     });
-
-    if (!appointment) {
-      throw new AppError('INTERNAL_ERROR', 'Failed to create appointment.');
-    }
-
-    await this.repos.appointmentLifecycle.insertAppointmentEvent({
-      clinicId,
-      appointmentRequestId: appointment.id,
-      eventType: 'appointment.created_manual',
-      actorType: 'clinic_admin',
-      actorUserId,
-      newValuesJson: {
-        status: appointment.status,
-        patient_age: input.patient_age,
-        ...(input.patient_date_of_birth
-          ? { patient_date_of_birth: input.patient_date_of_birth }
-          : {}),
-        ...(input.override_reason ? { override_reason: input.override_reason } : {}),
-      },
-    });
-
-    return appointment;
+    this.whatsapp.kick();
+    return result;
   }
 
   async updatePatientName(input: {
@@ -363,12 +391,20 @@ export class AppointmentAdminService {
     appointmentId: string;
     status: UpdateAppointmentStatusInput['status'];
     actorUserId: string;
+    actorClinicRole?: 'clinic_admin' | 'doctor';
+    actorDoctorId?: string;
   }) {
     const [snapshot] = await this.repos.appointmentLifecycle.findAppointmentById(
       input.clinicId,
       input.appointmentId,
     );
     if (!snapshot) throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
+    if (
+      input.actorClinicRole === 'doctor' &&
+      (!input.actorDoctorId || snapshot.doctorId !== input.actorDoctorId)
+    ) {
+      throw new AppError('DOCTOR_NOT_OWNER', 'Doctor can only update their own appointments.');
+    }
     const [clinic] = await this.repos.slots.findClinicTimezone(input.clinicId);
     if (!clinic) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
     const restoresCapacity =
@@ -397,6 +433,12 @@ export class AppointmentAdminService {
         tx,
       );
       if (!appointment) throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
+      if (
+        input.actorClinicRole === 'doctor' &&
+        (!input.actorDoctorId || appointment.doctorId !== input.actorDoctorId)
+      ) {
+        throw new AppError('DOCTOR_NOT_OWNER', 'Doctor can only update their own appointments.');
+      }
       if (
         appointment.status !== snapshot.status ||
         appointment.slotId !== snapshot.slotId ||
@@ -446,7 +488,7 @@ export class AppointmentAdminService {
           );
         }
       }
-      // This is an administrative status correction, not a new clinical encounter.
+      // A status correction is not a new clinical encounter.
       // Retain patient_visits and their notes unchanged; never invent or delete them.
       const [updated] = await this.repos.appointmentLifecycle.setCorrectedStatus(
         input.clinicId,
@@ -466,15 +508,47 @@ export class AppointmentAdminService {
         {
           clinicId: input.clinicId,
           appointmentRequestId: appointment.id,
-          eventType: 'appointment.status_corrected',
-          actorType: 'clinic_admin',
+          // Cancellation has one canonical event for reporting and the portal
+          // activity feed; other corrections retain their correction event.
+          eventType:
+            input.status === 'cancelled' ? 'appointment.cancelled' : 'appointment.status_corrected',
+          actorType: input.actorClinicRole === 'doctor' ? 'doctor' : 'clinic_admin',
           actorUserId: input.actorUserId,
           oldValuesJson: { status: appointment.status },
           newValuesJson: { status: input.status, appointment_start: appointment.appointmentStart },
         },
         tx,
       );
-      return { appointment: updated };
+      if (input.actorClinicRole === 'doctor') {
+        await this.repos.doctorActivity.insert(
+          {
+            clinicId: input.clinicId,
+            doctorId: appointment.doctorId,
+            actorUserId: input.actorUserId,
+            action: 'appointment_status_updated',
+            source: 'automatic',
+            targetType: 'appointment',
+            targetId: appointment.id,
+            summary: appointmentActivitySummary(
+              `Changed appointment status from ${appointment.status.replaceAll('_', ' ')} to ${input.status.replaceAll('_', ' ')}`,
+              appointment,
+            ),
+          },
+          tx,
+        );
+      }
+      let notificationPrepared = false;
+      if (input.status === 'cancelled') {
+        await this.whatsapp.changed(input.clinicId, appointment.id, 'cancel', { tx });
+        notificationPrepared = true;
+      } else if (input.status === 'confirmed') {
+        await this.whatsapp.confirmed(input.clinicId, appointment.id, tx);
+        notificationPrepared = true;
+      } else if (input.status === 'visited') {
+        await this.whatsapp.visited(input.clinicId, appointment.id, tx);
+        notificationPrepared = true;
+      }
+      return { appointment: updated, changed: true, notificationPrepared };
     };
     if (restoresCapacity) {
       if (!snapshot.slotId)
@@ -483,11 +557,17 @@ export class AppointmentAdminService {
           'This appointment has no active slot. Rebook it from Appointments.',
         );
       // Lock the slot before the appointment, matching normal booking/rescheduling.
-      return this.dbService.withSlotForUpdate(input.clinicId, snapshot.slotId, (slot, tx) =>
-        applyCorrection(tx, slot),
+      const result = await this.dbService.withSlotForUpdate(
+        input.clinicId,
+        snapshot.slotId,
+        (slot, tx) => applyCorrection(tx, slot),
       );
+      if ('notificationPrepared' in result && result.notificationPrepared) this.whatsapp.kick();
+      return { appointment: result.appointment };
     }
-    return this.dbService.withTransaction((tx) => applyCorrection(tx));
+    const result = await this.dbService.withTransaction((tx) => applyCorrection(tx));
+    if ('notificationPrepared' in result && result.notificationPrepared) this.whatsapp.kick();
+    return { appointment: result.appointment };
   }
 
   async markVisited(input: {
@@ -499,8 +579,9 @@ export class AppointmentAdminService {
     advice?: string;
     actorUserId: string;
     actorClinicRole?: 'clinic_admin' | 'doctor';
+    actorDoctorId?: string;
   }) {
-    return this.dbService.withTransaction(async (tx) => {
+    const result = await this.dbService.withTransaction(async (tx) => {
       const [appointment] = await this.repos.appointmentLifecycle.findAppointmentByIdForUpdate(
         input.clinicId,
         input.appointmentId,
@@ -509,10 +590,34 @@ export class AppointmentAdminService {
       if (!appointment) {
         throw new AppError('APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      if (
+        input.actorClinicRole === 'doctor' &&
+        (!input.actorDoctorId || appointment.doctorId !== input.actorDoctorId)
+      ) {
+        throw new AppError('DOCTOR_NOT_OWNER', 'Doctor can only update their own appointments.');
+      }
       if (appointment.status !== 'confirmed') {
         throw new AppError(
           'VALIDATION_ERROR',
           'Only confirmed appointments can be marked visited.',
+        );
+      }
+
+      const [clinic] = await this.repos.slots.findClinicTimezone(input.clinicId, tx);
+      if (!clinic) {
+        throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+      }
+      const appointmentDate = appointment.appointmentStart.trim().slice(0, 10);
+      const clinicToday = formatClinicLocalTimestamp(new Date(), clinic.timezone).slice(0, 10);
+      if (appointmentDate !== clinicToday) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Appointments can be marked visited only on their scheduled date.',
+          {
+            appointment_date: appointmentDate,
+            clinic_today: clinicToday,
+            timezone: clinic.timezone,
+          },
         );
       }
 
@@ -601,8 +706,28 @@ export class AppointmentAdminService {
         tx,
       );
 
+      if (input.actorClinicRole === 'doctor') {
+        await this.repos.doctorActivity.insert(
+          {
+            clinicId: input.clinicId,
+            doctorId: appointment.doctorId,
+            actorUserId: input.actorUserId,
+            action: 'appointment_visited',
+            source: 'automatic',
+            targetType: 'appointment',
+            targetId: appointment.id,
+            summary: appointmentActivitySummary('Marked an appointment as visited', appointment),
+          },
+          tx,
+        );
+      }
+
+      await this.whatsapp.visited(input.clinicId, appointment.id, tx);
+
       return { appointment: updated, patient_visit: visit };
     });
+    this.whatsapp.kick();
+    return result;
   }
 
   async resolveActionRequest(input: {
@@ -636,6 +761,7 @@ export class AppointmentAdminService {
         clinicId: input.clinicId,
         appointmentId: actionRequest.appointmentId,
         actorUserId: input.actorUserId,
+        ...(actionRequest.reason ? { reason: actionRequest.reason } : {}),
       });
       const [updated] = await this.repos.appointmentLifecycle.updateActionRequest(
         input.clinicId,
@@ -655,6 +781,7 @@ export class AppointmentAdminService {
       appointmentId: actionRequest.appointmentId,
       newSlotId: slotId,
       actorUserId: input.actorUserId,
+      ...(actionRequest.reason ? { reason: actionRequest.reason } : {}),
       ...(actionRequest.sourceSessionId
         ? { reservationSessionId: actionRequest.sourceSessionId }
         : {}),

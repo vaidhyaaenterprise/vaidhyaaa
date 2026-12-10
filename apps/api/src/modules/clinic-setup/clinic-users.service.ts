@@ -24,6 +24,7 @@ import {
 
 import { deriveLoginNumber, hashPassword } from '../../common/crypto/password';
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { UserManagementEmailService } from '../notification/user-management-email.service';
 import type { DatabaseConnection } from '@vaidya/db';
 
 function readableNameFromLoginName(loginName: string): string {
@@ -50,6 +51,8 @@ export class ClinicUsersService {
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
+    @Inject(UserManagementEmailService)
+    private readonly userManagementEmail: UserManagementEmailService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -143,7 +146,7 @@ export class ClinicUsersService {
     const { hash, salt } = hashPassword(input.password);
 
     try {
-      return await this.dbService.withTransaction(async (tx) => {
+      const result = await this.dbService.withTransaction(async (tx) => {
         const clinic = await this.lockClinic(tx, clinicId);
         const doctor = input.doctor_id
           ? await this.lockAvailableDoctor(tx, clinicId, input.doctor_id)
@@ -155,6 +158,7 @@ export class ClinicUsersService {
           .insert(users)
           .values({
             name: doctor?.name ?? readableNameFromLoginName(input.login_name),
+            ...(input.role === 'clinic_admin' && input.phone ? { phone: input.phone } : {}),
             username,
             passwordHash: hash,
             passwordSalt: salt,
@@ -173,6 +177,7 @@ export class ClinicUsersService {
             userId: user.id,
             role: input.role,
             doctorId: input.doctor_id ?? null,
+            notificationPhone: input.role === 'doctor' ? input.phone : null,
             active: true,
             invitedByUserId: actorUserId,
           })
@@ -207,6 +212,13 @@ export class ClinicUsersService {
 
         return { user, membership };
       });
+      await this.userManagementEmail.notify({
+        clinicId,
+        actorUserId,
+        membershipId: result.membership.id,
+        action: 'login_created',
+      });
+      return result;
     } catch (error) {
       if (isUniqueConstraintViolation(error)) {
         throw this.usernameConflict();
@@ -221,8 +233,9 @@ export class ClinicUsersService {
     input: UpdateClinicUserLoginInput,
     actorUserId: string,
   ) {
+    const changedFields: string[] = [];
     try {
-      return await this.dbService.withTransaction(async (tx) => {
+      const result = await this.dbService.withTransaction(async (tx) => {
         const clinic = await this.lockClinic(tx, clinicId);
         const [target] = await tx
           .select({ membership: clinicUsers, user: users })
@@ -244,7 +257,6 @@ export class ClinicUsersService {
         if (target.user.platformRole && target.user.platformRole !== 'none') {
           throw new AppError('FORBIDDEN', 'Platform account credentials cannot be edited here.');
         }
-
         const [otherMembership] = await tx
           .select({ id: clinicUsers.id })
           .from(clinicUsers)
@@ -267,17 +279,19 @@ export class ClinicUsersService {
         const updates: Partial<
           Pick<
             typeof users.$inferInsert,
-            'name' | 'username' | 'passwordHash' | 'passwordSalt' | 'updatedAt'
+            'name' | 'phone' | 'username' | 'passwordHash' | 'passwordSalt' | 'updatedAt'
           >
-        > = { updatedAt: new Date() };
+        > = {};
 
         let nextUsername = target.user.username;
         if (input.login_name !== undefined) {
           nextUsername = this.buildUsername(clinicId, clinic.uniqueNumber, input.login_name);
           await this.assertUsernameAvailable(tx, nextUsername, target.user.id);
           updates.username = nextUsername;
+          if (nextUsername !== target.user.username) changedFields.push('login_name');
           if (target.membership.role === 'clinic_admin') {
             updates.name = readableNameFromLoginName(input.login_name);
+            if (updates.name !== target.user.name) changedFields.push('name');
           }
         }
 
@@ -285,16 +299,46 @@ export class ClinicUsersService {
           const { hash, salt } = hashPassword(input.password);
           updates.passwordHash = hash;
           updates.passwordSalt = salt;
+          changedFields.push('password');
         }
 
-        const [updatedUser] = await tx
-          .update(users)
-          .set(updates)
-          .where(eq(users.id, target.user.id))
-          .returning();
+        if (input.phone !== undefined && target.membership.role !== 'doctor') {
+          updates.phone = input.phone;
+          if (input.phone !== target.user.phone) changedFields.push('phone');
+        }
 
-        if (!updatedUser) {
-          throw new AppError('NOT_FOUND', 'Clinic user login not found.');
+        let updatedUser = target.user;
+        if (Object.keys(updates).length > 0) {
+          updates.updatedAt = new Date();
+          const [user] = await tx
+            .update(users)
+            .set(updates)
+            .where(eq(users.id, target.user.id))
+            .returning();
+          if (!user) {
+            throw new AppError('NOT_FOUND', 'Clinic user login not found.');
+          }
+          updatedUser = user;
+        }
+
+        let updatedMembership = target.membership;
+        if (input.phone !== undefined && target.membership.role === 'doctor') {
+          if (input.phone !== target.membership.notificationPhone) changedFields.push('phone');
+          const [membership] = await tx
+            .update(clinicUsers)
+            .set({ notificationPhone: input.phone, updatedAt: new Date() })
+            .where(
+              and(
+                eq(clinicUsers.clinicId, clinicId),
+                eq(clinicUsers.id, membershipId),
+                isNull(clinicUsers.deletedAt),
+              ),
+            )
+            .returning();
+          if (!membership) {
+            throw new AppError('NOT_FOUND', 'Clinic user login not found.');
+          }
+          updatedMembership = membership;
         }
 
         await tx.insert(auditLogs).values({
@@ -311,12 +355,23 @@ export class ClinicUsersService {
             username: nextUsername,
             username_changed: input.login_name !== undefined,
             password_changed: input.password !== undefined,
+            phone_changed: input.phone !== undefined,
           },
           source: 'clinic_users',
         });
 
-        return { user: updatedUser, membership: target.membership };
+        return { user: updatedUser, membership: updatedMembership };
       });
+      if (changedFields.length > 0) {
+        await this.userManagementEmail.notify({
+          clinicId,
+          actorUserId,
+          membershipId,
+          action: 'login_updated',
+          changedFields,
+        });
+      }
+      return result;
     } catch (error) {
       if (isUniqueConstraintViolation(error)) {
         throw this.usernameConflict();
@@ -440,7 +495,8 @@ export class ClinicUsersService {
     active: boolean,
     actorUserId: string,
   ) {
-    return this.dbService.withTransaction(async (tx) => {
+    let doctorAccessPaused = false;
+    const result = await this.dbService.withTransaction(async (tx) => {
       await this.lockClinic(tx, clinicId);
       const [target] = await tx
         .select({ membership: clinicUsers, user: users })
@@ -506,8 +562,18 @@ export class ClinicUsersService {
         source: 'clinic_users',
       });
 
+      doctorAccessPaused = !active && membership.role === 'doctor';
       return updatedMembership;
     });
+    if (doctorAccessPaused) {
+      await this.userManagementEmail.notify({
+        clinicId,
+        actorUserId,
+        membershipId,
+        action: 'doctor_access_paused',
+      });
+    }
+    return result;
   }
 
   private assertRoleAndDoctorInput(role: string, doctorId: string | undefined): void {

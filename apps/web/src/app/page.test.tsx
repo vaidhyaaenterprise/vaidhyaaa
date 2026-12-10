@@ -11,16 +11,41 @@ import {
   type AppointmentApiRow,
 } from '@/lib/api/appointments';
 import {
+  completeCallbackRequest,
+  fetchCallbackRequests,
   fetchDoctorServices,
   fetchDoctors,
   fetchHolidays,
   fetchServices,
   searchPatientHistory,
+  type CallbackRequestApiRow,
 } from '@/lib/api/clinic-clinical';
-import { fetchClinicProfile, fetchClinicSettings } from '@/lib/api/clinic-settings';
+import {
+  fetchClinicProfile,
+  fetchClinicSettings,
+  subscribeClinicSettings,
+} from '@/lib/api/clinic-settings';
+import { ApiRequestError } from '@/lib/api/client';
 import { getClinicDate } from '@/lib/home-dashboard';
+import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
+import { computeClinicSetupProgress } from '@/lib/clinic-setup-status';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
+
+const emptySetup = computeClinicSetupProgress(
+  { doctors: [], services: [], mappings: [], hours: [], schedules: [], rules: [] },
+  '2026-11-26',
+);
+const completedSetup = {
+  ...emptySetup,
+  complete: true,
+  guidanceComplete: true,
+  completedCount: 4,
+  steps: emptySetup.steps.map((step) => ({ ...step, complete: true })),
+};
+const refreshSetup = vi.fn();
+vi.mock('@/hooks/useClinicSetupStatus', () => ({ useClinicSetupStatus: vi.fn() }));
+
 const DOCTOR_ID = '00000000-0000-0000-0000-000000000201';
 const SERVICE_ID = '00000000-0000-0000-0000-000000000301';
 
@@ -95,6 +120,8 @@ vi.mock('@/lib/api/appointments', () => ({
 }));
 
 vi.mock('@/lib/api/clinic-clinical', () => ({
+  completeCallbackRequest: vi.fn(),
+  fetchCallbackRequests: vi.fn(),
   fetchDoctorServices: vi.fn(),
   fetchDoctors: vi.fn(),
   fetchHolidays: vi.fn(),
@@ -105,6 +132,8 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
 vi.mock('@/lib/api/clinic-settings', () => ({
   fetchClinicSettings: vi.fn(),
   fetchClinicProfile: vi.fn(),
+  patchClinicSettings: vi.fn(),
+  subscribeClinicSettings: vi.fn(() => () => undefined),
 }));
 
 function shiftDate(date: string, days: number): string {
@@ -146,11 +175,37 @@ function appointmentRow(
   };
 }
 
+function callbackRow(
+  id: string,
+  patientName: string,
+  createdAt: string,
+  overrides: Partial<CallbackRequestApiRow> = {},
+): CallbackRequestApiRow {
+  return {
+    id,
+    patient_name: patientName,
+    patient_phone: '9876543210',
+    reason: 'Please explain the treatment cost.',
+    status: 'pending',
+    source_session_id: null,
+    source_call_id: null,
+    created_at: createdAt,
+    updated_at: createdAt,
+    ...overrides,
+  };
+}
+
+function clinicDateInstant(date: string, time = '09:00'): string {
+  return new Date(`${date}T${time}:00+05:30`).toISOString();
+}
+
 const mockedFetchAppointments = vi.mocked(fetchAppointments);
 const mockedFetchAvailableAppointmentSlots = vi.mocked(fetchAvailableAppointmentSlots);
 const mockedConfirmAppointment = vi.mocked(confirmAppointment);
 const mockedCancelAppointment = vi.mocked(cancelAppointment);
 const mockedCreateManualAppointment = vi.mocked(createManualAppointment);
+const mockedFetchCallbackRequests = vi.mocked(fetchCallbackRequests);
+const mockedCompleteCallbackRequest = vi.mocked(completeCallbackRequest);
 const mockedFetchDoctorServices = vi.mocked(fetchDoctorServices);
 const mockedFetchDoctors = vi.mocked(fetchDoctors);
 const mockedFetchHolidays = vi.mocked(fetchHolidays);
@@ -160,6 +215,16 @@ const mockedFetchClinicSettings = vi.mocked(fetchClinicSettings);
 const mockedFetchClinicProfile = vi.mocked(fetchClinicProfile);
 
 beforeEach(() => {
+  vi.mocked(subscribeClinicSettings)
+    .mockReset()
+    .mockImplementation(() => () => undefined);
+  refreshSetup.mockReset();
+  vi.mocked(useClinicSetupStatus).mockReturnValue({
+    status: 'ready',
+    data: completedSetup,
+    error: null,
+    refresh: refreshSetup,
+  });
   authContext.effectiveRole = 'admin';
   authContext.clinicRole = {
     clinic_id: CLINIC_ID,
@@ -188,6 +253,12 @@ beforeEach(() => {
   mockedConfirmAppointment.mockReset().mockResolvedValue({ appointment: {} });
   mockedCancelAppointment.mockReset().mockResolvedValue({ appointment: {} });
   mockedCreateManualAppointment.mockReset().mockResolvedValue({});
+  mockedFetchCallbackRequests.mockReset().mockResolvedValue([]);
+  mockedCompleteCallbackRequest.mockReset().mockImplementation(async (_clinicId, callbackId) =>
+    callbackRow(callbackId, 'Completed Caller', new Date().toISOString(), {
+      status: 'completed',
+    }),
+  );
   mockedFetchDoctors.mockReset().mockResolvedValue([
     {
       id: DOCTOR_ID,
@@ -216,7 +287,21 @@ beforeEach(() => {
   ]);
   mockedFetchHolidays.mockReset().mockResolvedValue([]);
   mockedSearchPatientHistory.mockReset().mockResolvedValue([]);
-  mockedFetchClinicSettings.mockReset().mockRejectedValue(new Error('Settings unavailable'));
+  mockedFetchClinicSettings.mockReset().mockResolvedValue({
+    clinic_id: '00000000-0000-0000-0000-000000000001',
+    agent_enabled: false,
+    answering_mode: 'always_on',
+    fallback_phone: '+919876543210',
+    overflow_after_rings: null,
+    booking_mode: 'pending_confirmation',
+    max_concurrent_calls: 3,
+    recording_retention_days: 10,
+    transcript_retention_days: 30,
+    notify_staff_on_pending_appointment: true,
+    pending_appointment_notification_channel: null,
+    allow_doctor_service_edit: false,
+    allow_patient_auto_cancel: false,
+  });
   mockedFetchClinicProfile.mockReset().mockResolvedValue({
     name: 'Test Clinic',
     clinic_unique_number: 100001,
@@ -236,6 +321,30 @@ afterEach(() => {
 });
 
 describe('HomePage dashboard', () => {
+  it('keeps the header switch and dashboard status synchronized after an acknowledged change', async () => {
+    const listeners = new Set<Parameters<typeof subscribeClinicSettings>[0]>();
+    vi.mocked(subscribeClinicSettings).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    });
+    const saved = await mockedFetchClinicSettings(CLINIC_ID);
+    render(<HomePageContent />);
+    await screen.findByText('Agent: inactive');
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeEnabled(),
+    );
+    act(() => {
+      for (const listener of listeners) listener(CLINIC_ID, { ...saved, agent_enabled: true });
+    });
+    expect(screen.getByText('Agent: active')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+  });
+
   it('renders the portal home heading and agent toggle for admin', async () => {
     render(<HomePageContent />);
 
@@ -258,8 +367,9 @@ describe('HomePage dashboard', () => {
       String(today.getMonth() + 1).padStart(2, '0'),
       String(today.getDate()).padStart(2, '0'),
     ].join('-');
-    const appointmentStart = `${todayDate}T09:00:00Z`;
-    const appointmentEnd = `${todayDate}T09:30:00Z`;
+    const appointmentDate = shiftDate(todayDate, 1);
+    const appointmentStart = `${appointmentDate}T09:00:00Z`;
+    const appointmentEnd = `${appointmentDate}T09:30:00Z`;
     let resolveCreateAppointment: (value: unknown) => void = () => {};
     const createAppointmentRequest = new Promise<unknown>((resolve) => {
       resolveCreateAppointment = resolve;
@@ -300,7 +410,7 @@ describe('HomePage dashboard', () => {
     fireEvent.change(patientNameInput, {
       target: { value: 'New Patient' },
     });
-    const phoneInput = within(dialog).getByRole('textbox', {name: 'Patient phone *'});
+    const phoneInput = within(dialog).getByRole('textbox', { name: 'Patient phone *' });
     expect(phoneInput).toHaveAttribute('maxlength', '10');
     expect(phoneInput).toHaveAttribute('minlength', '10');
     fireEvent.change(phoneInput, { target: { value: '87784367gh' } });
@@ -315,20 +425,26 @@ describe('HomePage dashboard', () => {
       target: { value: 'Routine checkup' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: /^Select date/ }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Today' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: `Select ${appointmentDate}` }));
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
     expect(phoneInput).toHaveValue('9876543210');
 
-    await waitFor(() => {
-      expect(mockedFetchAvailableAppointmentSlots).toHaveBeenCalledWith(
-        CLINIC_ID,
-        {
-          doctor_id: DOCTOR_ID,
-          clinic_service_id: SERVICE_ID,
-          date: todayDate,
-        },
-        expect.any(AbortSignal),
-      );
-    });
+    await waitFor(
+      () => {
+        expect(mockedFetchAvailableAppointmentSlots).toHaveBeenCalledWith(
+          CLINIC_ID,
+          {
+            doctor_id: DOCTOR_ID,
+            clinic_service_id: SERVICE_ID,
+            date: appointmentDate,
+          },
+          expect.any(AbortSignal),
+        );
+      },
+      { timeout: 3_000 },
+    );
 
     const createButton = within(dialog).getByRole('button', { name: 'Create appointment' });
     await waitFor(() => expect(createButton).toBeEnabled());
@@ -531,6 +647,7 @@ describe('HomePage dashboard', () => {
     ).not.toBeInTheDocument();
     expect(mockedConfirmAppointment).not.toHaveBeenCalled();
     expect(mockedCancelAppointment).not.toHaveBeenCalled();
+    expect(mockedFetchCallbackRequests).not.toHaveBeenCalled();
   });
 
   it('does not classify appointments when the clinic timezone cannot be loaded', async () => {
@@ -609,6 +726,104 @@ describe('HomePage dashboard', () => {
     await waitFor(() => expect(referenceSignal).toBeDefined());
     secondRender.unmount();
     expect(referenceSignal?.aborted).toBe(true);
+  });
+
+  it('shows today callbacks as actions and moves older pending callbacks to missed actions', async () => {
+    const today = getClinicDate(new Date(), 'Asia/Kolkata');
+    const yesterday = shiftDate(today, -1);
+    mockedFetchCallbackRequests.mockResolvedValue([
+      callbackRow('callback-today', 'Today Caller', clinicDateInstant(today, '10:15')),
+      callbackRow('callback-missed', 'Missed Caller', clinicDateInstant(yesterday, '16:30'), {
+        patient_phone: '9123456780',
+        reason: 'Please call about accepted insurance providers.',
+      }),
+    ]);
+
+    render(<HomePageContent />);
+
+    const needsAction = await screen.findByRole('region', { name: 'Needs your action' });
+    expect(within(needsAction).getByText('Today Caller')).toBeInTheDocument();
+    expect(within(needsAction).getByRole('link', { name: '9876543210' })).toHaveAttribute(
+      'href',
+      'tel:9876543210',
+    );
+    expect(within(needsAction).getByText('Please explain the treatment cost.')).toBeInTheDocument();
+    expect(
+      within(needsAction).getByRole('button', {
+        name: 'Mark callback completed for Today Caller',
+      }),
+    ).toHaveTextContent('Callback completed');
+
+    const missedActions = screen.getByRole('region', { name: 'Missed actions' });
+    expect(within(missedActions).getByText('Missed Caller')).toBeInTheDocument();
+    expect(within(missedActions).getByText('9123456780')).toBeInTheDocument();
+    expect(
+      within(missedActions).getByText('Please call about accepted insurance providers.'),
+    ).toBeInTheDocument();
+    expect(within(missedActions).getByText('Missed callback')).toBeInTheDocument();
+    expect(within(missedActions).getByText('No action taken')).toBeInTheDocument();
+    expect(within(missedActions).queryAllByRole('button')).toHaveLength(0);
+    expect(mockedFetchCallbackRequests).toHaveBeenCalledWith(
+      CLINIC_ID,
+      'pending',
+      expect.any(AbortSignal),
+    );
+    expect(
+      within(screen.getByText('pending staff actions').parentElement!).getByText('1'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/1 missed request is listed below\./)).toBeInTheDocument();
+  });
+
+  it('completes a callback once and removes it from needs your action', async () => {
+    const today = getClinicDate(new Date(), 'Asia/Kolkata');
+    const callback = callbackRow(
+      'callback-complete',
+      'Completed Today Caller',
+      clinicDateInstant(today, '11:00'),
+    );
+    mockedFetchCallbackRequests.mockResolvedValueOnce([callback]).mockResolvedValueOnce([]);
+    mockedCompleteCallbackRequest.mockResolvedValue({ ...callback, status: 'completed' });
+
+    render(<HomePageContent />);
+
+    const needsAction = await screen.findByRole('region', { name: 'Needs your action' });
+    const complete = within(needsAction).getByRole('button', {
+      name: 'Mark callback completed for Completed Today Caller',
+    });
+    fireEvent.click(complete);
+    fireEvent.click(complete);
+
+    await waitFor(() =>
+      expect(mockedCompleteCallbackRequest).toHaveBeenCalledWith(CLINIC_ID, 'callback-complete'),
+    );
+    expect(mockedCompleteCallbackRequest).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(within(needsAction).queryByText('Completed Today Caller')).not.toBeInTheDocument(),
+    );
+    expect(mockedFetchCallbackRequests).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a callback actionable and shows the API error when completion fails', async () => {
+    const today = getClinicDate(new Date(), 'Asia/Kolkata');
+    mockedFetchCallbackRequests.mockResolvedValue([
+      callbackRow('callback-failure', 'Retry Caller', clinicDateInstant(today, '12:00')),
+    ]);
+    mockedCompleteCallbackRequest.mockRejectedValue(
+      new ApiRequestError({ code: 'CONFLICT', message: 'Callback could not be completed.' }),
+    );
+
+    render(<HomePageContent />);
+
+    const complete = await screen.findByRole('button', {
+      name: 'Mark callback completed for Retry Caller',
+    });
+    fireEvent.click(complete);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Callback could not be completed.');
+    expect(screen.getByText('Retry Caller')).toBeInTheDocument();
+    expect(complete).toBeEnabled();
+    expect(complete).toHaveTextContent('Callback completed');
+    expect(mockedFetchCallbackRequests).toHaveBeenCalledTimes(1);
   });
 
   it('shows missed requests as read-only history and excludes them from pending staff actions', async () => {
@@ -717,5 +932,48 @@ describe('HomePage dashboard', () => {
     expect(screen.queryByText('Today Patient A')).not.toBeInTheDocument();
     expect(screen.queryByText('Today Patient B')).not.toBeInTheDocument();
     expect(mockedConfirmAppointment).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('New clinic welcome', () => {
+  it('guides an unconfigured clinic from the home page', async () => {
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready',
+      data: emptySetup,
+      error: null,
+      refresh: refreshSetup,
+    });
+    render(<HomePageContent />);
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome to your clinic' }),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('link')
+        .some((link) => link.getAttribute('href') === '/clinic-setup?section=doctors'),
+    ).toBe(true);
+    expect(screen.queryByText('No appointments for today')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add manual booking' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'New manual appointment' }),
+    ).toBeInTheDocument();
+  });
+
+  it('does not hide existing dashboard appointments behind onboarding', async () => {
+    const today = getClinicDate(new Date(), 'Asia/Kolkata');
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('existing', 'Existing patient', today, '09:00', 'confirmed'),
+    ]);
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready',
+      data: emptySetup,
+      error: null,
+      refresh: refreshSetup,
+    });
+    render(<HomePageContent />);
+    expect(await screen.findAllByText('Existing patient')).not.toHaveLength(0);
+    expect(
+      screen.queryByRole('heading', { name: 'Welcome to your clinic' }),
+    ).not.toBeInTheDocument();
   });
 });

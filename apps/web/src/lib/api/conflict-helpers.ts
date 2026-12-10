@@ -1,6 +1,7 @@
 import { ApiRequestError } from '@/lib/api/client';
 import { scheduleConflictItemSchema, type ScheduleConflictItem } from '@vaidya/shared';
 import { dayLabel } from '@/lib/clinic-scheduling';
+import { formatDoctorName } from '@/lib/doctor-name';
 
 function formatTime(time: string): string {
   const [hour = 0, minute = 0] = time.split(':').map(Number);
@@ -68,7 +69,7 @@ function formatAppointmentSummary(conflict: ScheduleConflictItem): string {
   }
 
   const when = formatClinicLocalTimestamp(appointment.appointment_start);
-  return `${appointment.patient_name} has booked an appointment${when ? ` on ${when}` : ''}${appointment.doctor_name ? ` with ${appointment.doctor_name}` : ''}.`;
+  return `${appointment.patient_name} has booked an appointment${when ? ` on ${when}` : ''}${appointment.doctor_name ? ` with ${formatDoctorName(appointment.doctor_name)}` : ''}.`;
 }
 
 export function formatScheduleConflicts(conflicts: readonly unknown[]): string[] {
@@ -81,7 +82,7 @@ export function formatScheduleConflicts(conflicts: readonly unknown[]): string[]
 
     if (conflict.reason === 'doctor_schedule_outside_clinic_hours' && conflict.doctor_schedule) {
       const schedule = conflict.doctor_schedule;
-      return `${schedule.doctor_name} is available on ${dayLabel(schedule.day_of_week)} from ${formatTime(schedule.start_time)} to ${formatTime(schedule.end_time)}, outside clinic working hours. Adjust the doctor's working hours, or use Holiday setup for a closure on a particular date.`;
+      return `${formatDoctorName(schedule.doctor_name)} is available on ${dayLabel(schedule.day_of_week)} from ${formatTime(schedule.start_time)} to ${formatTime(schedule.end_time)}, outside clinic working hours. Adjust the doctor's working hours, or use Holiday setup for a closure on a particular date.`;
     }
 
     if (conflict.reason === 'outside_clinic_hours') {

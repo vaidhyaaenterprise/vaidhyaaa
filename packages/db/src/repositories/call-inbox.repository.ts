@@ -20,6 +20,11 @@ type InboxDateRange = {
 
 const MAX_SOURCE_ROWS = 500;
 
+// Supplied IST clock values stored without their offset can exceed receipt
+// time. Keep those summaries visible and their retention cutoff stable;
+// the API preserves the original clock separately for presentation.
+const callOccurredAt = sql`case when ${calls.startedAt} <= ${calls.createdAt} then ${calls.startedAt} else ${calls.createdAt} end`;
+
 const GENERAL_INQUIRY_INTENTS = [
   'ask_clinic_identity',
   'ask_doctor_availability',
@@ -46,9 +51,10 @@ export class CallInboxRepository {
 
   listCalls(clinicId: string, range: InboxDateRange = {}) {
     const filters = [eq(calls.clinicId, clinicId)];
-    const occurredAt = sql`coalesce(${calls.startedAt}, ${calls.createdAt})`;
-    if (range.from) filters.push(gte(occurredAt, range.from));
-    if (range.to) filters.push(lte(occurredAt, range.to));
+    // Computed SQL has no column encoder. Bind dates with the timestamp encoder
+    // so Postgres.js receives ISO strings instead of raw Date objects.
+    if (range.from) filters.push(gte(callOccurredAt, sql.param(range.from, calls.createdAt)));
+    if (range.to) filters.push(lte(callOccurredAt, sql.param(range.to, calls.createdAt)));
 
     return this.db
       .select({
@@ -89,7 +95,7 @@ export class CallInboxRepository {
         ),
       )
       .where(and(...filters))
-      .orderBy(desc(sql`coalesce(${calls.startedAt}, ${calls.createdAt})`))
+      .orderBy(desc(callOccurredAt))
       .limit(MAX_SOURCE_ROWS);
   }
 
@@ -99,11 +105,11 @@ export class CallInboxRepository {
       .from(calls)
       .where(
         and(
-          lt(sql`coalesce(${calls.startedAt}, ${calls.createdAt})`, cutoff),
+          lt(callOccurredAt, sql.param(cutoff, calls.createdAt)),
           ...(clinicId ? [eq(calls.clinicId, clinicId)] : []),
         ),
       )
-      .orderBy(asc(sql`coalesce(${calls.startedAt}, ${calls.createdAt})`), asc(calls.id))
+      .orderBy(asc(callOccurredAt), asc(calls.id))
       .limit(limit);
   }
 
@@ -113,7 +119,7 @@ export class CallInboxRepository {
       const callFilter = and(
         eq(calls.clinicId, clinicId),
         eq(calls.id, callId),
-        lt(sql`coalesce(${calls.startedAt}, ${calls.createdAt})`, cutoff),
+        lt(callOccurredAt, sql.param(cutoff, calls.createdAt)),
       );
       const [expired] = await tx
         .select({ id: calls.id })

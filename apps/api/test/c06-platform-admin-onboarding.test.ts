@@ -1,5 +1,5 @@
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
@@ -7,6 +7,7 @@ import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
+import { SarvamDeploymentProvider } from '../src/common/adapters/sarvam-deployment.provider';
 
 describe('C06 platform admin onboarding and user management', () => {
   let app: NestFastifyApplication;
@@ -19,10 +20,29 @@ describe('C06 platform admin onboarding and user management', () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL =
-      process.env.TEST_DATABASE_URL ??
-      'postgresql://postgres:postgres@localhost:5433/vaidya_test';
+      process.env.TEST_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5433/vaidya_test';
     await prepareTestDatabase();
     app = await createTestApp();
+    const provider = app.get(SarvamDeploymentProvider);
+    vi.spyOn(provider, 'getScope').mockReturnValue({
+      orgId: 'test-org',
+      workspaceId: 'test-workspace',
+    });
+    vi.spyOn(provider, 'getConfiguration').mockReturnValue({
+      orgId: 'test-org',
+      workspaceId: 'test-workspace',
+      appId: 'test-app',
+      appVersion: 1,
+      connectionId: 'test-connection',
+    });
+    vi.spyOn(provider, 'create').mockResolvedValue({
+      deploymentId: 'c06-seed-deployment',
+      status: 'active',
+    });
+    vi.spyOn(provider, 'setStatus').mockImplementation(async (deploymentId, action) => ({
+      deploymentId,
+      status: action === 'pause' ? 'paused' : 'active',
+    }));
     sql = postgres(process.env.DATABASE_URL, { max: 1 });
   });
 
@@ -112,7 +132,9 @@ describe('C06 platform admin onboarding and user management', () => {
       ORDER BY language_code
     `;
 
-    expect(languages.some((row) => row.language_code === 'ta_tanglish' && row.is_default)).toBe(true);
+    expect(languages.some((row) => row.language_code === 'ta_tanglish' && row.is_default)).toBe(
+      true,
+    );
     expect(languages.some((row) => row.language_code === 'english' && row.enabled)).toBe(true);
   });
 
@@ -211,9 +233,11 @@ describe('C06 platform admin onboarding and user management', () => {
     });
 
     expect(response.statusCode).toBe(201);
-    doctorWithoutLoginId = (apiSuccessBodySchema.parse(response.json()).data as {
-      doctor: { id: string };
-    }).doctor.id;
+    doctorWithoutLoginId = (
+      apiSuccessBodySchema.parse(response.json()).data as {
+        doctor: { id: string };
+      }
+    ).doctor.id;
 
     const [doctor] = await sql<{ user_id: string | null }[]>`
       SELECT user_id FROM doctors WHERE id = ${doctorWithoutLoginId}::uuid
@@ -328,11 +352,42 @@ describe('C06 platform admin onboarding and user management', () => {
 
     expect(response.statusCode).toBe(200);
     const body = apiSuccessBodySchema.parse(response.json());
-    expect((body.data as { settings: { agent_enabled: boolean } }).settings.agent_enabled).toBe(true);
+    expect((body.data as { settings: { agent_enabled: boolean } }).settings.agent_enabled).toBe(
+      true,
+    );
 
-    await sql`
-      UPDATE clinic_settings SET agent_enabled = false
-      WHERE clinic_id = ${SEED.CLINIC_ID}::uuid
+    const [deployment] = await sql<{ deployment_id: string; state: string }[]>`
+      SELECT deployment_id, state FROM clinic_agent_deployments WHERE clinic_id = ${SEED.CLINIC_ID}::uuid
     `;
+    expect(deployment).toMatchObject({ deployment_id: 'c06-seed-deployment', state: 'active' });
+    const provider = app.get(SarvamDeploymentProvider);
+    for (const enabled of [false, true, false]) {
+      const changed = await app.inject({
+        method: 'PATCH',
+        url: `/v1/clinics/${SEED.CLINIC_ID}/settings`,
+        headers: devAuthHeaders({
+          userId: SEED.CLINIC_ADMIN_ID,
+          clinicId: SEED.CLINIC_ID,
+          role: 'clinic_admin',
+        }),
+        payload: { agent_enabled: enabled },
+      });
+      expect(changed.statusCode).toBe(200);
+    }
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(provider.setStatus).mock.calls).toEqual([
+      ['c06-seed-deployment', 'pause'],
+      ['c06-seed-deployment', 'resume'],
+      ['c06-seed-deployment', 'pause'],
+    ]);
+    const [paused] = await sql<{ deployment_id: string; state: string; agent_enabled: boolean }[]>`
+      SELECT d.deployment_id, d.state, s.agent_enabled FROM clinic_agent_deployments d
+      JOIN clinic_settings s ON s.clinic_id = d.clinic_id WHERE d.clinic_id = ${SEED.CLINIC_ID}::uuid
+    `;
+    expect(paused).toMatchObject({
+      deployment_id: 'c06-seed-deployment',
+      state: 'paused',
+      agent_enabled: false,
+    });
   });
 });

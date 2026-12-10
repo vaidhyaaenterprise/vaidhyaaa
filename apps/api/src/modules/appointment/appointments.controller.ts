@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
+import { z } from 'zod';
 
 import {
   AppError,
@@ -32,6 +33,14 @@ import { AppointmentAdminService } from './appointment-admin.service';
 import { AppointmentLifecycleService } from './appointment-lifecycle.service';
 import { AppointmentsService } from './appointments.service';
 
+const clinicAnalyticsQuerySchema = z
+  .object({
+    doctor_id: z.string().uuid().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+  })
+  .strict();
+
 @Controller('clinics/:clinicId/appointments')
 @ClinicScoped()
 export class AppointmentsController {
@@ -49,8 +58,12 @@ export class AppointmentsController {
     @Param('clinicId') clinicId: string,
     @Query('status') status: string | undefined,
     @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
+    @Query('date') date?: string,
   ) {
     const auth = getAuthContext(request);
+    if (auth.clinicRole === 'doctor' && (!auth.doctorId || auth.clinicId !== clinicId)) {
+      throw new AppError('FORBIDDEN', 'A doctor profile for this clinic is required.');
+    }
     const statuses = status
       ?.split(',')
       .map((value) => value.trim())
@@ -59,8 +72,49 @@ export class AppointmentsController {
       clinicId,
       ...(auth.clinicRole === 'doctor' && auth.doctorId ? { doctorId: auth.doctorId } : {}),
       ...(statuses?.length ? { status: statuses } : {}),
+      ...(date !== undefined ? { date } : {}),
     });
     return { appointments };
+  }
+
+  @Get('analytics')
+  @Roles('doctor')
+  async getDoctorAnalytics(
+    @Param('clinicId') clinicId: string,
+    @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
+  ) {
+    const auth = getAuthContext(request);
+    if (auth.clinicRole !== 'doctor' || auth.clinicId !== clinicId || !auth.doctorId) {
+      throw new AppError('FORBIDDEN', 'A doctor profile for this clinic is required.');
+    }
+    const analytics = await this.appointmentsService.getDoctorAnalytics({
+      clinicId,
+      doctorId: auth.doctorId,
+    });
+    return { analytics };
+  }
+
+  @Get('admin-analytics')
+  @Roles('clinic_admin')
+  async getClinicAnalytics(
+    @Param('clinicId') clinicId: string,
+    @Query() query: unknown,
+    @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
+  ) {
+    const auth = getAuthContext(request);
+    if (auth.clinicRole !== 'clinic_admin' || auth.clinicId !== clinicId) {
+      throw new AppError('FORBIDDEN', 'An administrator for this clinic is required.');
+    }
+    const parsed = clinicAnalyticsQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_ERROR', 'Invalid clinic analytics filters.');
+    }
+    return this.appointmentsService.getClinicAnalytics({
+      clinicId,
+      ...(parsed.data.doctor_id ? { doctorId: parsed.data.doctor_id } : {}),
+      ...(parsed.data.from ? { from: parsed.data.from } : {}),
+      ...(parsed.data.to ? { to: parsed.data.to } : {}),
+    });
   }
 
   @Get('action-requests')
@@ -222,7 +276,8 @@ export class AppointmentsController {
   }
 
   @Patch(':appointmentId/status')
-  @Roles('clinic_admin')
+  @Roles('clinic_admin', 'doctor')
+  @UseGuards(DoctorOwnershipGuard)
   async updateAppointmentStatus(
     @Param('clinicId') clinicId: string,
     @Param('appointmentId') appointmentId: string,
@@ -242,6 +297,10 @@ export class AppointmentsController {
       appointmentId,
       status: parsed.data.status,
       actorUserId: auth.userId,
+      ...(auth.clinicRole === 'clinic_admin' || auth.clinicRole === 'doctor'
+        ? { actorClinicRole: auth.clinicRole }
+        : {}),
+      ...(auth.clinicRole === 'doctor' && auth.doctorId ? { actorDoctorId: auth.doctorId } : {}),
     });
   }
 
@@ -263,6 +322,7 @@ export class AppointmentsController {
       appointmentId,
       newSlotId: parsed.data.new_slot_id,
       actorUserId: auth.userId,
+      ...(parsed.data.reason ? { reason: parsed.data.reason } : {}),
     });
     return { appointment };
   }
@@ -294,6 +354,7 @@ export class AppointmentsController {
       ...(auth.clinicRole === 'clinic_admin' || auth.clinicRole === 'doctor'
         ? { actorClinicRole: auth.clinicRole }
         : {}),
+      ...(auth.clinicRole === 'doctor' && auth.doctorId ? { actorDoctorId: auth.doctorId } : {}),
     });
   }
 }

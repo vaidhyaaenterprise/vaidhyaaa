@@ -1,36 +1,32 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ForgotPasswordFlow } from '@/components/auth/ForgotPasswordFlow';
 import { RegisterClinicForm } from '@/components/auth/RegisterClinicForm';
 import { LoadingState } from '@/components/ui/StateViews';
-import { writeAccessToken, writeDevAuthProfile } from '@/lib/dev-auth/storage';
 import { loginWithUsernamePassword } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
+import { getPostLoginPath } from '@/lib/auth-navigation';
+import { writeAuthSession } from '@/lib/dev-auth/storage';
+import type { EffectiveRole } from '@/lib/navigation';
 
 type LoginRole = 'clinic_admin' | 'doctor';
+type IconProps = { className?: string };
 
 const ROLE_ORDER: LoginRole[] = ['clinic_admin', 'doctor'];
-
 const ROLE_LABELS: Record<LoginRole, string> = {
   clinic_admin: 'Clinic Admin',
   doctor: 'Doctor',
 };
 
-/* ------------------------------------------------------------------ */
-/* Palette                                                             */
-/* ------------------------------------------------------------------ */
-const GREEN = '#0B7A2A';
-const NAVY = '#0f2440';
-const MUTED = '#5b6b8c';
-
-/* ------------------------------------------------------------------ */
-/* Icons (outline, 1.8 stroke)                                         */
-/* ------------------------------------------------------------------ */
-type IconProps = { className?: string };
+function loginDestination(role: EffectiveRole): string {
+  const next =
+    typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('next');
+  return getPostLoginPath(next, role);
+}
 
 function Svg({ className, children }: IconProps & { children: ReactNode }) {
   return (
@@ -52,15 +48,8 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
 function ClinicIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      {/* Hospital building */}
       <path d="M4 21V8.5L12 4l8 4.5V21" />
-      <path d="M3 21h18" />
-      {/* Center cross */}
-      <path d="M12 9.5v4M10 11.5h4" />
-      {/* Windows */}
-      <path d="M6.5 13h2M15.5 13h2M6.5 16.5h2M15.5 16.5h2" />
-      {/* Door */}
-      <path d="M10.5 21v-2.5h3V21" />
+      <path d="M3 21h18M12 9v5M9.5 11.5h5M7 15h2M15 15h2M10 21v-3h4v3" />
     </Svg>
   );
 }
@@ -68,13 +57,9 @@ function ClinicIcon({ className = '' }: IconProps) {
 function DoctorIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      {/* Head */}
       <circle cx="12" cy="6.5" r="3.4" />
-      {/* Shoulders / coat */}
       <path d="M5.5 21c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5" />
-      {/* Stethoscope hanging around the neck */}
-      <path d="M9.4 14.6v1.6a2.6 2.6 0 0 0 5.2 0v-1.6" />
-      <path d="M14.6 16.2c0 2.2 1.4 3.4 2.8 3.9" />
+      <path d="M9.4 14.6v1.6a2.6 2.6 0 0 0 5.2 0v-1.6M14.6 16.2c0 2.2 1.4 3.4 2.8 3.9" />
       <circle cx="18.6" cy="20" r="1.6" />
     </Svg>
   );
@@ -84,7 +69,7 @@ function MailIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
       <rect x="3" y="5" width="18" height="14" rx="2" />
-      <path d="M3 7l9 6 9-6" />
+      <path d="m3 7 9 6 9-6" />
     </Svg>
   );
 }
@@ -110,10 +95,7 @@ function EyeIcon({ className = '' }: IconProps) {
 function EyeOffIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
-      <path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 2.9" />
-      <path d="M6.1 6.1C3.9 7.7 2.5 10 2 12c.6 1.6 2.3 4.3 5.5 5.9A9.9 9.9 0 0 0 12 19c1 0 2-.2 2.9-.5" />
-      <path d="M3 3l18 18" />
+      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24M10.6 5.1A9.8 9.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 2.9M6.1 6.1C3.9 7.7 2.5 10 2 12c.6 1.6 2.3 4.3 5.5 5.9A9.9 9.9 0 0 0 12 19c1 0 2-.2 2.9-.5M3 3l18 18" />
     </Svg>
   );
 }
@@ -121,7 +103,15 @@ function EyeOffIcon({ className = '' }: IconProps) {
 function ArrowRightIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      <path d="M5 12h14M13 6l6 6-6 6" strokeWidth="2.4" />
+      <path d="M5 12h14M13 6l6 6-6 6" strokeWidth="2.2" />
+    </Svg>
+  );
+}
+
+function PhoneIcon({ className = '' }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M5.4 3.8 8 3l2.2 5.1-1.8 1.5a15.8 15.8 0 0 0 6 6l1.5-1.8L21 16l-.8 2.6a3 3 0 0 1-3.1 2.1C9.6 20 4 14.4 3.3 6.9a3 3 0 0 1 2.1-3.1Z" />
     </Svg>
   );
 }
@@ -130,39 +120,7 @@ function CalendarIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
       <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" />
-      <path d="M8 14.5l2 2 4-4" />
-      <path d="M15.6 17.4c.52-.52 1.36-.52 1.88 0l.22.22.22-.22c.52-.52 1.36-.52 1.88 0 .52.52.52 1.36 0 1.88l-2.1 2.12-2.1-2.12c-.52-.52-.52-1.36 0-1.88Z" />
-    </Svg>
-  );
-}
-
-function StethoscopeIcon({ className = '' }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M6 3v5a5 5 0 0 0 10 0V3" />
-      <path d="M11 13v2.5a5 5 0 0 0 5 5h.5a2.5 2.5 0 0 0 2.5-2.5V17" />
-      <circle cx="19" cy="14.5" r="2.5" />
-    </Svg>
-  );
-}
-
-function PeopleIcon({ className = '' }: IconProps) {
-  return (
-    <Svg className={className}>
-      <circle cx="10" cy="7.5" r="3.5" />
-      <path d="M4 20c0-3.3 2.7-5.5 6-5.5 1.15 0 2.22.24 3.15.7" />
-      <path d="M15.4 14.2c.62-.62 1.62-.62 2.24 0l.36.36.36-.36c.62-.62 1.62-.62 2.24 0 .62.62.62 1.62 0 2.24l-2.6 2.6-2.6-2.6c-.62-.62-.62-1.62 0-2.24Z" />
-    </Svg>
-  );
-}
-
-function InvoiceIcon({ className = '' }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
-      <path d="M14 3v6h6" />
-      <path d="M8 13h8M8 17h5" />
+      <path d="M3 10h18M8 3v4M16 3v4M8 15l2 2 5-5" />
     </Svg>
   );
 }
@@ -170,58 +128,16 @@ function InvoiceIcon({ className = '' }: IconProps) {
 function ChartIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      <path d="M3 21h18" />
-      <path d="M6 17v-4M11 17V9M16 17v-6" />
-      <path d="M5 8l5-3.5 4 3 5-4" />
+      <path d="M3 21h18M6 17v-4M11 17V9M16 17v-6M5 8l5-3.5 4 3 5-4" />
     </Svg>
   );
 }
 
-function ShieldLockIcon({ className = '' }: IconProps) {
+function ShieldIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      <path d="M12 3l7 3v6c0 4.6-3 7.6-7 9-4-1.4-7-4.4-7-9V6z" />
-      <rect x="9.5" y="11" width="5" height="4" rx="1" />
-      <path d="M10.5 11V9.8a1.5 1.5 0 0 1 3 0V11" />
-    </Svg>
-  );
-}
-
-function LeafIcon({ className = '' }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M12 21V11" />
-      <path d="M12 11C12 7 9 5 5 5c0 4 3 7 7 6Z" />
-      <path d="M12 13c0-4 3-6 7-6 0 4-3 7-7 6Z" />
-    </Svg>
-  );
-}
-
-function HeartPulseIcon({ className = '' }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M12 20.5C7 16.5 4 13.5 4 10a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 3.5-3 6.5-8 10.5Z" />
-      <path d="M7 11.5h2.5l1.5-2.5 2 5 1.5-2.5H17" />
-    </Svg>
-  );
-}
-
-function ShieldCheckIcon({ className = '' }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M12 3l7 3v6c0 4.6-3 7.6-7 9-4-1.4-7-4.4-7-9V6z" />
-      <path d="M9 12l2 2 4-4" />
-    </Svg>
-  );
-}
-
-function HeadsetIcon({ className = '' }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M4 13a8 8 0 0 1 16 0" />
-      <rect x="3" y="13" width="4" height="6" rx="1.5" />
-      <rect x="17" y="13" width="4" height="6" rx="1.5" />
-      <path d="M19 19v1a2 2 0 0 1-2 2h-3" />
+      <path d="m12 3 7 3v6c0 4.6-3 7.6-7 9-4-1.4-7-4.4-7-9V6z" />
+      <path d="m9 12 2 2 4-4" />
     </Svg>
   );
 }
@@ -229,314 +145,196 @@ function HeadsetIcon({ className = '' }: IconProps) {
 function UsersIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      <circle cx="9.5" cy="7.5" r="3.5" />
-      <path d="M3 20c0-3.3 2.9-5.5 6.5-5.5S16 16.7 16 20" />
-      <path d="M16 4.2a3.5 3.5 0 0 1 0 6.6" />
-      <path d="M21 20c0-2.7-1.6-4.6-4-5.3" />
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M3 21c0-3.5 2.7-6 6-6s6 2.5 6 6M16 5a3.5 3.5 0 0 1 0 6.8M21 21c0-2.8-1.7-5-4.2-5.8" />
     </Svg>
   );
 }
 
-function CloudIcon({ className = '' }: IconProps) {
+function ActivityIcon({ className = '' }: IconProps) {
   return (
     <Svg className={className}>
-      <path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97A6 6 0 0 0 6.34 9.3 4.5 4.5 0 0 0 6.5 19z" />
+      <path d="M3 12h4l2-7 4 14 2-7h6" />
     </Svg>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Brand & decoration                                                  */
-/* ------------------------------------------------------------------ */
-function VaidhyaaLogo({ className = '' }: IconProps) {
+function CheckIcon({ className = '' }: IconProps) {
   return (
-    <svg viewBox="0 0 240 240" className={className} aria-hidden>
-      <defs>
-        <linearGradient id="vh-emblem" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#46b134" />
-          <stop offset="45%" stopColor="#1f8129" />
-          <stop offset="100%" stopColor="#0d5a17" />
-        </linearGradient>
-        <linearGradient id="vh-ring" x1="0.15" y1="1" x2="0.85" y2="0">
-          <stop offset="0%" stopColor="#0d5a17" />
-          <stop offset="55%" stopColor="#2f8f30" />
-          <stop offset="100%" stopColor="#4fb437" />
-        </linearGradient>
-        <linearGradient id="vh-leaf-base" x1="0" y1="1" x2="0" y2="0">
-          <stop offset="0%" stopColor="#0e5f18" />
-          <stop offset="60%" stopColor="#2b8f2d" />
-          <stop offset="100%" stopColor="#4fb437" />
-        </linearGradient>
-      </defs>
+    <Svg className={className}>
+      <path d="m5 12 4 4L19 6" strokeWidth="2.4" />
+    </Svg>
+  );
+}
 
-      {/* Outer ring */}
-      <circle cx="120" cy="120" r="94" fill="#ffffff" stroke="url(#vh-ring)" strokeWidth="7" />
-
-      {/* Leafy base — two broad leaves sweeping out to the ring at 8 and 4 o'clock */}
+function BrandMark({ className = '' }: IconProps) {
+  return (
+    <svg viewBox="0 0 48 48" className={className} aria-hidden>
       <path
-        d="M 118 148 C 90 140 62 136 42 152 C 38 156 41 163 48 164 C 76 182 102 182 118 168 C 122 162 122 154 118 148 Z"
-        fill="url(#vh-leaf-base)"
+        d="M8 9c5 0 9 2.8 11.5 8.3L24 27l4.5-9.7C31 11.8 35 9 40 9c-.7 12.8-6 22.7-16 30C14 31.7 8.7 21.8 8 9Z"
+        fill="currentColor"
       />
-      <path
-        d="M 122 148 C 150 140 178 136 198 152 C 202 156 199 163 192 164 C 164 182 138 182 122 168 C 118 162 118 154 122 148 Z"
-        fill="url(#vh-leaf-base)"
-      />
-      <path
-        d="M 120 154 C 113 165 113 177 120 188 C 127 177 127 165 120 154 Z"
-        fill="url(#vh-leaf-base)"
-      />
-
-      {/* Human figure with raised arms — bold V (chevron) */}
-      <path
-        d="M 50 36 C 52 58 92 122 114 150 L 120 158 L 126 150 C 148 122 188 58 190 36 C 183 31 171 33 162 46 C 151 70 133 94 120 102 C 107 94 89 70 78 46 C 69 33 57 31 50 36 Z"
-        fill="url(#vh-emblem)"
-      />
-
-      {/* Head */}
-      <circle cx="120" cy="74" r="13" fill="url(#vh-emblem)" />
-
-      {/* Rod of Asclepius — white staff over the green torso */}
-      <line
-        x1="120"
-        y1="104"
-        x2="120"
-        y2="152"
-        stroke="#ffffff"
-        strokeWidth="6.5"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 127 110 C 112 113 110 120 119 124 C 128 128 130 134 121 138 C 112 142 110 149 120 153 C 127 156 129 152 126 149"
-        stroke="#ffffff"
-        strokeWidth="4.6"
-        fill="none"
-        strokeLinecap="round"
-      />
-      <circle cx="128" cy="106" r="3.4" fill="#ffffff" />
+      <circle cx="24" cy="12" r="4" fill="white" />
+      <path d="M24 19v14M20.5 24h7" stroke="white" strokeWidth="3" strokeLinecap="round" />
     </svg>
   );
 }
 
-function ECGLine({ className = '' }: IconProps) {
+function VaidhyaaBrand({ compact = false }: { compact?: boolean }) {
   return (
-    <svg viewBox="0 0 140 24" className={className} aria-hidden>
-      <polyline
-        points="0,12 34,12 44,12 52,4 62,20 72,7 80,12 140,12"
-        stroke={GREEN}
-        strokeWidth="2"
-        fill="none"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <div className="flex items-center gap-3">
+      <span
+        className={`${compact ? 'h-10 w-10 rounded-xl' : 'h-11 w-11 rounded-[14px]'} flex shrink-0 items-center justify-center bg-[linear-gradient(145deg,#24c8a7,#087d77)] text-white shadow-[0_10px_30px_rgba(13,148,136,0.24)]`}
+      >
+        <BrandMark className={compact ? 'h-7 w-7' : 'h-8 w-8'} />
+      </span>
+      <span>
+        <span className="block text-[19px] font-extrabold leading-none tracking-[-0.03em] text-white">
+          Vaidhyaa
+        </span>
+        <span className="mt-1 block text-[9px] font-bold uppercase tracking-[0.22em] text-slate-400">
+          AI clinic operations
+        </span>
+      </span>
+    </div>
   );
 }
 
-type LeafSpec = { x: number; y: number; r: number; s: number; c: string };
-
-function LeafBranch() {
-  const GREENS = ['#8fd14f', '#69bd40', '#4b9c31', '#2f7d24', '#a5dd75'] as const;
-  // Thin cascading stems, like the reference foliage
-  const stems = [
-    'M 60 -6 C 55 22 44 44 22 64',
-    'M 130 -4 C 128 12 120 26 106 40',
-    'M 190 -2 C 186 12 180 24 170 36',
-    'M 352 6 C 300 22 250 40 205 58 C 150 80 90 110 16 158',
-    'M 276 42 C 272 74 266 106 250 140',
-    'M 208 58 C 204 96 192 134 170 174',
-    'M 146 88 C 138 132 118 178 88 220',
-    'M 82 102 C 70 152 52 210 24 272',
-  ];
-  const L = (x: number, y: number, r: number, s: number, c: string): LeafSpec => ({
-    x,
-    y,
-    r,
-    s,
-    c,
-  });
-  const leaves: LeafSpec[] = [
-    // Larger leaves hugging the top edge, like the reference cluster
-    L(18, 6, 95, 1.6, GREENS[0]),
-    L(44, 2, 68, 1.5, GREENS[1]),
-    L(102, -3, 58, 1.5, GREENS[4]),
-    L(12, 36, 110, 1.45, GREENS[2]),
-    L(158, -5, 48, 1.4, GREENS[0]),
-    L(212, 10, 40, 1.3, GREENS[1]),
-    L(250, 4, 52, 1.25, GREENS[3]),
-    // Dense corner cluster
-    L(52, 20, 80, 1.15, GREENS[0]),
-    L(78, 10, 55, 1.35, GREENS[1]),
-    L(104, 22, 100, 1.1, GREENS[2]),
-    L(66, 44, 120, 1.25, GREENS[3]),
-    L(96, 40, 70, 1.2, GREENS[0]),
-    L(126, 6, 30, 1.05, GREENS[4]),
-    L(140, 26, 60, 1.2, GREENS[1]),
-    L(118, 48, 95, 1.3, GREENS[2]),
-    L(152, 44, 45, 1.0, GREENS[0]),
-    L(40, 60, 115, 1.15, GREENS[3]),
-    L(84, 62, 95, 1.05, GREENS[1]),
-    L(170, 18, 35, 1.0, GREENS[4]),
-    L(188, 38, 60, 1.15, GREENS[2]),
-    L(22, 92, 125, 1.2, GREENS[0]),
-    // Main diagonal bough, alternating leaf pairs
-    L(320, 21, 30, 1.0, GREENS[1]),
-    L(330, 30, 115, 0.95, GREENS[3]),
-    L(287, 36, 35, 1.05, GREENS[0]),
-    L(297, 44, 112, 1.0, GREENS[2]),
-    L(254, 51, 42, 1.1, GREENS[4]),
-    L(263, 60, 118, 1.05, GREENS[1]),
-    L(220, 66, 38, 1.0, GREENS[0]),
-    L(230, 75, 110, 1.1, GREENS[3]),
-    L(187, 81, 45, 1.05, GREENS[1]),
-    L(196, 90, 122, 0.95, GREENS[2]),
-    L(154, 96, 35, 1.0, GREENS[4]),
-    L(163, 105, 116, 1.05, GREENS[0]),
-    L(120, 111, 40, 0.95, GREENS[2]),
-    L(130, 120, 112, 1.0, GREENS[1]),
-    L(87, 126, 44, 1.0, GREENS[3]),
-    L(96, 135, 120, 0.9, GREENS[0]),
-    L(54, 141, 48, 0.95, GREENS[1]),
-    L(63, 150, 124, 0.9, GREENS[4]),
-    // Drooping strand 1
-    L(272, 48, 75, 1.0, GREENS[0]),
-    L(276, 58, 125, 0.95, GREENS[2]),
-    L(268, 72, 78, 1.05, GREENS[3]),
-    L(272, 82, 120, 1.0, GREENS[1]),
-    L(262, 96, 82, 0.95, GREENS[4]),
-    L(266, 106, 126, 0.9, GREENS[0]),
-    L(256, 120, 86, 0.9, GREENS[1]),
-    L(258, 132, 130, 0.85, GREENS[3]),
-    // Drooping strand 2
-    L(206, 66, 78, 1.0, GREENS[1]),
-    L(210, 76, 124, 0.95, GREENS[3]),
-    L(201, 90, 82, 1.0, GREENS[4]),
-    L(205, 100, 128, 0.95, GREENS[0]),
-    L(194, 114, 86, 0.95, GREENS[2]),
-    L(197, 124, 124, 0.9, GREENS[1]),
-    L(184, 138, 90, 0.9, GREENS[0]),
-    L(185, 150, 132, 0.85, GREENS[3]),
-    L(172, 164, 95, 0.85, GREENS[1]),
-    // Drooping strand 3
-    L(142, 96, 80, 0.95, GREENS[2]),
-    L(146, 106, 126, 0.9, GREENS[0]),
-    L(136, 120, 84, 1.0, GREENS[4]),
-    L(139, 130, 130, 0.95, GREENS[1]),
-    L(127, 144, 88, 0.95, GREENS[3]),
-    L(128, 156, 134, 0.9, GREENS[0]),
-    L(114, 170, 94, 0.9, GREENS[1]),
-    L(113, 182, 138, 0.85, GREENS[2]),
-    L(98, 196, 98, 0.85, GREENS[0]),
-    L(96, 208, 142, 0.8, GREENS[4]),
-    // Long leftmost drooping strand
-    L(78, 110, 84, 0.95, GREENS[1]),
-    L(80, 120, 130, 0.9, GREENS[3]),
-    L(68, 136, 90, 0.95, GREENS[0]),
-    L(68, 148, 136, 0.9, GREENS[2]),
-    L(57, 162, 96, 0.9, GREENS[4]),
-    L(55, 174, 140, 0.85, GREENS[1]),
-    L(45, 188, 100, 0.85, GREENS[3]),
-    L(42, 200, 144, 0.8, GREENS[0]),
-    L(34, 216, 104, 0.8, GREENS[1]),
-    L(30, 230, 148, 0.75, GREENS[2]),
-    L(24, 246, 108, 0.75, GREENS[0]),
-    L(20, 260, 152, 0.7, GREENS[4]),
-  ];
-  return (
-    <svg
-      viewBox="0 0 370 300"
-      className="pointer-events-none absolute -left-4 -top-4 block h-[220px] w-[270px] sm:h-[270px] sm:w-[330px] xl:h-[330px] xl:w-[410px] 2xl:h-[400px] 2xl:w-[490px]"
-      aria-hidden
-    >
-      <defs>
-        <path id="vh-corner-leaf" d="M0 0 C5 -5.5 17 -7 25 -1 C18 6 6 6 0 0 Z" />
-      </defs>
-      <g fill="none" stroke="#7f915a" strokeWidth="1.6" strokeLinecap="round" opacity="0.9">
-        {stems.map((d) => (
-          <path key={d} d={d} />
-        ))}
-      </g>
-      <g>
-        {leaves.map((leaf, index) => (
-          <use
-            key={index}
-            href="#vh-corner-leaf"
-            transform={`translate(${leaf.x} ${leaf.y}) rotate(${leaf.r}) scale(${leaf.s})`}
-            fill={leaf.c}
-          />
-        ))}
-      </g>
-    </svg>
-  );
-}
-
-function WaveDecor() {
-  return (
-    <svg
-      viewBox="0 0 600 900"
-      className="pointer-events-none absolute -right-24 top-0 h-full w-[520px] opacity-[0.16]"
-      preserveAspectRatio="none"
-      aria-hidden
-    >
-      <path
-        d="M520 0 C420 140 380 260 330 380 S220 620 160 760 C120 850 90 900 60 900"
-        stroke="#2f9e44"
-        strokeWidth="18"
-        fill="none"
-        strokeLinecap="round"
-      />
-      <path
-        d="M600 120 C500 260 460 380 410 500 S300 740 240 880"
-        stroke="#5db76d"
-        strokeWidth="12"
-        fill="none"
-        strokeLinecap="round"
-        opacity="0.6"
-      />
-      <path
-        d="M600 300 C520 420 480 520 430 640 S330 860 300 900"
-        stroke="#2f9e44"
-        strokeWidth="8"
-        fill="none"
-        strokeLinecap="round"
-        opacity="0.4"
-      />
-    </svg>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Content data                                                        */
-/* ------------------------------------------------------------------ */
-const FEATURES: Array<{ icon: (p: IconProps) => ReactNode; title: string }> = [
-  { icon: CalendarIcon, title: 'Smart Appointments' },
-  { icon: StethoscopeIcon, title: 'Doctor Management' },
-  { icon: PeopleIcon, title: 'Patient Care' },
-  { icon: InvoiceIcon, title: 'Billing & Invoicing' },
-  { icon: ChartIcon, title: 'Insightful Analytics' },
-  { icon: ShieldLockIcon, title: 'Secure & Reliable' },
-];
-
-const BENEFITS: Array<{ icon: (p: IconProps) => ReactNode; title: string; body: string }> = [
-  { icon: ShieldCheckIcon, title: 'Secure & Compliant', body: 'Your data is safe with us.' },
+const PLATFORM_CAPABILITIES = [
   {
-    icon: HeadsetIcon,
-    title: 'AI Voice Assistant',
-    body: 'Automate calls and manage appointments effortlessly.',
+    icon: PhoneIcon,
+    eyebrow: 'Voice operations',
+    title: 'Every patient call becomes an actionable workflow',
+    body: 'The AI receptionist answers routine questions, captures intent, checks availability and records a structured post-call summary.',
+    metric: '24/7',
+    metricLabel: 'patient access',
   },
   {
-    icon: UsersIcon,
-    title: 'Multi-User Access',
-    body: 'Role-based access for staff, doctors and administrators.',
+    icon: CalendarIcon,
+    eyebrow: 'Appointment control',
+    title: 'Booking, requests and follow-ups in one command centre',
+    body: 'Teams manage confirmations, reschedules, cancellations, missed actions and WhatsApp updates without losing clinical context.',
+    metric: '1 view',
+    metricLabel: 'for every action',
   },
-  { icon: CloudIcon, title: 'Cloud Based', body: 'Access anytime, anywhere from any device.' },
-];
+  {
+    icon: ActivityIcon,
+    eyebrow: 'Doctor workspace',
+    title: 'A focused clinical queue built around the day',
+    body: 'Doctors see their patients, history and consultation workflow while clinic administrators retain operational control.',
+    metric: 'Live',
+    metricLabel: 'queue visibility',
+  },
+  {
+    icon: ChartIcon,
+    eyebrow: 'Clinic intelligence',
+    title: 'Decisions backed by real operational data',
+    body: 'Track confirmed and visited trends, patient mix and activity across the clinic or drill into an individual doctor.',
+    metric: '6 mo',
+    metricLabel: 'trend context',
+  },
+] as const;
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+const WORKFLOW_STEPS = [
+  {
+    number: '01',
+    title: 'Patient calls the clinic',
+    body: 'Vaidhyaa understands the request and checks the clinic’s live setup.',
+  },
+  {
+    number: '02',
+    title: 'The right action is prepared',
+    body: 'Appointment, callback or staff approval is routed with a complete summary.',
+  },
+  {
+    number: '03',
+    title: 'Your team stays in control',
+    body: 'Admins and doctors act from role-specific workspaces with a clear audit trail.',
+  },
+] as const;
+
+function OperationsPreview() {
+  return (
+    <div className="enterprise-float relative mx-auto mt-10 w-full max-w-[760px] lg:mx-0 lg:mt-12">
+      <div className="absolute -inset-5 rounded-[36px] bg-[linear-gradient(120deg,rgba(45,212,191,0.18),rgba(59,130,246,0.09),transparent_70%)] blur-2xl" />
+      <div className="relative overflow-hidden rounded-[26px] border border-white/10 bg-[#0d1d34]/90 p-3 shadow-[0_34px_90px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-4">
+        <div className="flex items-center justify-between border-b border-white/10 px-2 pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-400/10 text-emerald-300">
+              <ActivityIcon className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-xs font-bold text-white">Clinic command centre</p>
+              <p className="text-[10px] text-slate-400">Today · live operations</p>
+            </div>
+          </div>
+          <span className="flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" /> Live
+          </span>
+        </div>
+
+        <div className="grid gap-3 pt-3 sm:grid-cols-[1.15fr_.85fr]">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.055] p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                  Call intelligence
+                </p>
+                <p className="mt-1 text-sm font-bold text-white">Patient request understood</p>
+              </div>
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-400/10 text-cyan-300">
+                <PhoneIcon className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="mt-4 space-y-2.5">
+              <div className="flex items-center justify-between rounded-xl bg-[#091527] px-3 py-2.5">
+                <span className="text-xs text-slate-400">Intent</span>
+                <span className="text-xs font-semibold text-white">Book appointment</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl bg-[#091527] px-3 py-2.5">
+                <span className="text-xs text-slate-400">Service</span>
+                <span className="text-xs font-semibold text-white">General consultation</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-emerald-300/20 bg-emerald-400/[0.07] px-3 py-2.5">
+                <span className="text-xs text-emerald-200">Next action</span>
+                <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                  <CheckIcon className="h-3.5 w-3.5" /> Confirm slot
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-1">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.055] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                Confirmed today
+              </p>
+              <div className="mt-2 flex items-end justify-between">
+                <p className="text-3xl font-extrabold tracking-[-0.04em] text-white">18</p>
+                <span className="rounded-full bg-emerald-400/10 px-2 py-1 text-[10px] font-bold text-emerald-300">
+                  +12%
+                </span>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.055] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                Needs attention
+              </p>
+              <div className="mt-2 flex items-end justify-between">
+                <p className="text-3xl font-extrabold tracking-[-0.04em] text-white">03</p>
+                <span className="text-[10px] font-semibold text-amber-300">Review queue</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function LoginPage() {
   const router = useRouter();
-  const { status, establishSession } = useAuth();
+  const { status, effectiveRole, establishSession } = useAuth();
   const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [selectedRole, setSelectedRole] = useState<LoginRole>('clinic_admin');
   const [showPassword, setShowPassword] = useState(false);
@@ -552,10 +350,8 @@ export default function LoginPage() {
   }, [selectedRole]);
 
   useEffect(() => {
-    if (status === 'authenticated') {
-      router.replace('/');
-    }
-  }, [status, router]);
+    if (status === 'authenticated') router.replace(loginDestination(effectiveRole));
+  }, [status, effectiveRole, router]);
 
   async function completeLogin(identifier: string, password: string) {
     const result = await loginWithUsernamePassword(identifier, password, selectedRole);
@@ -566,21 +362,17 @@ export default function LoginPage() {
         message: `This login has no active ${ROLE_LABELS[selectedRole].toLowerCase()} access.`,
       });
     }
-    writeAccessToken(result.access_token);
-    writeDevAuthProfile({
+    writeAuthSession(result.access_token, {
       userId: result.user.id,
       role: membership.role,
       clinicId: membership.clinic_id,
       ...(membership.doctor_id ? { doctorId: membership.doctor_id } : {}),
     });
-    // The login response already contains the authoritative /me payload.
-    // Hydrating it directly avoids an immediate duplicate database request
-    // that could turn a successful login into a visible transient failure.
     establishSession({
       user: result.user,
       clinics: result.clinics.filter((row) => row.active && row.role === selectedRole),
     });
-    router.replace('/');
+    router.replace(loginDestination(selectedRole === 'doctor' ? 'doctor' : 'admin'));
     router.refresh();
   }
 
@@ -589,9 +381,7 @@ export default function LoginPage() {
       setLoginError('Enter your username/email and password.');
       return;
     }
-    if (pendingLogin) {
-      return;
-    }
+    if (pendingLogin) return;
     setPendingLogin(true);
     setLoginError(null);
     try {
@@ -609,334 +399,364 @@ export default function LoginPage() {
 
   if (status === 'loading' || status === 'authenticated') {
     return (
-      <main className="flex min-h-screen min-h-dvh items-center justify-center px-6">
-        <LoadingState title="Preparing sign in" description="Checking your dev session." />
+      <main className="flex min-h-screen min-h-dvh items-center justify-center bg-[#07111f] px-6">
+        <LoadingState title="Preparing sign in" description="Checking your secure session." />
       </main>
     );
   }
 
   const inputClass =
-    'h-[52px] w-full rounded-2xl border border-[#dbe3ec] bg-white pl-12 text-[16px] text-[#0f2440] placeholder:text-[#94a3b8] outline-none transition focus:border-[#0B7A2A] focus:ring-4 focus:ring-[#0B7A2A]/10 sm:h-14 sm:pl-14 xl:h-[58px] xl:text-[17px]';
+    'h-12 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-11 text-[15px] font-medium text-slate-950 placeholder:text-slate-400 outline-none transition duration-200 focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/10 sm:h-[52px]';
 
   return (
-    <main className="relative min-h-screen min-h-dvh overflow-x-clip bg-[radial-gradient(1200px_700px_at_15%_0%,#eef8ee_0%,#f7fbf6_45%,#ffffff_100%)] text-[#0f2440]">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-        <LeafBranch />
-        <WaveDecor />
-        <div className="absolute -bottom-48 right-[-10%] h-[560px] w-[760px] rounded-full bg-[radial-gradient(closest-side,rgba(11,122,42,0.10),transparent)]" />
-      </div>
+    <main className="min-h-screen min-h-dvh overflow-x-clip bg-[#07111f] text-white">
+      <div className="enterprise-grid relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-0" aria-hidden>
+          <div className="enterprise-orb absolute -left-40 -top-52 h-[520px] w-[520px] rounded-full bg-teal-400/15 blur-[110px]" />
+          <div className="enterprise-orb enterprise-orb-delayed absolute right-[-180px] top-24 h-[520px] w-[520px] rounded-full bg-blue-500/15 blur-[120px]" />
+        </div>
 
-      <div className="relative mx-auto grid min-h-screen min-h-dvh w-full max-w-[1920px] grid-cols-1 lg:grid-cols-[minmax(0,55fr)_minmax(460px,45fr)]">
-        {/* ---------------------------------------------------------- */}
-        {/* LEFT — branding                                             */}
-        {/* ---------------------------------------------------------- */}
-        <section className="login-brand-panel flex flex-col items-center justify-center px-4 pb-5 pt-9 sm:px-6 sm:pt-11 lg:px-8 lg:py-6 xl:px-12">
-          <div className="flex w-full max-w-[860px] flex-col items-center text-center">
-            <VaidhyaaLogo className="login-brand-logo h-[clamp(88px,24vw,110px)] w-[clamp(88px,24vw,110px)] lg:h-[clamp(104px,12vh,144px)] lg:w-[clamp(104px,12vh,144px)] xl:h-[clamp(120px,14vh,158px)] xl:w-[clamp(120px,14vh,158px)]" />
-
-            <h1
-              className="login-brand-title mt-3 font-display text-[clamp(48px,14vw,58px)] font-bold leading-none tracking-tight lg:mt-4 lg:text-[clamp(56px,7vh,76px)] xl:text-[clamp(64px,8vh,82px)]"
-              style={{ color: GREEN }}
+        <header className="relative z-20 mx-auto flex w-full max-w-[1480px] items-center justify-between px-5 py-5 sm:px-8 lg:px-12">
+          <a href="#top" aria-label="Vaidhyaa home">
+            <VaidhyaaBrand />
+          </a>
+          <nav className="hidden items-center gap-8 text-sm font-semibold text-slate-300 lg:flex" aria-label="Primary navigation">
+            <a className="transition hover:text-white" href="#platform">Platform</a>
+            <a className="transition hover:text-white" href="#workflow">How it works</a>
+            <a className="transition hover:text-white" href="#security">Security</a>
+          </nav>
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <a
+              href="#access"
+              onClick={() => setMode('signin')}
+              className="hidden rounded-xl px-4 py-2.5 text-sm font-bold text-slate-200 transition hover:bg-white/5 hover:text-white sm:inline-flex"
             >
-              <span className="relative inline-block">
-                Vaidhyaa
-                <svg
-                  viewBox="0 0 24 24"
-                  className="absolute -top-[0.22em] left-[27%] h-[0.34em] w-[0.34em] text-[#1E8A32]"
-                  fill="currentColor"
-                  aria-hidden
-                >
-                  <path
-                    d="M12 20v-7"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    fill="none"
-                  />
-                  <path d="M12 13c0-4.5-3-6.5-7-6 0 5 2.5 7.5 7 6.5Z" />
-                  <path d="M12 13c0-4.5 3-6.5 7-6 0 5-2.5 7.5-7 6.5Z" />
-                </svg>
+              Sign in
+            </a>
+            <a
+              href="#access"
+              onClick={() => setMode('register')}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-[0_10px_30px_rgba(0,0,0,0.16)] transition hover:-translate-y-0.5 hover:bg-teal-50 sm:px-5"
+            >
+              Register clinic <ArrowRightIcon className="hidden h-4 w-4 sm:block" />
+            </a>
+          </div>
+        </header>
+
+        <section
+          id="top"
+          className="relative z-10 mx-auto grid w-full max-w-[1480px] gap-12 px-5 pb-16 pt-8 sm:px-8 sm:pb-20 sm:pt-14 lg:grid-cols-[minmax(0,1.14fr)_minmax(410px,.86fr)] lg:items-start lg:gap-12 lg:px-12 lg:pb-24 lg:pt-16 xl:gap-20"
+        >
+          <div className="min-w-0 lg:pt-5">
+            <div className="inline-flex items-center gap-2.5 rounded-full border border-teal-300/20 bg-teal-300/[0.08] px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.18em] text-teal-200 sm:text-xs">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-teal-300 opacity-60" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-teal-300" />
+              </span>
+              AI voice operations for modern clinics
+            </div>
+
+            <h1 className="mt-7 max-w-[820px] text-[clamp(2.8rem,7.5vw,5.8rem)] font-extrabold leading-[0.97] tracking-[-0.055em] text-white">
+              Every patient call.
+              <span className="mt-1 block bg-[linear-gradient(90deg,#5eead4_0%,#7dd3fc_55%,#a7f3d0_100%)] bg-clip-text text-transparent">
+                One intelligent front desk.
               </span>
             </h1>
-
-            <div className="login-brand-tagline mt-3 flex items-center gap-3 lg:mt-3">
-              <span className="hidden h-px w-10 bg-[#0B7A2A]/60 sm:block" aria-hidden />
-              <p
-                className="text-[11px] font-semibold uppercase tracking-[0.25em] sm:text-[13px] sm:tracking-[0.32em] lg:text-[14px] xl:text-[15px]"
-                style={{ color: GREEN }}
-              >
-                SMART-CARE — SIMPLIFIED
-              </p>
-              <ECGLine className="hidden h-5 w-[100px] sm:block xl:w-[110px]" />
-            </div>
-
-            <div className="mt-2.5 flex items-center gap-3">
-              <span className="h-[2px] w-8 rounded-full bg-[#0B7A2A]/50" aria-hidden />
-              <p className="text-[13px] font-semibold text-[#14611F] sm:text-[14px] lg:text-[15px]">
-                Hospital Management Portal
-              </p>
-              <span className="h-[2px] w-8 rounded-full bg-[#0B7A2A]/50" aria-hidden />
-            </div>
-
-            <p className="login-brand-intro mt-5 max-w-[620px] text-[15px] font-semibold leading-relaxed text-[#1c2b45] sm:text-[16px] lg:mt-5 lg:text-[17px] xl:text-[18px]">
-              All-in-one solution to simplify hospital operations,
-              <br className="hidden sm:block" /> enhance patient care and empower healthcare
-              providers.
+            <p className="mt-7 max-w-[720px] text-base leading-7 text-slate-300 sm:text-lg sm:leading-8 lg:text-xl">
+              Vaidhyaa unifies your AI receptionist, appointments, call outcomes, doctor workflows
+              and clinic analytics—so every request reaches the right person with the right context.
             </p>
 
-            {/* Six features */}
-            <div className="login-feature-list mt-6 hidden w-full items-start justify-center lg:flex">
-              {FEATURES.map((feature, index) => {
-                const Icon = feature.icon;
-                return (
-                  <Fragment key={feature.title}>
-                    {index > 0 ? (
-                      <span
-                        className="mx-0.5 mt-3 h-12 w-px shrink-0 bg-[#cfd8e3] xl:mx-1 xl:h-14"
-                        aria-hidden
-                      />
-                    ) : null}
-                    <div className="flex min-w-0 flex-1 flex-col items-center px-0.5 xl:px-1">
-                      <Icon className="h-8 w-8 text-[#0B7A2A] xl:h-10 xl:w-10" />
-                      <span className="mt-2 text-[11.5px] font-semibold leading-snug text-[#1c2b45] xl:text-[13px] 2xl:text-[13.5px]">
-                        {feature.title}
-                      </span>
-                    </div>
-                  </Fragment>
-                );
-              })}
+            <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3">
+              {['24/7 patient access', 'Role-based workspaces', 'WhatsApp-ready workflows'].map((item) => (
+                <span key={item} className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-400/15 text-teal-300">
+                    <CheckIcon className="h-3 w-3" />
+                  </span>
+                  {item}
+                </span>
+              ))}
             </div>
 
-            {/* Message card */}
-            <div className="login-message-card mt-6 hidden w-full max-w-[720px] items-center gap-4 rounded-2xl border border-[#cfe8d3] bg-[#eef8ef] px-5 py-4 shadow-[0_8px_24px_rgba(11,122,42,0.07)] lg:flex xl:px-7 xl:py-5">
-              <LeafIcon className="h-8 w-8 shrink-0 text-[#0B7A2A]" />
-              <p className="flex-1 text-center text-[13.5px] font-semibold leading-relaxed text-[#1c2b45] xl:text-[15px]">
-                Empowering healthcare providers to deliver better care,
-                <br className="hidden xl:block" /> streamline operations and build healthier
-                communities.
-              </p>
-              <span className="hidden h-10 w-px shrink-0 bg-[#cfe8d3] lg:block" aria-hidden />
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#cfe8d3] bg-white text-[#0B7A2A] xl:h-11 xl:w-11">
-                <HeartPulseIcon className="h-6 w-6" />
-              </span>
-            </div>
+            <OperationsPreview />
+          </div>
 
-            {/* Four benefits */}
-            <div className="login-benefit-list mt-6 hidden w-full max-w-[860px] grid-cols-4 gap-x-4 lg:grid xl:gap-x-6">
-              {BENEFITS.map((benefit) => {
-                const Icon = benefit.icon;
-                return (
-                  <div key={benefit.title} className="flex items-start gap-3 text-left">
-                    <Icon className="mt-0.5 h-6 w-6 shrink-0 text-[#0B7A2A] xl:h-7 xl:w-7" />
+          <aside id="access" className="scroll-mt-6 lg:sticky lg:top-6">
+            <div className="relative">
+              <div className="pointer-events-none absolute -inset-px rounded-[30px] bg-[linear-gradient(145deg,rgba(94,234,212,.55),rgba(255,255,255,.08),rgba(96,165,250,.35))]" />
+              <div className="relative rounded-[29px] bg-white p-5 text-slate-950 shadow-[0_34px_100px_rgba(0,0,0,0.38)] sm:p-7 lg:p-8">
+                <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-5">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[linear-gradient(145deg,#24c8a7,#087d77)] text-white lg:hidden">
+                      <BrandMark className="h-7 w-7" />
+                    </span>
                     <div>
-                      <p className="text-[12.5px] font-bold leading-tight text-[#1c2b45] xl:text-[13.5px]">
-                        {benefit.title}
+                      <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-teal-700">
+                        Secure workspace access
                       </p>
-                      <p className="mt-1 text-[11.5px] leading-snug text-[#5b6b8c] xl:text-[12px]">
-                        {benefit.body}
-                      </p>
+                      <p className="mt-1 text-sm font-semibold text-slate-500">For clinic teams and doctors</p>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* ---------------------------------------------------------- */}
-        {/* RIGHT — login card                                          */}
-        {/* ---------------------------------------------------------- */}
-        <section className="login-form-panel flex items-center justify-center px-3 pb-8 pt-3 sm:px-6 sm:pb-10 lg:min-h-dvh lg:px-6 lg:py-4 xl:px-9">
-          <div className="login-card w-full max-w-[600px] rounded-[24px] border border-[#e6eef0] bg-white px-5 py-6 shadow-[0_24px_64px_rgba(15,36,64,0.08)] sm:rounded-[28px] sm:px-8 sm:py-8 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto xl:max-w-[620px] xl:px-10 xl:py-9">
-            {mode !== 'forgot' ? (
-              <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#eef2f7] p-1.5">
-                <button
-                  type="button"
-                  onClick={() => setMode('signin')}
-                  className={`h-11 rounded-xl text-[14px] font-bold transition-colors sm:h-12 sm:text-[15px] xl:h-[52px] xl:text-[16px] ${
-                    mode === 'signin'
-                      ? 'bg-white text-[#0f2440] shadow-[0_2px_10px_rgba(15,36,64,0.10)]'
-                      : 'text-[#5b6b8c] hover:text-[#0f2440]'
-                  }`}
-                  aria-pressed={mode === 'signin'}
-                >
-                  Sign in
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('register')}
-                  className={`h-11 rounded-xl text-[14px] font-bold transition-colors sm:h-12 sm:text-[15px] xl:h-[52px] xl:text-[16px] ${
-                    mode === 'register'
-                      ? 'bg-white text-[#0f2440] shadow-[0_2px_10px_rgba(15,36,64,0.10)]'
-                      : 'text-[#5b6b8c] hover:text-[#0f2440]'
-                  }`}
-                  aria-pressed={mode === 'register'}
-                >
-                  Register clinic
-                </button>
-              </div>
-            ) : null}
-
-            {mode === 'register' ? (
-              <div className="mt-6 sm:mt-8">
-                <RegisterClinicForm
-                  onRegistered={(email) => {
-                    setMode('signin');
-                    setSelectedRole('clinic_admin');
-                    setRoleEmail(email);
-                    setRolePassword('');
-                  }}
-                />
-              </div>
-            ) : mode === 'forgot' ? (
-              <ForgotPasswordFlow
-                onBack={() => setMode('signin')}
-                onDone={() => setMode('signin')}
-              />
-            ) : (
-              <form
-                aria-label="Sign in"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void handleRoleSignIn();
-                }}
-              >
-                <h2
-                  className="login-card-heading mt-6 text-[30px] font-extrabold leading-none tracking-tight sm:mt-7 sm:text-[34px] xl:mt-8 xl:text-[40px]"
-                  style={{ color: NAVY }}
-                >
-                  Welcome back
-                </h2>
-                <p className="mt-2.5 text-[15px] xl:text-[16px]" style={{ color: MUTED }}>
-                  Select your role and sign in to continue.
-                </p>
-
-                {/* Role cards */}
-                <div className="login-role-list mt-5 grid grid-cols-2 gap-3 sm:mt-6 sm:gap-4 xl:mt-7">
-                  {ROLE_ORDER.map((role) => {
-                    const isActive = role === selectedRole;
-                    const Icon = role === 'clinic_admin' ? ClinicIcon : DoctorIcon;
-                    return (
-                      <button
-                        key={role}
-                        type="button"
-                        disabled={pendingLogin}
-                        onClick={() => setSelectedRole(role)}
-                        aria-pressed={isActive}
-                        className={`login-role-card flex h-[104px] flex-col items-center justify-center rounded-2xl border transition-all sm:h-[112px] xl:h-[120px] ${
-                          isActive
-                            ? 'border-[#9fd3ac] bg-[#eef8ef] shadow-[inset_0_-4px_0_0_#0B7A2A]'
-                            : 'border-[#dbe3ec] bg-white hover:border-[#b9c7d6]'
-                        }`}
-                      >
-                        <Icon
-                          className={`h-9 w-9 sm:h-10 sm:w-10 xl:h-11 xl:w-11 ${
-                            isActive ? 'text-[#0B7A2A]' : 'text-[#1c2b45]'
-                          }`}
-                        />
-                        <span
-                          className={`mt-2.5 text-[14px] font-bold sm:text-[15px] xl:text-[16px] ${
-                            isActive ? 'text-[#0B5F22]' : 'text-[#1c2b45]'
-                          }`}
-                        >
-                          {ROLE_LABELS[role]}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-emerald-700 sm:flex">
+                    <ShieldIcon className="h-3.5 w-3.5" /> Protected
+                  </span>
                 </div>
 
-                {/* Email */}
-                <div className="login-field relative mt-5 sm:mt-6 xl:mt-7">
-                  <MailIcon className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#8b9bb4] sm:left-5" />
-                  <input
-                    id="role-email"
-                    name="username"
-                    value={roleEmail}
-                    onChange={(event) => setRoleEmail(event.target.value)}
-                    placeholder="Email Address"
-                    autoComplete="username"
-                    className={`${inputClass} pr-5`}
-                  />
-                </div>
-
-                {/* Password */}
-                <div className="relative mt-3.5 sm:mt-4">
-                  <LockIcon className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#8b9bb4] sm:left-5" />
-                  <input
-                    id="role-password"
-                    name="password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={rolePassword}
-                    onChange={(event) => setRolePassword(event.target.value)}
-                    placeholder="Password"
-                    autoComplete="current-password"
-                    className={`${inputClass} pr-14`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 rounded-lg p-2 text-[#8b9bb4] transition-colors hover:text-[#0B7A2A]"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? (
-                      <EyeOffIcon className="h-5 w-5" />
-                    ) : (
-                      <EyeIcon className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
-
-                <div className="mt-3.5 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setMode('forgot')}
-                    className="text-[14.5px] font-semibold text-[#0B7A2A] transition-colors hover:text-[#085a1f]"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={pendingLogin || !roleEmail.trim() || !rolePassword}
-                  className="login-submit relative mt-5 flex h-[52px] w-full items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#1e9e3c_0%,#136e22_55%,#0b5717_100%)] text-[16px] font-bold text-white shadow-[0_12px_28px_rgba(11,96,29,0.35)] transition-all duration-200 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 sm:text-[17px] xl:mt-6 xl:h-[58px] xl:text-[18px]"
-                >
-                  {pendingLogin ? 'Signing in...' : 'Sign In'}
-                  <ArrowRightIcon className="absolute right-6 top-1/2 h-5 w-5 -translate-y-1/2" />
-                </button>
-
-                {loginError ? (
-                  <p className="mt-3 break-words text-sm font-semibold text-red-600" role="alert">
-                    {loginError}
-                  </p>
+                {mode !== 'forgot' ? (
+                  <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setMode('signin')}
+                      className={`h-11 rounded-[10px] text-sm font-extrabold transition ${mode === 'signin' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}
+                      aria-pressed={mode === 'signin'}
+                    >
+                      Sign in
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode('register')}
+                      className={`h-11 rounded-[10px] text-sm font-extrabold transition ${mode === 'register' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}
+                      aria-pressed={mode === 'register'}
+                    >
+                      Register clinic
+                    </button>
+                  </div>
                 ) : null}
 
-                <div
-                  className="login-divider mt-6 flex items-center gap-3 sm:mt-7 sm:gap-4 xl:mt-8"
-                  aria-hidden
-                >
-                  <span className="h-px flex-1 bg-[#dbe3ec]" />
-                  <span className="text-[13.5px] text-[#8b9bb4]">or continue with</span>
-                  <span className="h-px flex-1 bg-[#dbe3ec]" />
-                </div>
-
-                <div className="login-contact mt-5 text-center sm:mt-6">
-                  <p className="text-[15px] font-semibold" style={{ color: NAVY }}>
-                    For any problem contact
-                  </p>
-                  <a
-                    href="mailto:vaidhyaaenterprises@gmail.com"
-                    className="mt-1 inline-block break-all text-[15px] font-bold text-[#0B7A2A] hover:underline sm:text-[16px] xl:text-[17px]"
+                {mode === 'register' ? (
+                  <div className="mt-6">
+                    <RegisterClinicForm
+                      onRegistered={(email) => {
+                        setMode('signin');
+                        setSelectedRole('clinic_admin');
+                        setRoleEmail(email);
+                        setRolePassword('');
+                      }}
+                    />
+                  </div>
+                ) : mode === 'forgot' ? (
+                  <div className="mt-6">
+                    <ForgotPasswordFlow onBack={() => setMode('signin')} onDone={() => setMode('signin')} />
+                  </div>
+                ) : (
+                  <form
+                    aria-label="Sign in"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleRoleSignIn();
+                    }}
                   >
-                    vaidhyaaenterprises@gmail.com
-                  </a>
-                </div>
-              </form>
-            )}
-          </div>
+                    <div className="mt-7">
+                      <h2 className="text-[28px] font-extrabold leading-tight tracking-[-0.035em] text-slate-950 sm:text-[32px]">
+                        Access your workspace
+                      </h2>
+                      <p className="mt-2 text-sm leading-6 text-slate-500">
+                        Choose your role to open the right Vaidhyaa experience.
+                      </p>
+                    </div>
+
+                    <fieldset className="mt-5">
+                      <legend className="text-xs font-extrabold uppercase tracking-[0.14em] text-slate-500">Sign in as</legend>
+                      <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                        {ROLE_ORDER.map((role) => {
+                          const isActive = role === selectedRole;
+                          const Icon = role === 'clinic_admin' ? ClinicIcon : DoctorIcon;
+                          return (
+                            <button
+                              key={role}
+                              type="button"
+                              disabled={pendingLogin}
+                              onClick={() => setSelectedRole(role)}
+                              aria-label={ROLE_LABELS[role]}
+                              aria-pressed={isActive}
+                              className={`flex h-[68px] items-center gap-3 rounded-xl border px-3.5 text-left transition duration-200 sm:px-4 ${isActive ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-[0_0_0_3px_rgba(20,184,166,0.09)]' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'}`}
+                            >
+                              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                                <Icon className="h-5 w-5" />
+                              </span>
+                              <span className="text-sm font-extrabold">{ROLE_LABELS[role]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
+
+                    <div className="mt-5">
+                      <label htmlFor="role-email" className="text-xs font-extrabold uppercase tracking-[0.12em] text-slate-500">Username or email</label>
+                      <div className="relative mt-2">
+                        <MailIcon className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-slate-400" />
+                        <input
+                          id="role-email"
+                          name="username"
+                          value={roleEmail}
+                          onChange={(event) => setRoleEmail(event.target.value)}
+                          placeholder="Email Address"
+                          autoComplete="username"
+                          className={`${inputClass} pr-4`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-4">
+                      <div className="flex items-center justify-between gap-4">
+                        <label htmlFor="role-password" className="text-xs font-extrabold uppercase tracking-[0.12em] text-slate-500">Password</label>
+                        <button type="button" onClick={() => setMode('forgot')} className="text-xs font-extrabold text-teal-700 transition hover:text-teal-900">
+                          Forgot password?
+                        </button>
+                      </div>
+                      <div className="relative mt-2">
+                        <LockIcon className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-slate-400" />
+                        <input
+                          id="role-password"
+                          name="password"
+                          type={showPassword ? 'text' : 'password'}
+                          value={rolePassword}
+                          onChange={(event) => setRolePassword(event.target.value)}
+                          placeholder="Password"
+                          autoComplete="current-password"
+                          className={`${inputClass} pr-12`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((previous) => !previous)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-teal-700"
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showPassword ? <EyeOffIcon className="h-5 w-5" /> : <EyeIcon className="h-5 w-5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {loginError ? (
+                      <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-700" role="alert">
+                        {loginError}
+                      </p>
+                    ) : null}
+
+                    <button
+                      type="submit"
+                      disabled={pendingLogin || !roleEmail.trim() || !rolePassword}
+                      className="mt-5 flex h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(100deg,#0f766e,#0d9488)] text-base font-extrabold text-white shadow-[0_14px_34px_rgba(13,148,136,0.24)] transition duration-200 hover:-translate-y-0.5 hover:brightness-105 disabled:cursor-not-allowed disabled:translate-y-0 disabled:opacity-50"
+                    >
+                      {pendingLogin ? 'Signing in...' : 'Sign In'}
+                      <ArrowRightIcon className="h-[18px] w-[18px]" />
+                    </button>
+
+                    <div className="mt-5 flex items-center justify-center gap-2 border-t border-slate-100 pt-5 text-center text-xs text-slate-500">
+                      <ShieldIcon className="h-4 w-4 text-teal-600" /> Secure role-based access for your clinic
+                    </div>
+                    <p className="mt-2 text-center text-xs text-slate-400">
+                      Need help?{' '}
+                      <a className="font-bold text-slate-600 hover:text-teal-700" href="mailto:vaidhyaaenterprises@gmail.com">Contact support</a>
+                    </p>
+                  </form>
+                )}
+              </div>
+            </div>
+          </aside>
         </section>
       </div>
+
+      <section className="border-y border-slate-200 bg-white text-slate-950">
+        <div className="mx-auto grid max-w-[1480px] grid-cols-2 divide-x divide-slate-200 px-5 sm:px-8 lg:grid-cols-4 lg:px-12">
+          {[
+            ['24/7', 'AI call coverage'],
+            ['1 view', 'Clinic operations'],
+            ['Real time', 'Appointment visibility'],
+            ['Secure', 'Role-based access'],
+          ].map(([value, label], index) => (
+            <div key={label} className={`px-4 py-6 text-center sm:px-6 sm:py-7 ${index > 1 ? 'border-t border-slate-200 lg:border-t-0' : ''}`}>
+              <p className="text-xl font-extrabold tracking-[-0.03em] text-slate-950 sm:text-2xl">{value}</p>
+              <p className="mt-1 text-xs font-semibold text-slate-500 sm:text-sm">{label}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section id="platform" className="scroll-mt-8 bg-[#f4f7fb] px-5 py-20 text-slate-950 sm:px-8 sm:py-24 lg:px-12 lg:py-28">
+        <div className="mx-auto max-w-[1380px]">
+          <div className="max-w-[760px]">
+            <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-teal-700">One connected platform</p>
+            <h2 className="mt-4 text-[clamp(2.2rem,5vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.05em] text-slate-950">Built for the complete clinic journey.</h2>
+            <p className="mt-5 text-base leading-7 text-slate-600 sm:text-lg">
+              From the first phone call to the completed visit, Vaidhyaa keeps conversations,
+              decisions and patient actions connected.
+            </p>
+          </div>
+
+          <div className="mt-12 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            {PLATFORM_CAPABILITIES.map((capability) => {
+              const Icon = capability.icon;
+              return (
+                <article key={capability.title} className="group flex min-h-[360px] flex-col rounded-[24px] border border-slate-200 bg-white p-6 shadow-[0_18px_55px_rgba(15,23,42,0.05)] transition duration-300 hover:-translate-y-1 hover:border-teal-300 hover:shadow-[0_24px_70px_rgba(15,118,110,0.10)] sm:p-7">
+                  <div className="flex items-center justify-between">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-teal-300 transition group-hover:bg-teal-700 group-hover:text-white"><Icon className="h-6 w-6" /></span>
+                    <span className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-400">{capability.eyebrow}</span>
+                  </div>
+                  <h3 className="mt-7 text-xl font-extrabold leading-tight tracking-[-0.025em] text-slate-950">{capability.title}</h3>
+                  <p className="mt-4 text-sm leading-6 text-slate-600">{capability.body}</p>
+                  <div className="mt-auto border-t border-slate-100 pt-6">
+                    <p className="text-2xl font-extrabold tracking-[-0.04em] text-teal-700">{capability.metric}</p>
+                    <p className="mt-1 text-xs font-bold uppercase tracking-[0.12em] text-slate-400">{capability.metricLabel}</p>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section id="workflow" className="scroll-mt-8 bg-white px-5 py-20 text-slate-950 sm:px-8 sm:py-24 lg:px-12 lg:py-28">
+        <div className="mx-auto grid max-w-[1380px] gap-12 lg:grid-cols-[.8fr_1.2fr] lg:gap-20">
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-teal-700">Designed around action</p>
+            <h2 className="mt-4 text-[clamp(2.2rem,4.5vw,3.8rem)] font-extrabold leading-[1.02] tracking-[-0.05em]">No more disconnected calls, notes and follow-ups.</h2>
+            <p className="mt-5 text-base leading-7 text-slate-600 sm:text-lg">
+              Vaidhyaa turns every conversation into a traceable next step, while your team remains
+              in control of approval and patient care.
+            </p>
+          </div>
+          <ol className="grid gap-4">
+            {WORKFLOW_STEPS.map((step) => (
+              <li key={step.number} className="grid grid-cols-[auto_1fr] gap-5 rounded-[22px] border border-slate-200 bg-slate-50 p-5 sm:gap-7 sm:p-7">
+                <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-sm font-extrabold text-teal-300">{step.number}</span>
+                <div>
+                  <h3 className="text-lg font-extrabold tracking-[-0.02em] sm:text-xl">{step.title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600 sm:text-base">{step.body}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      <section id="security" className="scroll-mt-8 bg-[#09172a] px-5 py-16 sm:px-8 sm:py-20 lg:px-12">
+        <div className="mx-auto grid max-w-[1380px] gap-10 rounded-[28px] border border-white/10 bg-[linear-gradient(125deg,rgba(20,184,166,.11),rgba(255,255,255,.025)_45%,rgba(59,130,246,.08))] p-6 sm:p-9 lg:grid-cols-[1fr_auto] lg:items-center lg:p-12">
+          <div className="max-w-[820px]">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-300/10 text-teal-300"><ShieldIcon className="h-6 w-6" /></span>
+            <h2 className="mt-6 text-3xl font-extrabold tracking-[-0.04em] text-white sm:text-4xl">Enterprise control without enterprise complexity.</h2>
+            <p className="mt-4 max-w-[760px] text-base leading-7 text-slate-300">
+              Separate administrator and doctor access, auditable activity, controlled notifications
+              and clinic-scoped data keep every team member in the right workspace.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
+            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-slate-100"><UsersIcon className="h-5 w-5 text-teal-300" /> Role-based access</div>
+            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-slate-100"><ActivityIcon className="h-5 w-5 text-teal-300" /> Activity visibility</div>
+            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-slate-100"><ShieldIcon className="h-5 w-5 text-teal-300" /> Clinic-scoped control</div>
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-white/10 bg-[#07111f] px-5 py-8 sm:px-8 lg:px-12">
+        <div className="mx-auto flex max-w-[1380px] flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <VaidhyaaBrand compact />
+          <div className="flex flex-col gap-2 text-xs text-slate-400 sm:items-end">
+            <p>AI-powered clinic operations for administrators, doctors and care teams.</p>
+            <a className="font-semibold text-slate-300 hover:text-teal-300" href="mailto:vaidhyaaenterprises@gmail.com">vaidhyaaenterprises@gmail.com</a>
+          </div>
+        </div>
+      </footer>
     </main>
   );
 }

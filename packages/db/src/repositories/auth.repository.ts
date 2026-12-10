@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, isNull, lt, or, sql } from 'drizzle-orm';
 
 import type { ClinicRole } from '@vaidya/shared';
 
@@ -168,6 +168,42 @@ export class AuthRepository {
       .returning({ id: otpChallenges.id });
   }
 
+  issueBoundOtpChallenge(input: {
+    identifier: string;
+    purpose: string;
+    otpHash: string;
+    expiresAt: Date;
+    cooldownMs?: number;
+  }) {
+    return this.db.transaction(async (transaction) => {
+      await transaction.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${input.purpose}))`);
+      const [latest] = await transaction
+        .select()
+        .from(otpChallenges)
+        .where(eq(otpChallenges.purpose, input.purpose))
+        .orderBy(desc(otpChallenges.createdAt))
+        .limit(1);
+      const retryAfterMs = latest
+        ? Math.max(0, (input.cooldownMs ?? 60_000) - (Date.now() - latest.createdAt.getTime()))
+        : 0;
+      if (retryAfterMs > 0) return { challenge: null, retryAfterMs };
+      await transaction
+        .update(otpChallenges)
+        .set({ consumedAt: new Date() })
+        .where(and(eq(otpChallenges.purpose, input.purpose), isNull(otpChallenges.consumedAt)));
+      const [challenge] = await transaction
+        .insert(otpChallenges)
+        .values({
+          identifier: input.identifier,
+          purpose: input.purpose,
+          otpHash: input.otpHash,
+          expiresAt: input.expiresAt,
+        })
+        .returning();
+      return { challenge: challenge ?? null, retryAfterMs: 0 };
+    });
+  }
+
   findActiveOtpChallenge(challengeId: string) {
     return this.db
       .select()
@@ -177,15 +213,81 @@ export class AuthRepository {
           eq(otpChallenges.id, challengeId),
           isNull(otpChallenges.consumedAt),
           gt(otpChallenges.expiresAt, new Date()),
+          lt(otpChallenges.attemptCount, 5),
         ),
       )
       .limit(1);
   }
 
-  consumeOtpChallenge(challengeId: string) {
+  consumeOtpChallenge(challengeId: string, purpose: string, otpHash: string) {
     return this.db
       .update(otpChallenges)
       .set({ consumedAt: new Date() })
-      .where(eq(otpChallenges.id, challengeId));
+      .where(
+        and(
+          eq(otpChallenges.id, challengeId),
+          eq(otpChallenges.purpose, purpose),
+          eq(otpChallenges.otpHash, otpHash),
+          isNull(otpChallenges.consumedAt),
+          gt(otpChallenges.expiresAt, new Date()),
+          lt(otpChallenges.attemptCount, 5),
+        ),
+      )
+      .returning();
+  }
+
+  rejectOtpChallengeAttempt(challengeId: string, purpose: string) {
+    return this.db
+      .update(otpChallenges)
+      .set({
+        attemptCount: sql`${otpChallenges.attemptCount} + 1`,
+        consumedAt: sql`CASE WHEN ${otpChallenges.attemptCount} + 1 >= 5 THEN now() ELSE ${otpChallenges.consumedAt} END`,
+      })
+      .where(
+        and(
+          eq(otpChallenges.id, challengeId),
+          eq(otpChallenges.purpose, purpose),
+          isNull(otpChallenges.consumedAt),
+          gt(otpChallenges.expiresAt, new Date()),
+          lt(otpChallenges.attemptCount, 5),
+        ),
+      )
+      .returning();
+  }
+
+  invalidateOtpChallenge(challengeId: string, purpose: string) {
+    return this.db
+      .delete(otpChallenges)
+      .where(
+        and(
+          eq(otpChallenges.id, challengeId),
+          eq(otpChallenges.purpose, purpose),
+          isNull(otpChallenges.consumedAt),
+        ),
+      )
+      .returning();
+  }
+
+  async consumePhoneChallenge(input: {
+    challengeId: string;
+    userId: string;
+    purpose: string;
+    phone: string;
+    otpHash: string;
+  }) {
+    const rows = await this.db.execute<{ phone: string }>(sql`
+      WITH claimed AS (
+        UPDATE otp_challenges SET consumed_at = now()
+        WHERE id = ${input.challengeId}::uuid AND purpose = ${input.purpose}
+          AND purpose = 'phone_verify:' || ${input.userId}
+          AND identifier = ${input.phone} AND otp_hash = ${input.otpHash}
+          AND consumed_at IS NULL AND expires_at > now() AND attempt_count < 5
+        RETURNING identifier
+      )
+      UPDATE users SET phone = claimed.identifier, updated_at = now()
+      FROM claimed WHERE users.id = ${input.userId}::uuid AND users.active = true
+      RETURNING users.phone
+    `);
+    return rows[0] ?? null;
   }
 }

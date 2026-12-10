@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-import { appointmentStatusSchema } from '../enums/appointment-statuses';
+import {
+  EDITABLE_APPOINTMENT_STATUSES,
+  appointmentStatusSchema,
+} from '../enums/appointment-statuses';
 
 import { auditTimestampsSchema, dateSchema, timestamptzSchema, uuidSchema } from './common';
 
@@ -72,6 +75,7 @@ export const markAppointmentVisitedSchema = z.object({
 
 export const rescheduleAppointmentSchema = z.object({
   new_slot_id: uuidSchema,
+  reason: z.string().trim().min(1).max(1000).optional(),
 });
 
 export const updateAppointmentPatientNameSchema = z.object({
@@ -80,7 +84,7 @@ export const updateAppointmentPatientNameSchema = z.object({
 
 export const updateAppointmentStatusSchema = z
   .object({
-    status: z.enum(['confirmed', 'cancelled', 'no_show', 'visited']),
+    status: z.enum(EDITABLE_APPOINTMENT_STATUSES),
   })
   .strict();
 

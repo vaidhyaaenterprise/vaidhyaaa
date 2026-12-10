@@ -5,7 +5,9 @@
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile --prod=false",
   "outputDirectory": null,
   "crons": [
+    { "path": "/internal/jobs/notifications", "schedule": "30 2 * * *" },
     { "path": "/internal/jobs/call-retention", "schedule": "30 3 * * *" },
-    { "path": "/internal/jobs/appointment-no-shows", "schedule": "0 19 * * *" }
+    { "path": "/internal/jobs/appointment-no-shows", "schedule": "0 19 * * *" },
+    { "path": "/internal/jobs/doctor-activity-retention", "schedule": "45 3 * * *" }
   ]
 }

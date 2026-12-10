@@ -301,6 +301,7 @@ describe('C04 final schema alignment', () => {
   it('soft lifecycle columns exist on core entities', async () => {
     expect(await columnExists(sql, 'users', 'active')).toBe(true);
     expect(await columnExists(sql, 'clinic_users', 'active')).toBe(true);
+    expect(await columnExists(sql, 'clinic_users', 'notification_phone')).toBe(true);
     expect(await columnExists(sql, 'doctors', 'active')).toBe(true);
     expect(await columnExists(sql, 'clinic_services', 'active')).toBe(true);
     expect(await columnExists(sql, 'doctor_services', 'active')).toBe(true);

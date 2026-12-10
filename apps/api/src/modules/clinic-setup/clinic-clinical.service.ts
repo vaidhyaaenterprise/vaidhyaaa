@@ -19,11 +19,39 @@ import {
 } from '@vaidya/shared';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { platformNotificationView } from '../platform/platform-notification-view';
 import { ScheduleChangeImpactService } from '../slots/schedule-change-impact.service';
 import { SlotReconciliationService } from '../slots/slot-reconciliation.service';
+import { recordDoctorRuleActivity, recordPortalMutationActivity, type DoctorActivityActor } from '../audit/doctor-activity-capture';
 
 function formatTime(value: string): string {
   return value.slice(0, 5);
+}
+
+function mapCallbackRequestRow(row: {
+  id: string;
+  clinicId: string;
+  patientName: string | null;
+  patientPhone: string | null;
+  reason: string | null;
+  status: string;
+  sourceSessionId: string | null;
+  sourceCallId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: row.id,
+    clinic_id: row.clinicId,
+    patient_name: row.patientName,
+    patient_phone: row.patientPhone,
+    reason: row.reason,
+    status: row.status,
+    source_session_id: row.sourceSessionId,
+    source_call_id: row.sourceCallId,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
 }
 
 function mapClinicHoursRow(row: {
@@ -385,12 +413,14 @@ export class ClinicClinicalService {
     };
   }
 
-  private async ensureBookingRulesForActiveMappings(clinicId: string) {
+  private async ensureBookingRulesForActiveMappings(clinicId: string, doctorId?: string) {
     const [mappings, existingRules] = await Promise.all([
       this.repos.clinicalSetup.listDoctorServiceMappings(clinicId),
       this.repos.clinicalSetup.listBookingRules(clinicId),
     ]);
-    const activeMappings = mappings.filter((mapping) => mapping.active);
+    const activeMappings = mappings.filter(
+      (mapping) => mapping.active && (!doctorId || mapping.doctorId === doctorId),
+    );
     const activeRuleKeys = new Set(
       existingRules
         .filter((rule) => rule.active)
@@ -600,8 +630,11 @@ export class ClinicClinicalService {
     return { deleted: true };
   }
 
-  async listBookingRules(clinicId: string) {
-    const { rules: rows, mappings } = await this.ensureBookingRulesForActiveMappings(clinicId);
+  async listBookingRules(clinicId: string, doctorId?: string) {
+    const { rules: rows, mappings } = await this.ensureBookingRulesForActiveMappings(
+      clinicId,
+      doctorId,
+    );
 
     const activeMappingKeys = new Set(
       mappings
@@ -610,6 +643,7 @@ export class ClinicClinicalService {
     );
 
     return rows
+      .filter((row) => !doctorId || row.doctorId === doctorId)
       .filter((row) => activeMappingKeys.has(`${row.doctorId}:${row.clinicServiceId}`))
       .map((row) => ({
         id: row.id,
@@ -630,22 +664,64 @@ export class ClinicClinicalService {
       }));
   }
 
-  previewBookingRuleChange(
+  async previewBookingRuleChange(
     clinicId: string,
     ruleId: string,
     input: { capacity_per_slot?: number; slot_duration_minutes?: number },
+    doctorId?: string,
   ) {
+    await this.assertBookingRuleOwner(clinicId, ruleId, doctorId);
     return this.scheduleChangeImpact.previewBookingRuleChange(clinicId, ruleId, input);
+  }
+
+  private async assertBookingRuleOwner(clinicId: string, ruleId: string, doctorId?: string) {
+    if (!doctorId) return;
+    const [rule] = await this.repos.slots.findBookingRule(clinicId, ruleId);
+    if (!rule) throw new AppError('NOT_FOUND', 'Booking rule not found.');
+    if (rule.doctorId !== doctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only edit their own booking rules.');
+    }
   }
 
   previewClinicHoursReplace(clinicId: string, input: ReplaceClinicHoursInput) {
     return this.scheduleChangeImpact.previewClinicHoursReplace(clinicId, input);
   }
 
-  async previewHolidayDate(clinicId: string, holidayDate: string, doctorIds?: string[]) {
-    const normalizedDoctorIds = normalizeDoctorIds(doctorIds);
+  async previewHolidayDate(
+    clinicId: string,
+    holidayDate: string,
+    doctorIds?: string[],
+    scopedDoctorId?: string,
+  ) {
+    const normalizedDoctorIds = this.holidayDoctorScope(doctorIds, scopedDoctorId);
     await this.assertHolidayDoctorsBelongToClinic(clinicId, normalizedDoctorIds);
     return this.scheduleChangeImpact.previewHolidayDate(clinicId, holidayDate, normalizedDoctorIds);
+  }
+
+  private holidayDoctorScope(doctorIds?: string[], scopedDoctorId?: string): string[] {
+    const normalized = normalizeDoctorIds(doctorIds);
+    if (!scopedDoctorId) return normalized;
+    if (doctorIds === undefined) return [scopedDoctorId];
+    if (normalized.length !== 1 || normalized[0] !== scopedDoctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only manage their own holidays.');
+    }
+    return normalized;
+  }
+
+  private async assertHolidayOwner(
+    clinicId: string,
+    holidayId: string,
+    doctorId: string,
+    repos: Repositories = this.repos,
+  ) {
+    const rows = await repos.clinicalSetup.listHolidayDoctors(clinicId, holidayId);
+    const doctorIds = normalizeDoctorIds(rows.map((row) => row.doctorId));
+    if (doctorIds.length !== 1 || doctorIds[0] !== doctorId) {
+      throw new AppError(
+        'FORBIDDEN',
+        'Clinic-wide and shared holidays can only be changed by the clinic administrator.',
+      );
+    }
   }
 
   private async assertHolidayDoctorsBelongToClinic(clinicId: string, doctorIds: string[]) {
@@ -662,10 +738,17 @@ export class ClinicClinicalService {
     }
   }
 
-  async patchBookingRule(clinicId: string, ruleId: string, input: UpdateBookingRuleInput) {
+  async patchBookingRule(
+    clinicId: string,
+    ruleId: string,
+    input: UpdateBookingRuleInput,
+    doctorId?: string,
+    activityActor?: DoctorActivityActor,
+  ) {
     const parsed = updateBookingRuleSchema.safeParse(input);
     if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
     const bookingRuleInput = parsed.data;
+    await this.assertBookingRuleOwner(clinicId, ruleId, doctorId);
 
     const hasCapacityOrDurationChange =
       bookingRuleInput.capacity_per_slot !== undefined ||
@@ -696,6 +779,7 @@ export class ClinicClinicalService {
         clinicId,
         ruleId,
         bookingRuleInput,
+        ...(activityActor ? [activityActor] : []),
       );
       return {
         id: row.id,
@@ -716,8 +800,8 @@ export class ClinicClinicalService {
     const [row] = await this.slotReconciliation.save(
       clinicId,
       { doctorId: existingRule.doctorId, clinicServiceId: existingRule.clinicServiceId },
-      (repos) =>
-        repos.clinicalSetup.patchBookingRule(clinicId, ruleId, {
+      async (repos) => {
+        const rows = await repos.clinicalSetup.patchBookingRule(clinicId, ruleId, {
           ...(bookingRuleInput.slot_duration_minutes !== undefined
             ? { slotDurationMinutes: bookingRuleInput.slot_duration_minutes }
             : {}),
@@ -738,7 +822,12 @@ export class ClinicClinicalService {
             ? { effectiveTo: bookingRuleInput.effective_to }
             : {}),
           ...(bookingRuleInput.active !== undefined ? { active: bookingRuleInput.active } : {}),
-        }),
+        });
+        const updated = rows[0];
+        if (!updated) throw new AppError('NOT_FOUND', 'Booking rule not found.');
+        await recordDoctorRuleActivity(repos, clinicId, updated, activityActor);
+        return rows;
+      },
     );
     if (!row) {
       throw new AppError('NOT_FOUND', 'Booking rule not found.');
@@ -799,7 +888,7 @@ export class ClinicClinicalService {
     return rows.map(mapClinicHoursRow);
   }
 
-  async listHolidays(clinicId: string) {
+  async listHolidays(clinicId: string, doctorId?: string) {
     const [rows, mappings] = await Promise.all([
       this.repos.clinicalSetup.listHolidays(clinicId),
       this.repos.clinicalSetup.listHolidayDoctorMappings(clinicId),
@@ -812,11 +901,22 @@ export class ClinicClinicalService {
       doctorIdsByHoliday.set(mapping.holidayId, current);
     }
 
-    return rows.map((row) => mapHolidayRow(row, doctorIdsByHoliday.get(row.id) ?? []));
+    return rows
+      .map((row) => mapHolidayRow(row, doctorIdsByHoliday.get(row.id) ?? []))
+      .filter((row) => !doctorId || row.applies_to_clinic || row.doctor_ids.includes(doctorId));
   }
 
-  async createHoliday(clinicId: string, input: CreateClinicHolidayInput, actorUserId: string) {
-    const doctorIds = normalizeDoctorIds(input.doctor_ids);
+  async createHoliday(
+    clinicId: string,
+    input: CreateClinicHolidayInput,
+    actorUserId: string,
+    scopedDoctorId?: string,
+    activityActor?: DoctorActivityActor,
+  ) {
+    if (activityActor && activityActor.role !== 'clinic_admin' && activityActor.doctorId !== scopedDoctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only change their own holidays.');
+    }
+    const doctorIds = this.holidayDoctorScope(input.doctor_ids, scopedDoctorId);
     await this.assertHolidayDoctorsBelongToClinic(clinicId, doctorIds);
 
     if (input.active ?? true) {
@@ -836,41 +936,60 @@ export class ClinicClinicalService {
       }
     }
 
-    return this.slotReconciliation.save(clinicId, {}, async (repos) => {
-      if (input.active ?? true) {
-        const current = await this.scheduleChangeImpact.previewHolidayDate(
-          clinicId,
-          input.holiday_date,
-          doctorIds,
-          repos,
-        );
-        if (current.blocked)
-          throw new AppError(
-            'CONFLICTING_APPOINTMENTS',
-            'Holiday conflicts with active appointments.',
-            { conflicts: current.conflicts },
+    return this.slotReconciliation.save(
+      clinicId,
+      scopedDoctorId ? { doctorId: scopedDoctorId } : {},
+      async (repos) => {
+        if (input.active ?? true) {
+          const current = await this.scheduleChangeImpact.previewHolidayDate(
+            clinicId,
+            input.holiday_date,
+            doctorIds,
+            repos,
           );
-      }
-      const [row] = await repos.clinicalSetup.insertHoliday({
-        clinicId,
-        holidayDate: input.holiday_date,
-        isFullDay: input.is_full_day ?? true,
-        startTime: input.start_time ?? null,
-        endTime: input.end_time ?? null,
-        reason: input.reason ?? null,
-        active: input.active ?? true,
-        createdByUserId: actorUserId,
-      });
-      if (!row) {
-        throw new AppError('INTERNAL_ERROR', 'Failed to create holiday.');
-      }
+          if (current.blocked)
+            throw new AppError(
+              'CONFLICTING_APPOINTMENTS',
+              'Holiday conflicts with active appointments.',
+              { conflicts: current.conflicts },
+            );
+        }
+        const [row] = await repos.clinicalSetup.insertHoliday({
+          clinicId,
+          holidayDate: input.holiday_date,
+          isFullDay: input.is_full_day ?? true,
+          startTime: input.start_time ?? null,
+          endTime: input.end_time ?? null,
+          reason: input.reason ?? null,
+          active: input.active ?? true,
+          createdByUserId: actorUserId,
+        });
+        if (!row) {
+          throw new AppError('INTERNAL_ERROR', 'Failed to create holiday.');
+        }
 
-      await repos.clinicalSetup.replaceHolidayDoctors(clinicId, row.id, doctorIds);
-      return mapHolidayRow(row, doctorIds);
-    });
+        await repos.clinicalSetup.replaceHolidayDoctors(clinicId, row.id, doctorIds);
+        if (activityActor) {
+          await recordPortalMutationActivity(repos, clinicId, activityActor, {
+            action: 'holiday_created', targetType: 'holiday', targetId: row.id,
+            summary: `Added a holiday on ${row.holidayDate}${row.isFullDay ? ' (all day)' : ` (${row.startTime?.slice(0, 5)}–${row.endTime?.slice(0, 5)})`}${row.active ? '' : '; inactive'}.`,
+          });
+        }
+        return mapHolidayRow(row, doctorIds);
+      },
+    );
   }
 
-  async patchHoliday(clinicId: string, holidayId: string, input: PatchClinicHolidayInput) {
+  async patchHoliday(
+    clinicId: string,
+    holidayId: string,
+    input: PatchClinicHolidayInput,
+    scopedDoctorId?: string,
+    activityActor?: DoctorActivityActor,
+  ) {
+    if (activityActor && activityActor.role !== 'clinic_admin' && activityActor.doctorId !== scopedDoctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only change their own holidays.');
+    }
     const [existing] = await this.repos.clinicalSetup.findHoliday(clinicId, holidayId);
     if (!existing) {
       throw new AppError('NOT_FOUND', 'Holiday not found.');
@@ -881,6 +1000,11 @@ export class ClinicClinicalService {
       holidayId,
     );
     const existingDoctorIds = existingDoctorRows.map((row) => row.doctorId);
+
+    if (scopedDoctorId) {
+      await this.assertHolidayOwner(clinicId, holidayId, scopedDoctorId);
+      this.holidayDoctorScope(input.doctor_ids, scopedDoctorId);
+    }
 
     const nextDoctorIds =
       input.doctor_ids !== undefined ? normalizeDoctorIds(input.doctor_ids) : existingDoctorIds;
@@ -912,39 +1036,55 @@ export class ClinicClinicalService {
       }
     }
 
-    return this.slotReconciliation.save(clinicId, {}, async (repos) => {
-      if (shouldPreview) {
-        const current = await this.scheduleChangeImpact.previewHolidayDate(
-          clinicId,
-          nextHolidayDate,
-          nextDoctorIds,
-          repos,
-        );
-        if (current.blocked)
-          throw new AppError(
-            'CONFLICTING_APPOINTMENTS',
-            'Holiday conflicts with active appointments.',
-            { conflicts: current.conflicts },
+    return this.slotReconciliation.save(
+      clinicId,
+      scopedDoctorId ? { doctorId: scopedDoctorId } : {},
+      async (repos) => {
+        // An administrator can reassign a holiday while a doctor is editing it.
+        // Recheck its scope under the same clinic lock used by all schedule saves.
+        if (scopedDoctorId) {
+          await this.assertHolidayOwner(clinicId, holidayId, scopedDoctorId, repos);
+        }
+        if (shouldPreview) {
+          const current = await this.scheduleChangeImpact.previewHolidayDate(
+            clinicId,
+            nextHolidayDate,
+            nextDoctorIds,
+            repos,
           );
-      }
-      const [row] = await repos.clinicalSetup.patchHoliday(clinicId, holidayId, {
-        ...(input.holiday_date !== undefined ? { holidayDate: input.holiday_date } : {}),
-        ...(input.is_full_day !== undefined ? { isFullDay: input.is_full_day } : {}),
-        ...(input.start_time !== undefined ? { startTime: input.start_time } : {}),
-        ...(input.end_time !== undefined ? { endTime: input.end_time } : {}),
-        ...(input.reason !== undefined ? { reason: input.reason } : {}),
-        ...(input.active !== undefined ? { active: input.active } : {}),
-      });
-      if (!row) {
-        throw new AppError('NOT_FOUND', 'Holiday not found.');
-      }
+          if (current.blocked)
+            throw new AppError(
+              'CONFLICTING_APPOINTMENTS',
+              'Holiday conflicts with active appointments.',
+              { conflicts: current.conflicts },
+            );
+        }
+        const [row] = await repos.clinicalSetup.patchHoliday(clinicId, holidayId, {
+          ...(input.holiday_date !== undefined ? { holidayDate: input.holiday_date } : {}),
+          ...(input.is_full_day !== undefined ? { isFullDay: input.is_full_day } : {}),
+          ...(input.start_time !== undefined ? { startTime: input.start_time } : {}),
+          ...(input.end_time !== undefined ? { endTime: input.end_time } : {}),
+          ...(input.reason !== undefined ? { reason: input.reason } : {}),
+          ...(input.active !== undefined ? { active: input.active } : {}),
+        });
+        if (!row) {
+          throw new AppError('NOT_FOUND', 'Holiday not found.');
+        }
 
-      if (input.doctor_ids !== undefined) {
-        await repos.clinicalSetup.replaceHolidayDoctors(clinicId, holidayId, nextDoctorIds);
-      }
+        if (input.doctor_ids !== undefined) {
+          await repos.clinicalSetup.replaceHolidayDoctors(clinicId, holidayId, nextDoctorIds);
+        }
 
-      return mapHolidayRow(row, nextDoctorIds);
-    });
+        if (activityActor) {
+          await recordPortalMutationActivity(repos, clinicId, activityActor, {
+            action: row.active ? 'holiday_updated' : 'holiday_removed', targetType: 'holiday', targetId: row.id,
+            summary: `${row.active ? 'Updated' : 'Removed'} a holiday on ${row.holidayDate}${row.active ? row.isFullDay ? ' (all day)' : ` (${row.startTime?.slice(0, 5)}–${row.endTime?.slice(0, 5)})` : ''}.`,
+          });
+        }
+
+        return mapHolidayRow(row, nextDoctorIds);
+      },
+    );
   }
 
   async listDoctorSchedules(clinicId: string, doctorId?: string) {
@@ -956,9 +1096,25 @@ export class ClinicClinicalService {
     clinicId: string,
     doctorId: string,
     input: ReplaceDoctorSchedulesInput,
+    activityActor?: DoctorActivityActor,
   ) {
+    if (activityActor && activityActor.role !== 'clinic_admin' && activityActor.doctorId !== doctorId) {
+      throw new AppError('FORBIDDEN', 'Doctors may only change their own schedule.');
+    }
     const parsed = replaceDoctorSchedulesSchema.safeParse(input);
     if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
+    const mappingIds = input.windows.flatMap((window) =>
+      window.doctor_service_id ? [window.doctor_service_id] : [],
+    );
+    if (mappingIds.length > 0) {
+      const mappings = await this.repos.clinicalSetup.listDoctorServiceMappings(clinicId);
+      const ownMappingIds = new Set(
+        mappings.filter((mapping) => mapping.doctorId === doctorId).map((mapping) => mapping.id),
+      );
+      if (mappingIds.some((mappingId) => !ownMappingIds.has(mappingId))) {
+        throw new AppError('FORBIDDEN', 'Schedule services must belong to the selected doctor.');
+      }
+    }
     const preview = await this.scheduleChangeImpact.previewDoctorSchedulesReplace(
       clinicId,
       doctorId,
@@ -987,7 +1143,7 @@ export class ClinicClinicalService {
           'Doctor working hours conflict with current clinic hours or appointments.',
           { conflicts: current.conflicts },
         );
-      return repos.clinicalSetup.replaceDoctorSchedules(
+      const updated = await repos.clinicalSetup.replaceDoctorSchedules(
         clinicId,
         doctorId,
         input.windows.map((window) => ({
@@ -1000,6 +1156,17 @@ export class ClinicClinicalService {
           active: window.active ?? true,
         })),
       );
+      if (activityActor) {
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const windows = updated.filter((row) => row.active).map((row) =>
+          `${days[row.dayOfWeek]} ${row.startTime.slice(0, 5)}–${row.endTime.slice(0, 5)}${row.effectiveFrom ? ` from ${row.effectiveFrom}` : ''}${row.effectiveTo ? ` until ${row.effectiveTo}` : ''}`,
+        );
+        await recordPortalMutationActivity(repos, clinicId, activityActor, {
+          action: 'doctor_schedule_updated', targetType: 'doctor_schedule', targetId: doctorId,
+          summary: `Updated working hours${windows.length ? `: ${windows.join(', ')}` : '; no active time windows'}.`.slice(0, 1000),
+        });
+      }
+      return updated;
     });
     return rows.map(mapScheduleRow);
   }
@@ -1095,18 +1262,30 @@ export class ClinicClinicalService {
 
   async listCallbackRequests(clinicId: string, status?: string) {
     const rows = await this.repos.clinicalSetup.listCallbackRequests(clinicId, status);
-    return rows.map((row) => ({
-      id: row.id,
-      clinic_id: row.clinicId,
-      patient_name: row.patientName,
-      patient_phone: row.patientPhone,
-      reason: row.reason,
-      status: row.status,
-      source_session_id: row.sourceSessionId,
-      source_call_id: row.sourceCallId,
-      created_at: row.createdAt.toISOString(),
-      updated_at: row.updatedAt.toISOString(),
-    }));
+    return rows.map(mapCallbackRequestRow);
+  }
+
+  async completeCallbackRequest(clinicId: string, callbackRequestId: string) {
+    const [completed] = await this.repos.appointmentLifecycle.completePendingCallbackRequest(
+      clinicId,
+      callbackRequestId,
+    );
+    if (completed) {
+      return mapCallbackRequestRow(completed);
+    }
+
+    const [existing] = await this.repos.appointmentLifecycle.findCallbackRequestById(
+      clinicId,
+      callbackRequestId,
+    );
+    if (!existing) {
+      throw new AppError('NOT_FOUND', 'Callback request not found.');
+    }
+    if (existing.status !== 'completed') {
+      throw new AppError('CONFLICT', 'Only pending callback requests can be completed.');
+    }
+
+    return mapCallbackRequestRow(existing);
   }
 
   async getCall(clinicId: string, callId: string) {
@@ -1152,20 +1331,7 @@ export class ClinicClinicalService {
 
   async listPlatformNotifications() {
     const rows = await this.repos.clinicalSetup.listNotificationEvents();
-    return rows.map((row) => ({
-      id: row.id,
-      clinic_id: row.clinicId,
-      event_type: row.eventType,
-      channel: row.channel,
-      status: row.status,
-      recipient_phone: row.recipientPhone,
-      recipient_email: row.recipientEmail,
-      scheduled_at: row.scheduledAt?.toISOString() ?? row.createdAt.toISOString(),
-      sent_at: row.sentAt?.toISOString() ?? null,
-      attempt_count: row.attemptCount,
-      last_error: row.lastError,
-      created_at: row.createdAt.toISOString(),
-    }));
+    return rows.map(platformNotificationView);
   }
 
   async listJobHealth() {

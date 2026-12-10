@@ -5,6 +5,7 @@ import {
   appointmentSlots,
   clinicHours,
   clinicServices,
+  clinicSettings,
   createRepositories,
   DatabaseService,
   doctorSchedules,
@@ -25,11 +26,27 @@ import {
 
 import { DATABASE_CONNECTION } from '../database/database.module';
 import type { DatabaseConnection } from '@vaidya/db';
+import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
 
 export type AgentReadinessResult = {
   ready: boolean;
   missing: string[];
 };
+
+type OnboardingChecklist = Awaited<
+  ReturnType<Repositories['clinics']['findOnboardingChecklist']>
+>[number];
+
+function completedClinicSetupOnce(checklist: OnboardingChecklist | undefined): boolean {
+  return Boolean(
+    checklist?.clinicHoursDone &&
+    checklist.doctorsDone &&
+    checklist.servicesDone &&
+    checklist.doctorServiceMappingDone &&
+    checklist.doctorSchedulesDone &&
+    checklist.bookingRulesDone,
+  );
+}
 
 @Injectable()
 export class ClinicSettingsService {
@@ -38,6 +55,8 @@ export class ClinicSettingsService {
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
+    @Inject(ClinicAgentDeploymentService)
+    private readonly agentDeployment: ClinicAgentDeploymentService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -58,6 +77,34 @@ export class ClinicSettingsService {
       throw new AppError('NOT_FOUND', 'Clinic not found.', { clinic_id: clinicId });
     }
     return profile;
+  }
+
+  async getSetupGuide(clinicId: string) {
+    await this.dbService.findClinicById(clinicId);
+    const [checklist] = await this.repos.clinics.findOnboardingChecklist(clinicId);
+    return { completedOnce: completedClinicSetupOnce(checklist) };
+  }
+
+  async completeSetupGuide(clinicId: string, actorUserId: string) {
+    await this.dbService.findClinicById(clinicId);
+    const result = await this.repos.clinics.completeClinicSetupGuide(clinicId);
+    if (!result.checklist || !completedClinicSetupOnce(result.checklist)) {
+      throw new AppError('INTERNAL_ERROR', 'Failed to save clinic setup completion.');
+    }
+    if (result.completedNow) {
+      await this.dbService.insertAuditLog({
+        clinicId,
+        actorUserId,
+        actorType: 'clinic_admin',
+        eventType: 'clinic.setup_guide.completed',
+        entityType: 'clinic_onboarding_checklist',
+        entityId: clinicId,
+        oldValues: { completed_once: false },
+        newValues: { completed_once: true },
+        source: 'clinic_setup',
+      });
+    }
+    return { completedOnce: true };
   }
 
   async patchClinicProfile(clinicId: string, patch: ClinicProfilePatchInput, actorUserId: string) {
@@ -128,11 +175,6 @@ export class ClinicSettingsService {
 
   async assessAgentReadiness(clinicId: string): Promise<AgentReadinessResult> {
     const missing: string[] = [];
-    const [settings] = await this.repos.clinics.findClinicSettings(clinicId);
-    if (!settings?.fallbackPhone) {
-      missing.push('fallback_phone');
-    }
-
     const db = this.dbService.database;
     const activeDoctors = await db
       .select({ id: doctors.id })
@@ -237,7 +279,7 @@ export class ClinicSettingsService {
       throw new AppError('NOT_FOUND', 'Clinic settings not found.', { clinic_id: clinicId });
     }
 
-    const [updated] = await this.repos.clinics.updateClinicSettings(clinicId, {
+    const updates = {
       ...(patch.agent_enabled !== undefined ? { agentEnabled: patch.agent_enabled } : {}),
       ...(patch.answering_mode !== undefined ? { answeringMode: patch.answering_mode } : {}),
       ...(patch.fallback_phone !== undefined ? { fallbackPhone: patch.fallback_phone } : {}),
@@ -269,24 +311,16 @@ export class ClinicSettingsService {
         ? { allowPatientAutoCancel: patch.allow_patient_auto_cancel }
         : {}),
       updatedByUserId: actorUserId,
-    });
+    } satisfies Partial<typeof clinicSettings.$inferInsert>;
+
+    if (patch.agent_enabled !== undefined) {
+      return this.agentDeployment.apply(clinicId, patch.agent_enabled, updates, actorUserId);
+    }
+
+    const [updated] = await this.repos.clinics.updateClinicSettings(clinicId, updates);
 
     if (!updated) {
       throw new AppError('INTERNAL_ERROR', 'Failed to update clinic settings.');
-    }
-
-    if (patch.agent_enabled !== undefined && patch.agent_enabled !== current.agentEnabled) {
-      await this.dbService.insertAuditLog({
-        clinicId,
-        actorUserId,
-        actorType: 'clinic_admin',
-        eventType: patch.agent_enabled ? 'clinic.agent.enabled' : 'clinic.agent.disabled',
-        entityType: 'clinic_settings',
-        entityId: clinicId,
-        oldValues: { agent_enabled: current.agentEnabled },
-        newValues: { agent_enabled: patch.agent_enabled },
-        source: 'clinic_settings',
-      });
     }
 
     return updated;

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
+import { WorkspaceEmptyState } from '@/components/clinic/WorkspaceEmptyState';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ManualQAForm } from '@/components/pages/knowledge-base/ManualQAForm';
 import { ReviewQueue } from '@/components/pages/knowledge-base/ReviewQueue';
@@ -9,6 +11,7 @@ import { ApprovedQA } from '@/components/pages/knowledge-base/ApprovedQA';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { KNOWLEDGE_CATEGORIES } from '@/components/pages/knowledge-base/knowledge-categories';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
 import { ApiRequestError } from '@/lib/api/client';
 import {
   bulkApproveKnowledgeEntriesInChunks,
@@ -88,6 +91,9 @@ export function KnowledgeBasePageContent() {
   const [isManualFormOpen, setIsManualFormOpen] = useState(false);
   const [pendingEntries, setPendingEntries] = useState<KnowledgeEntry[]>([]);
   const [approvedEntries, setApprovedEntries] = useState<KnowledgeEntry[]>([]);
+  const [loadedEntries, setLoadedEntries] = useState<{ clinicId: string; count: number } | null>(
+    null,
+  );
   const [embeddingStatus, setEmbeddingStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionWarning, setActionWarning] = useState<string | null>(null);
@@ -100,6 +106,22 @@ export function KnowledgeBasePageContent() {
   const mountedRef = useRef(false);
   const loadContextRef = useRef({ clinicId, isAdmin });
   loadContextRef.current = { clinicId, isAdmin };
+  const isKnowledgeEmpty = Boolean(
+    isAdmin &&
+    clinicId &&
+    !loading &&
+    !error &&
+    loadedEntries?.clinicId === clinicId &&
+    loadedEntries.count === 0,
+  );
+  const clinicSetup = useClinicSetupStatus(isKnowledgeEmpty);
+  const awaitingSetup =
+    isKnowledgeEmpty &&
+    !clinicSetup.data &&
+    (clinicSetup.status === 'loading' || clinicSetup.status === 'idle');
+  const awaitingKnowledgeContext = Boolean(
+    clinicId && !error && loadedEntries?.clinicId !== clinicId,
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -152,6 +174,7 @@ export function KnowledgeBasePageContent() {
           setError(null);
           setPendingEntries([]);
           setApprovedEntries([]);
+          setLoadedEntries(null);
           setEmbeddingStatus(null);
           setLoading(false);
           activeLoadControllerRef.current = null;
@@ -171,6 +194,7 @@ export function KnowledgeBasePageContent() {
           return;
         }
         const mapped = entries.map(mapEntry);
+        setLoadedEntries({ clinicId, count: entries.length });
         setPendingEntries(mapped.filter(isAnsweredReviewEntry));
         setApprovedEntries(mapped.filter(isApprovedEntry));
         setLoading(false);
@@ -179,8 +203,8 @@ export function KnowledgeBasePageContent() {
           const status = await fetchKnowledgeEmbeddingStatus(controller.signal);
           if (isCurrentLoad()) {
             setEmbeddingStatus(
-              status
-                ? `${status.generated_count}/${status.approved_total} embeddings generated`
+              status && status.approved_total > 0
+                ? `${status.generated_count} of ${status.approved_total} approved answers are ready for your voice assistant.`
                 : null,
             );
           }
@@ -276,12 +300,29 @@ export function KnowledgeBasePageContent() {
     [],
   );
 
+  // Keep this keyed editor mounted across setup checks so a retry cannot
+  // discard an answer draft that is already open.
+  const manualKnowledgeForm = (
+    <ManualQAForm
+      key={`manual-knowledge-form:${clinicId ?? 'none'}`}
+      isOpen={isManualFormOpen && loadedEntries?.clinicId === clinicId}
+      onClose={() => setIsManualFormOpen(false)}
+      categories={KNOWLEDGE_CATEGORIES}
+      onSaved={() => {
+        const targetClinicId = clinicId;
+        if (isActiveKnowledgeContext(targetClinicId)) {
+          void loadEntries(false);
+        }
+      }}
+    />
+  );
+
   if (!isAdmin) {
     return (
       <>
         <PageHeader
           title="Knowledge base"
-          description="Approved clinic Q&A that trains Vaidhyaa's answers."
+          description="Review and approve the clinic answers your voice assistant can share."
         />
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-sm text-slate-500">Access denied. Knowledge base is admin-only.</p>
@@ -290,14 +331,18 @@ export function KnowledgeBasePageContent() {
     );
   }
 
-  if (loading) {
+  if (loading || awaitingSetup || awaitingKnowledgeContext) {
     return (
       <>
         <PageHeader
           title="Knowledge base"
-          description="Approved Q&A from the clinic knowledge API."
+          description="Review and approve the clinic answers your voice assistant can share."
         />
-        <LoadingState title="Loading knowledge base" description="Fetching entries from the API." />
+        <LoadingState
+          title="Loading knowledge base"
+          description="Getting your clinic answers ready."
+        />
+        {manualKnowledgeForm}
       </>
     );
   }
@@ -307,7 +352,7 @@ export function KnowledgeBasePageContent() {
       <>
         <PageHeader
           title="Knowledge base"
-          description="Approved Q&A from the clinic knowledge API."
+          description="Review and approve the clinic answers your voice assistant can share."
         />
         <ErrorState title="Could not load knowledge base" description={error}>
           <button
@@ -540,12 +585,11 @@ export function KnowledgeBasePageContent() {
     <>
       <PageHeader
         title="Knowledge base"
-        description={
-          embeddingStatus
-            ? `Approved Q&A from API. Embeddings: ${embeddingStatus}.`
-            : 'Approved Q&A loaded from the API.'
-        }
+        description="Review and approve the clinic answers your voice assistant can share."
       />
+      {!isKnowledgeEmpty && embeddingStatus ? (
+        <p className="mb-4 text-sm text-slate-500">{embeddingStatus}</p>
+      ) : null}
 
       <div className="mb-4 flex justify-end">
         <button
@@ -574,34 +618,62 @@ export function KnowledgeBasePageContent() {
         </div>
       )}
 
-      <div className="portal-card-grid gap-4">
-        <ReviewQueue
-          entries={pendingEntries}
-          categories={KNOWLEDGE_CATEGORIES}
-          onApprove={(id) => void handleApprove(id)}
-          onBulkApprove={handleBulkApprove}
-          onEdit={handleEdit}
-          onDisable={(id) => void handleDisable(id)}
-        />
-        <ApprovedQA
-          entries={approvedEntries}
-          categories={KNOWLEDGE_CATEGORIES}
-          onEdit={handleEdit}
-          onDisable={(id) => void handleDisable(id)}
-        />
-      </div>
+      {isKnowledgeEmpty && clinicSetup.status === 'error' ? (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <p role="alert">We couldn’t check your clinic setup.</p>
+          <button
+            type="button"
+            onClick={clinicSetup.refresh}
+            className="mt-2 font-bold underline underline-offset-4"
+          >
+            Retry setup check
+          </button>
+        </div>
+      ) : null}
 
-      <ManualQAForm
-        isOpen={isManualFormOpen}
-        onClose={() => setIsManualFormOpen(false)}
-        categories={KNOWLEDGE_CATEGORIES}
-        onSaved={() => {
-          const targetClinicId = clinicId;
-          if (isActiveKnowledgeContext(targetClinicId)) {
-            void loadEntries(false);
-          }
-        }}
-      />
+      {isKnowledgeEmpty ? (
+        clinicSetup.data && !clinicSetup.data.guidanceComplete ? (
+          <ClinicGettingStarted
+            data={clinicSetup.data}
+            title="Set up your clinic, then add its answers"
+            description="Add your doctors and working hours so your voice assistant has the right booking information. You can also use Manage Knowledge Q&A to answer common clinic questions."
+          />
+        ) : (
+          <WorkspaceEmptyState
+            icon="book"
+            title="Give your voice assistant clinic answers"
+            description="Add answers about visits, facilities, payments, and other common questions. Review and approve them before your voice assistant shares them with callers."
+            features={['Starter questions', 'Clinic-specific answers', 'Review before sharing']}
+          >
+            <button
+              type="button"
+              onClick={() => setIsManualFormOpen(true)}
+              className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
+            >
+              Add your first answers
+            </button>
+          </WorkspaceEmptyState>
+        )
+      ) : (
+        <div className="portal-card-grid gap-4">
+          <ReviewQueue
+            entries={pendingEntries}
+            categories={KNOWLEDGE_CATEGORIES}
+            onApprove={(id) => void handleApprove(id)}
+            onBulkApprove={handleBulkApprove}
+            onEdit={handleEdit}
+            onDisable={(id) => void handleDisable(id)}
+          />
+          <ApprovedQA
+            entries={approvedEntries}
+            categories={KNOWLEDGE_CATEGORIES}
+            onEdit={handleEdit}
+            onDisable={(id) => void handleDisable(id)}
+          />
+        </div>
+      )}
+
+      {manualKnowledgeForm}
     </>
   );
 }

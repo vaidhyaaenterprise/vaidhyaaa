@@ -3,6 +3,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GET, POST } from './route';
 
+const { webLogger, logContext } = vi.hoisted(() => ({
+  webLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  logContext: vi.fn((_attributes: Record<string, unknown>, run: () => unknown) => run()),
+}));
+vi.mock('@/lib/observability/server-logger', () => ({
+  webLogger,
+  withLogContext: logContext,
+  flushAllLogs: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('next/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/server')>()),
   after: vi.fn(),
@@ -10,6 +20,8 @@ vi.mock('next/server', async (importOriginal) => ({
 
 describe('API proxy route', () => {
   afterEach(() => {
+    Object.values(webLogger).forEach((log) => log.mockClear());
+    logContext.mockClear();
     vi.mocked(after).mockClear();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -41,6 +53,15 @@ describe('API proxy route', () => {
     expect(String(url)).toBe('https://api.example.test/v1/auth/login');
     expect(init).toMatchObject({ method: 'POST', cache: 'no-store', redirect: 'manual' });
     expect(response.status).toBe(200);
+    expect(logContext).toHaveBeenCalledWith(
+      { request_id: 'req_client', endpoint: '/api/backend/v1/auth/login', method: 'POST' },
+      expect.any(Function),
+    );
+    expect(webLogger.info).toHaveBeenCalledWith(
+      'API proxy response completed',
+      expect.objectContaining({ status_code: 200, execution_time: expect.any(Number) }),
+    );
+    expect(JSON.stringify(webLogger.info.mock.calls)).not.toContain('secret');
     expect(response.headers.get('cache-control')).toBe('no-store, private');
     await expect(response.json()).resolves.toMatchObject({ data: { ok: true } });
   });
@@ -75,7 +96,6 @@ describe('API proxy route', () => {
 
   it('runs a retried slot update after returning the response and logs terminal failures', async () => {
     vi.stubEnv('API_BASE_URL', 'https://api.example.test');
-    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ data: { state: 'updating' } }))
@@ -96,9 +116,9 @@ describe('API proxy route', () => {
     const callback = vi.mocked(after).mock.calls.at(-1)?.[0] as () => Promise<void>;
     await callback();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenCalledWith(
+    expect(webLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('failed'),
-      expect.objectContaining({ clinicId: 'clinic-1', failed: 1 }),
+      expect.objectContaining({ event: 'background_job_failure', failed: 1 }),
     );
   });
 

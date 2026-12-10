@@ -13,8 +13,8 @@ export async function loginWithUsernamePassword(
   password: string,
   role: ClinicRole,
 ) {
-  // Login is safe to repeat: the endpoint only verifies credentials, updates
-  // the last-login timestamp and returns a stateless access token. A single
+  // Login retries reuse the request ID, which deduplicates sign-in activity
+  // while credentials are checked and a stateless token is returned. A single
   // bounded retry prevents a transient serverless cold start or connection
   // pool hand-off from surfacing as a failed sign-in.
   return apiPost<UsernamePasswordLoginResult>(
