@@ -5,19 +5,20 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        page: '#f6f8fb',
-        sidebar: '#0b1220',
+        page: '#f4f6fa',
+        sidebar: '#0a1220',
         brand: {
-          50: '#f0fdfa',
-          100: '#ccfbf1',
-          200: '#99f6e4',
-          300: '#5eead4',
-          400: '#2dd4bf',
-          500: '#14b8a6',
-          600: '#0f766e',
-          700: '#115e59',
-          800: '#0f4f4a',
-          900: '#134e4a',
+          50: '#eff6ff',
+          100: '#dbeafe',
+          200: '#bfdbfe',
+          300: '#93c5fd',
+          400: '#60a5fa',
+          500: '#3b82f6',
+          600: '#2563eb',
+          700: '#2463eb',
+          800: '#1d4ed8',
+          900: '#1e40af',
+          950: '#172554',
         },
       },
       boxShadow: {
@@ -25,7 +26,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: [
-          'Inter',
+          'var(--font-inter)',
           'ui-sans-serif',
           'system-ui',
           '-apple-system',
@@ -35,7 +36,7 @@ const config: Config = {
           'Arial',
           'sans-serif',
         ],
-        display: ['Georgia', 'serif'],
+        display: ['var(--font-figtree)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
       },
     },
   },

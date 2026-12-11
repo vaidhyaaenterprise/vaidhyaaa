@@ -771,7 +771,7 @@ export function AppointmentsPageContent() {
         type="button"
         onClick={() => void handleOpenManualAppointment()}
         disabled={manualReferenceStatus === 'loading'}
-        className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"
+        className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-wait disabled:opacity-60"
       >
         {manualReferenceStatus === 'loading' ? 'Loading booking options…' : 'New appointment'}
       </button>
@@ -821,7 +821,7 @@ export function AppointmentsPageContent() {
                 includeSettings: isAdmin,
               })
             }
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>

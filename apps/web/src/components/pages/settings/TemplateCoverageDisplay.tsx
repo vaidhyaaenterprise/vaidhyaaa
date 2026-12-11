@@ -90,7 +90,7 @@ export function TemplateCoverageDisplay() {
               {missingCount > 0 ? (
                 <span className="font-bold text-red-600">{missingCount} missing</span>
               ) : (
-                <span className="font-bold text-teal-600">All complete</span>
+                <span className="font-bold text-brand-600">All complete</span>
               )}
             </span>
           </div>
@@ -103,7 +103,7 @@ export function TemplateCoverageDisplay() {
             onClick={() => setFilter('all')}
             className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
               filter === 'all'
-                ? 'bg-teal-700 text-white'
+                ? 'bg-brand-700 text-white'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -142,7 +142,7 @@ export function TemplateCoverageDisplay() {
                   </td>
                   <td className="px-4 py-2.5 text-center">
                     {tpl.taTanglishExists ? (
-                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-xs font-bold">
+                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-100 text-brand-700 text-xs font-bold">
                         ✓
                       </span>
                     ) : (
@@ -153,7 +153,7 @@ export function TemplateCoverageDisplay() {
                   </td>
                   <td className="px-4 py-2.5 text-center">
                     {tpl.englishExists ? (
-                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-xs font-bold">
+                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-100 text-brand-700 text-xs font-bold">
                         ✓
                       </span>
                     ) : (
@@ -164,7 +164,7 @@ export function TemplateCoverageDisplay() {
                   </td>
                   <td className="px-4 py-2.5 text-center">
                     {hasAll ? (
-                      <span className="inline-flex rounded-full bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-700">
+                      <span className="inline-flex rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">
                         Complete
                       </span>
                     ) : (

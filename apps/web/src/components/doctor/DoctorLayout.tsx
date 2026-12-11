@@ -12,6 +12,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { VaidhyaaMark } from '@/components/brand/VaidhyaaMark';
 import { ClinicSwitcher } from '@/components/layout/ClinicSwitcher';
 import {
   fetchDoctors,
@@ -177,11 +178,11 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
     >
       <div className="grid min-h-screen w-full max-w-full lg:grid-cols-[272px_minmax(0,1fr)]">
         {/* Sidebar */}
-        <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto lg:bg-[#0b1220] lg:px-[22px] lg:py-[22px] lg:text-slate-200">
+        <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto lg:bg-sidebar lg:px-[22px] lg:py-[22px] lg:text-slate-200">
           {/* Brand */}
           <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-[46px] w-[46px] items-center justify-center rounded-2xl bg-gradient-to-br from-teal-400 to-blue-600 text-[22px] font-black text-white">
-              V
+            <div className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-2xl bg-white">
+              <VaidhyaaMark className="w-7 brightness-[1.06]" />
             </div>
             <div>
               <p className="text-xl font-extrabold text-white">Vaidhyaa</p>
@@ -192,7 +193,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
           {/* Doctor Card */}
           <div className="mb-[18px] rounded-[18px] border border-white/[0.09] bg-white/[0.06] p-[14px]">
             <div className="mb-2 flex items-center gap-[10px]">
-              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-700 to-blue-600 text-[15px] font-extrabold text-white">
+              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-700 to-blue-600 text-[15px] font-extrabold text-white">
                 {(doctorName ?? 'Doctor')
                   .split(' ')
                   .map((n) => n[0])
@@ -210,7 +211,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
                       : 'Loading doctor details…')}
                 </p>
                 <p
-                  className={`mt-1 break-words text-[11px] font-semibold leading-4 ${serviceNames.length ? 'text-teal-300' : 'text-slate-500'}`}
+                  className={`mt-1 break-words text-[11px] font-semibold leading-4 ${serviceNames.length ? 'text-brand-300' : 'text-slate-500'}`}
                   title={serviceText || undefined}
                 >
                   {serviceLabel}: {serviceDisplay}
@@ -230,13 +231,13 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
                 key={section.id}
                 href={section.href}
                 aria-current={activeSection === section.id ? 'page' : undefined}
-                className={`flex w-full items-center justify-between rounded-[14px] px-[13px] py-[11px] text-left text-sm font-bold transition-colors ${activeSection === section.id ? 'bg-white text-slate-900' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
+                className="portal-nav-link flex w-full items-center justify-between rounded-[14px] px-[13px] py-[11px] text-left text-sm font-bold text-slate-300 transition-colors hover:bg-[#14213a] hover:text-white"
               >
                 <span className="flex items-center gap-[9px]">
                   <span aria-hidden="true">{section.icon}</span> {section.label}
                 </span>
                 {section.id === 'today' ? (
-                  <span className="rounded-full bg-teal-700 px-2 py-0.5 text-xs font-extrabold text-white">
+                  <span className="rounded-full bg-brand-700 px-2 py-0.5 text-xs font-extrabold text-white">
                     {patientCount}
                   </span>
                 ) : null}
@@ -259,11 +260,11 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
         {/* Main content */}
         <main className="portal-main min-w-0 overflow-y-auto px-4 py-5 pb-14 sm:px-6 sm:py-7 sm:pb-16 lg:px-8">
           <div className="mb-5 lg:hidden">
-            <div className="mb-3 rounded-2xl bg-[#0b1220] p-4">
+            <div className="mb-3 rounded-2xl bg-sidebar p-4">
               <p className="font-bold text-white">{formatDoctorName(doctorName)}</p>
               {qualification ? <p className="text-xs text-slate-400">{qualification}</p> : null}
               <p
-                className={`mb-3 mt-1 break-words text-xs font-semibold ${serviceNames.length ? 'text-teal-300' : 'text-slate-500'}`}
+                className={`mb-3 mt-1 break-words text-xs font-semibold ${serviceNames.length ? 'text-brand-300' : 'text-slate-500'}`}
                 title={serviceText || undefined}
               >
                 {serviceLabel}: {serviceDisplay}
@@ -276,7 +277,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
                   key={section.id}
                   href={section.href}
                   aria-current={activeSection === section.id ? 'page' : undefined}
-                  className={`rounded-xl px-3 py-2 text-sm font-bold ${activeSection === section.id ? 'bg-teal-700 text-white' : 'border bg-white text-slate-700'}`}
+                  className={`rounded-xl px-3 py-2 text-sm font-bold ${activeSection === section.id ? 'bg-brand-700 text-white' : 'border bg-white text-slate-700'}`}
                 >
                   {section.label}
                 </Link>

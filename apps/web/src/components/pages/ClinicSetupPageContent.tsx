@@ -251,7 +251,7 @@ export function ClinicSetupPageContent() {
             aria-label={STEPS[activeStep].title}
           >
             <div className="mb-3 rounded-2xl bg-slate-100 px-4 py-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-teal-700">
+              <p className="text-xs font-bold uppercase tracking-wide text-brand-700">
                 Step {STEP_IDS.indexOf(activeStep) + 1} of 4
               </p>
               <h2 className="mt-1 text-lg font-bold text-slate-900">{STEPS[activeStep].title}</h2>
@@ -267,7 +267,7 @@ export function ClinicSetupPageContent() {
                 <button
                   type="button"
                   onClick={() => selectStep(prerequisite)}
-                  className="mt-3 rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800"
+                  className="mt-3 rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800"
                 >
                   {prerequisite === 'doctors'
                     ? 'Add doctors and services first'

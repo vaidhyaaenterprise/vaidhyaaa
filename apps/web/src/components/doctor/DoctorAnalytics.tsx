@@ -22,15 +22,21 @@ type TrendSeries = ReadonlyArray<{
   label: string;
   color: string;
 }>;
+const TREND_COLORS = {
+  confirmed: '#172e61',
+  visited: '#4338ca',
+  newPatients: '#2463eb',
+  followUps: '#647b9e',
+};
 const CONFIRMED_TREND_SERIES: TrendSeries = [
-  { key: 'total', label: 'Total', color: '#0f766e' },
-  { key: 'new_patients', label: 'New', color: '#2563eb' },
-  { key: 'follow_ups', label: 'Follow-up', color: '#d97706' },
+  { key: 'total', label: 'Total', color: TREND_COLORS.confirmed },
+  { key: 'new_patients', label: 'New', color: TREND_COLORS.newPatients },
+  { key: 'follow_ups', label: 'Follow-up', color: TREND_COLORS.followUps },
 ] as const;
 const VISITED_TREND_SERIES: TrendSeries = [
-  { key: 'total', label: 'Total', color: '#7c3aed' },
-  { key: 'new_patients', label: 'New', color: '#0284c7' },
-  { key: 'follow_ups', label: 'Follow-up', color: '#db2777' },
+  { key: 'total', label: 'Total', color: TREND_COLORS.visited },
+  { key: 'new_patients', label: 'New', color: TREND_COLORS.newPatients },
+  { key: 'follow_ups', label: 'Follow-up', color: TREND_COLORS.followUps },
 ] as const;
 
 export function DoctorAnalytics() {
@@ -102,7 +108,7 @@ export function DoctorAnalytics() {
             <button
               type="button"
               onClick={() => setReloadKey((value) => value + 1)}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800"
+              className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800"
             >
               Retry
             </button>
@@ -148,7 +154,7 @@ export function AnalyticsDashboard({
   const visited = analytics.stats.visited_this_month;
   const notVisited = Math.max(totalThisMonth - visited, 0);
   const completionSegments: [string, number, string][] = [
-    ['Visited', visited, '#7c3aed'],
+    ['Visited', visited, TREND_COLORS.visited],
     ['Not visited', notVisited, '#cbd5e1'],
   ];
   const customRange = scope === 'custom-range';
@@ -182,7 +188,6 @@ export function AnalyticsDashboard({
           description="All confirmed appointments by scheduled date, including those later visited or marked no-show."
           trends={analytics.trends.confirmed}
           series={CONFIRMED_TREND_SERIES}
-          accentClass="border-t-teal-600"
         />
         <TrendCard
           chartId={`${chartIdPrefix}visited-trend-chart`}
@@ -191,7 +196,6 @@ export function AnalyticsDashboard({
           description="Completed appointments marked as visited, grouped by their scheduled date."
           trends={analytics.trends.visited}
           series={VISITED_TREND_SERIES}
-          accentClass="border-t-violet-600"
         />
       </div>
 
@@ -327,7 +331,6 @@ function TrendCard({
   description,
   trends,
   series,
-  accentClass,
 }: {
   chartId: string;
   statusLabel: 'Confirmed' | 'Visited';
@@ -335,7 +338,6 @@ function TrendCard({
   description: string;
   trends: DoctorAnalyticsTrendGroups;
   series: TrendSeries;
-  accentClass: string;
 }) {
   const [groupBy, setGroupBy] = useState<GroupBy>('daily');
   const [chartType, setChartType] = useState<ChartType>('bar');
@@ -349,7 +351,8 @@ function TrendCard({
   const data = trends[groupBy];
   const hasData = data.some((point) => visibleSeries.some((item) => point[item.key] > 0));
   const statusSlug = statusLabel.toLowerCase();
-  const accentColor = visibleSeries[0]?.color ?? series[0]?.color ?? '#0f766e';
+  const totalColor = series[0]?.color ?? TREND_COLORS.confirmed;
+  const accentColor = visibleSeries[0]?.color ?? totalColor;
 
   function toggleSeries(key: TrendValueKey) {
     setVisibleSeriesKeys((current) => {
@@ -365,7 +368,8 @@ function TrendCard({
   return (
     <section
       data-testid={`${statusSlug}-trend-card`}
-      className={`rounded-[22px] border border-t-4 border-slate-200 bg-white p-5 shadow-sm ${accentClass}`}
+      className="rounded-[22px] border border-t-4 border-slate-200 bg-white p-5 shadow-sm"
+      style={{ borderTopColor: totalColor }}
     >
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -496,7 +500,7 @@ function FilterBox<T extends string>({
           onClick={() => onChange(opt)}
           className={`rounded-[10px] border px-[13px] py-[7px] text-[13px] font-bold transition-colors ${
             value === opt
-              ? 'border-teal-700 bg-teal-50 text-teal-700'
+              ? 'border-brand-700 bg-brand-50 text-brand-700'
               : 'border-transparent bg-white text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -740,7 +744,7 @@ function BarChart({
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const scale = trendScale(data, series);
-  const accentColor = series[0]?.color ?? '#0f766e';
+  const accentColor = series[0]?.color ?? TREND_COLORS.confirmed;
 
   useEffect(() => setActiveIndex(null), [data, series]);
 
@@ -805,7 +809,7 @@ function LineChart({
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const scale = trendScale(data, series);
-  const accentColor = series[0]?.color ?? '#0f766e';
+  const accentColor = series[0]?.color ?? TREND_COLORS.confirmed;
   const seriesPoints = series.map((item) => ({
     ...item,
     points: data.map((point, index) => {
@@ -927,11 +931,9 @@ function AgeDistribution({ data }: { data: Array<{ label: string; count: number 
               }}
               className="group relative flex h-full min-w-0 flex-1 appearance-none items-end justify-center border-0 bg-transparent px-1 focus-visible:outline-none"
             >
-              <span className="pointer-events-none absolute inset-y-0 left-1/2 border-l-2 border-amber-600 opacity-0 group-focus-visible:opacity-40" />
+              <span className="pointer-events-none absolute inset-y-0 left-1/2 border-l-2 border-brand-700 opacity-0 group-focus-visible:opacity-40" />
               <span
-                className={`pointer-events-none relative w-full max-w-[34px] rounded-t-[5px] ${
-                  index % 2 === 0 ? 'bg-amber-600' : 'bg-amber-400'
-                }`}
+                className="pointer-events-none relative w-full max-w-[34px] rounded-t-[5px] bg-brand-700"
                 style={{
                   height: count > 0 ? `${Math.max(3, (count / scale.max) * 100)}%` : '2px',
                   opacity: count > 0 ? 1 : 0.35,

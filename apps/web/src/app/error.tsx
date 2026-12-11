@@ -18,7 +18,7 @@ export default function ErrorPage({
       <button
         type="button"
         onClick={reset}
-        className="mt-6 rounded-xl bg-teal-700 px-5 py-3 font-semibold text-white"
+        className="mt-6 rounded-xl bg-brand-700 px-5 py-3 font-semibold text-white"
       >
         Try again
       </button>

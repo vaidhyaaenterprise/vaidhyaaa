@@ -61,6 +61,9 @@ async function mockApi(context: BrowserContext) {
           },
         };
       else if (path.endsWith('/appointments')) data = { appointments: [] };
+      else if (path.endsWith('/appointments/action-requests')) data = { action_requests: [] };
+      else if (path.endsWith('/callback-requests')) data = { callback_requests: [] };
+      else if (path.endsWith('/setup-guide')) data = { setup_guide: { completed_once: true } };
       else if (path.endsWith('/doctors'))
         data = {
           doctors: [
@@ -147,8 +150,9 @@ test('a manually opened clinic-admin deep link inherits the verified browser ses
       .every((request) => request.token === 'Bearer clinic_admin-token'),
   ).toBe(true);
   await deepLinkTab.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(deepLinkTab).toHaveURL(/\/login$/);
-  await expect(page).toHaveURL(/\/login\?next=%2F$/);
+  await expect(deepLinkTab).toHaveURL(/\/login(?:\?|$)/);
+  await expect(deepLinkTab.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /The patient calls/ })).toBeVisible();
   expect(await deepLinkTab.evaluate((key) => sessionStorage.getItem(key), TOKEN_KEY)).toBeNull();
   expect(await page.evaluate((key) => sessionStorage.getItem(key), TOKEN_KEY)).toBeNull();
 });

@@ -1,10 +1,26 @@
 import type { Metadata, Viewport } from 'next';
+import localFont from 'next/font/local';
 
 import { AuthProvider } from '@/components/auth/AuthProvider';
 import { ClinicProfileProvider } from '@/components/clinic/ClinicProfileProvider';
 import { BrowserErrorMonitor } from '@/components/observability/BrowserErrorMonitor';
 
 import './globals.css';
+
+const inter = localFont({
+  src: './fonts/inter.woff2',
+  variable: '--font-inter',
+  weight: '400 900',
+  display: 'swap',
+});
+
+const figtree = localFont({
+  src: './fonts/figtree.woff2',
+  variable: '--font-figtree',
+  weight: '400 800',
+  display: 'swap',
+  preload: false,
+});
 
 export const metadata: Metadata = {
   title: 'Vaidhyaa',
@@ -18,7 +34,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full">
+    <html lang="en" className={`h-full ${inter.variable} ${figtree.variable}`}>
       <body className="h-full font-sans">
         <BrowserErrorMonitor />
         <AuthProvider>

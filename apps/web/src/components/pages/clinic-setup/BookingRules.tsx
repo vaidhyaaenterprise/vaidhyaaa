@@ -497,7 +497,7 @@ export function BookingRules() {
           <button
             type="button"
             onClick={() => void loadRules()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -543,7 +543,7 @@ export function BookingRules() {
                 setConflictModal(null);
               }}
               disabled={isEditing}
-              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12 disabled:cursor-not-allowed disabled:bg-slate-100"
+              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12 disabled:cursor-not-allowed disabled:bg-slate-100"
             >
               {availableDoctors.map((doctor) => (
                 <option key={doctor.id} value={doctor.id}>
@@ -555,7 +555,7 @@ export function BookingRules() {
         )}
 
         {notice && (
-          <p role="status" className="mb-4 rounded-lg bg-teal-50 p-3 text-sm text-teal-800">
+          <p role="status" className="mb-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
             {notice}
           </p>
         )}
@@ -624,7 +624,7 @@ export function BookingRules() {
                   onValueChange={(value) => {
                     setTempRules({ ...tempRules, slotDurationMinutes: value });
                   }}
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                 />
                 <p className="mt-1 text-xs text-slate-500">Minimum 15 minutes.</p>
               </div>
@@ -643,7 +643,7 @@ export function BookingRules() {
                   onValueChange={(value) => {
                     setTempRules({ ...tempRules, capacityPerSlot: value });
                   }}
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                 />
               </div>
             </div>
@@ -652,7 +652,7 @@ export function BookingRules() {
               <button
                 onClick={() => void handleSave()}
                 disabled={saving}
-                className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>
@@ -706,7 +706,7 @@ export function BookingRules() {
               <button
                 onClick={() => void handleImplementFrom()}
                 disabled={applyingImplementFrom}
-                className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {applyingImplementFrom
                   ? 'Implementing...'

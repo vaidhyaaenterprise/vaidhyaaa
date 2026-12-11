@@ -17,8 +17,8 @@ export function WorkspaceEmptyState({
 }: WorkspaceEmptyStateProps) {
   return (
     <section className="overflow-hidden rounded-[22px] border border-slate-200 bg-white shadow-card">
-      <div className="flex flex-col items-center bg-gradient-to-b from-teal-50/80 to-white px-5 py-12 text-center sm:px-10 sm:py-16">
-        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-teal-100 bg-white text-teal-700 shadow-sm">
+      <div className="flex flex-col items-center bg-gradient-to-b from-brand-50/80 to-white px-5 py-12 text-center sm:px-10 sm:py-16">
+        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-brand-100 bg-white text-brand-700 shadow-sm">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -57,7 +57,7 @@ export function WorkspaceEmptyState({
               className="flex min-w-0 items-start gap-2.5 text-sm leading-6 text-slate-600"
             >
               <span
-                className="mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-teal-50 text-teal-700"
+                className="mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700"
                 aria-hidden="true"
               >
                 <svg

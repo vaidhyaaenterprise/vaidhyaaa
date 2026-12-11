@@ -313,7 +313,7 @@ export function NotificationEventsList() {
           <button
             type="button"
             onClick={() => void loadEvents()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -348,7 +348,7 @@ export function NotificationEventsList() {
           aria-label="Filter by status"
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
         >
           <option value="all">All statuses</option>
           <option value="pending">Pending</option>
@@ -363,7 +363,7 @@ export function NotificationEventsList() {
           aria-label="Filter by event type"
           value={filterEventType}
           onChange={(e) => setFilterEventType(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
         >
           <option value="all">All event types</option>
           {EVENT_TYPE_OPTIONS.map((t) => (
@@ -377,7 +377,7 @@ export function NotificationEventsList() {
           aria-label="Filter by clinic"
           value={filterClinic}
           onChange={(e) => setFilterClinic(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
         >
           <option value="all">All clinics</option>
           {clinics.map((c) => (
@@ -488,7 +488,7 @@ export function NotificationEventsList() {
                         {(evt.status === 'failed' || evt.status === 'pending') && (
                           <button
                             onClick={() => void handleRetry(evt.id)}
-                            className="rounded-lg border border-teal-300 bg-teal-50 px-2 py-1 text-xs font-bold text-teal-700 hover:bg-teal-100"
+                            className="rounded-lg border border-brand-300 bg-brand-50 px-2 py-1 text-xs font-bold text-brand-700 hover:bg-brand-100"
                           >
                             Retry
                           </button>

@@ -70,15 +70,15 @@ export function ClinicGettingStarted({
       : next?.href;
   const percentage = Math.round((data.completedCount / data.steps.length) * 100);
   const actionClass =
-    'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-teal-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700';
+    'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-brand-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700';
   return (
     <section
       aria-label="Clinic getting started"
-      className={`min-w-0 overflow-hidden rounded-[22px] border border-teal-100 bg-white shadow-sm ${compact ? 'p-4 sm:p-5' : 'p-5 sm:p-7'}`}
+      className={`min-w-0 overflow-hidden rounded-[22px] border border-brand-100 bg-white shadow-sm ${compact ? 'p-4 sm:p-5' : 'p-5 sm:p-7'}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-2xl">
-          <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[0.16em] text-teal-700">
+          <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[0.16em] text-brand-700">
             Getting started
           </p>
           <h2
@@ -95,7 +95,7 @@ export function ClinicGettingStarted({
             {description ?? 'Complete these setup steps to start accepting appointments.'}
           </p>
         </div>
-        <span className="rounded-full border border-teal-100 bg-teal-50 px-3 py-1.5 text-xs font-extrabold text-teal-800">
+        <span className="rounded-full border border-brand-100 bg-brand-50 px-3 py-1.5 text-xs font-extrabold text-brand-800">
           {data.completedCount} of {data.steps.length} steps saved
         </span>
       </div>
@@ -108,24 +108,24 @@ export function ClinicGettingStarted({
         className="my-5 h-2 overflow-hidden rounded-full bg-slate-100"
       >
         <div
-          className="h-full rounded-full bg-teal-600 transition-[width]"
+          className="h-full rounded-full bg-brand-600 transition-[width]"
           style={{ width: `${percentage}%` }}
         />
       </div>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {data.steps.map((step, index) => {
           const selected = activeStepId === step.id;
-          const className = `group min-w-0 rounded-2xl border p-4 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${selected ? 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-teal-50/50'}`;
+          const className = `group min-w-0 rounded-2xl border p-4 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700 ${selected ? 'border-brand-600 bg-brand-50 ring-1 ring-brand-600' : 'border-slate-200 bg-white hover:border-brand-300 hover:bg-brand-50/50'}`;
           const content = (
             <>
               <span className="mb-4 flex items-center justify-between gap-2">
                 <span
-                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${step.complete ? 'bg-teal-700 text-white' : 'bg-teal-50 text-teal-700'}`}
+                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${step.complete ? 'bg-brand-700 text-white' : 'bg-brand-50 text-brand-700'}`}
                 >
                   <StepIcon id={step.id} complete={step.complete} />
                 </span>
                 <span
-                  className={`text-[11px] font-bold ${step.complete ? 'text-teal-700' : 'text-slate-400'}`}
+                  className={`text-[11px] font-bold ${step.complete ? 'text-brand-700' : 'text-slate-400'}`}
                 >
                   {step.complete ? 'Saved' : `Step ${index + 1}`}
                 </span>

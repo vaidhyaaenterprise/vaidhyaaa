@@ -13,7 +13,7 @@ import {
 import { ApiRequestError } from '@/lib/api/client';
 
 const inputClasses =
-  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-500';
+  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-500';
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
@@ -182,9 +182,9 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
 
   if (result) {
     return (
-      <div className="rounded-2xl border-2 border-teal-200 bg-teal-50/60 p-6 shadow-sm">
+      <div className="rounded-2xl border-2 border-brand-200 bg-brand-50/60 p-6 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-700 text-white">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-700 text-white">
             <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" aria-hidden>
               <path
                 d="M5 13l4 4L19 7"
@@ -202,17 +202,17 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         </div>
 
         <div className="mt-5 grid gap-3">
-          <div className="rounded-xl border border-teal-200 bg-white px-4 py-3">
+          <div className="rounded-xl border border-brand-200 bg-white px-4 py-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               Admin email address
             </p>
             <p className="mt-1 text-base font-bold text-slate-900">{result.email}</p>
           </div>
-          <div className="rounded-xl border border-teal-200 bg-white px-4 py-3">
+          <div className="rounded-xl border border-brand-200 bg-white px-4 py-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               Clinic unique number
             </p>
-            <p className="mt-1 text-3xl font-black text-teal-700">
+            <p className="mt-1 text-3xl font-black text-brand-700">
               {result.clinic_unique_number}
             </p>
             <p className="mt-1 text-xs text-slate-500">
@@ -224,7 +224,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         <button
           type="button"
           onClick={() => onRegistered(result.email)}
-          className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-teal-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-teal-800"
+          className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800"
         >
           Go to sign in
         </button>
@@ -239,7 +239,9 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <div>
-        <p className="mb-3 text-lg font-black text-slate-900">Register your clinic</p>
+        <h1 className="mb-2 font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
+          Register your clinic
+        </h1>
         <p className="text-xs text-slate-500">
           Create the first admin login for your clinic. You will receive your clinic&apos;s
           unique number after registration.
@@ -330,7 +332,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
             <label className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-700" htmlFor="reg-admin-email">
               Email
               {codeState === 'verified' ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-extrabold text-teal-800">
+                <span className="inline-flex items-center gap-1 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-extrabold text-brand-800">
                   <svg viewBox="0 0 24 24" fill="none" className="h-3 w-3" aria-hidden>
                     <path
                       d="M5 13l4 4L19 7"
@@ -360,7 +362,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
                 type="button"
                 onClick={() => void handleSendCode()}
                 disabled={!emailValid || codeState === 'sending' || codeState === 'verifying' || codeState === 'verified'}
-                className="w-full shrink-0 rounded-xl border border-teal-700 px-3 py-2.5 text-xs font-extrabold text-teal-700 transition-colors hover:bg-teal-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 sm:w-32"
+                className="w-full shrink-0 rounded-xl border border-brand-700 px-3 py-2.5 text-xs font-extrabold text-brand-700 transition-colors hover:bg-brand-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 sm:w-32"
               >
                 {codeState === 'sending'
                   ? 'Sending...'
@@ -412,7 +414,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         </div>
 
         {showOtpField ? (
-          <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3">
+          <div className="mt-3 rounded-xl border border-brand-200 bg-brand-50/50 p-3">
             <p className="text-xs font-semibold text-slate-700">
               Verification code sent to your email.
             </p>
@@ -426,13 +428,13 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
                 value={otp}
                 onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="6-digit code"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-teal-500"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-brand-500"
               />
               <button
                 type="button"
                 onClick={() => void handleVerifyCode()}
                 disabled={!/^\d{6}$/.test(otp) || codeState === 'verifying'}
-                className="w-28 shrink-0 rounded-xl bg-teal-700 px-3 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-28 shrink-0 rounded-xl bg-brand-700 px-3 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {codeState === 'verifying' ? 'Verifying...' : 'Verify'}
               </button>
@@ -443,7 +445,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
                 type="button"
                 onClick={() => void handleResendCode()}
                 disabled={!resendEnabled}
-                className="text-xs font-extrabold text-teal-700 disabled:cursor-not-allowed disabled:text-slate-400"
+                className="text-xs font-extrabold text-brand-700 disabled:cursor-not-allowed disabled:text-slate-400"
               >
                 {remainingCooldown > 0
                   ? `Resend Code available in ${remainingCooldown} seconds`
@@ -480,7 +482,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
       <button
         type="submit"
         disabled={!canSubmit || submitting}
-        className="mt-2 inline-flex w-full items-center justify-center rounded-xl bg-teal-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+        className="mt-2 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {submitting ? 'Registering...' : 'Register clinic'}
       </button>

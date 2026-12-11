@@ -349,7 +349,7 @@ export function DoctorPatientHistory({
               value={filter.phone}
               onChange={(e) => setFilter((prev) => ({ ...prev, phone: e.target.value }))}
               placeholder="e.g. 9876055810"
-              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
             />
           </label>
 
@@ -363,7 +363,7 @@ export function DoctorPatientHistory({
               value={filter.name}
               onChange={(e) => setFilter((prev) => ({ ...prev, name: e.target.value }))}
               placeholder="e.g. Ramesh"
-              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
             />
           </label>
 
@@ -378,7 +378,7 @@ export function DoctorPatientHistory({
               onChange={(e) => setFilter((prev) => ({ ...prev, age: e.target.value }))}
               placeholder="e.g. 38"
               inputMode="numeric"
-              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
             />
           </label>
 
@@ -392,7 +392,7 @@ export function DoctorPatientHistory({
               type="date"
               value={filter.date}
               onChange={(e) => setFilter((prev) => ({ ...prev, date: e.target.value }))}
-              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
             />
           </label>
         </div>
@@ -404,7 +404,7 @@ export function DoctorPatientHistory({
           <button
             type="submit"
             disabled={loading || isSearchDisabled}
-            className="rounded-[12px] bg-teal-700 px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+            className="rounded-[12px] bg-brand-700 px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {loading ? 'Searching...' : 'Search History'}
           </button>
@@ -442,7 +442,7 @@ export function DoctorPatientHistory({
                   resetStatusEditor();
                   setSelectedPatient(patient);
                 }}
-                className="w-full rounded-[18px] border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-teal-200 hover:bg-teal-50/40"
+                className="w-full rounded-[18px] border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-brand-200 hover:bg-brand-50/40"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -453,7 +453,7 @@ export function DoctorPatientHistory({
                       {patient.gender ? ` · ${patient.gender}` : ''}
                     </p>
                     <p
-                      className={`mt-1 text-xs font-semibold ${latestVisit ? 'text-teal-700' : 'text-slate-400'}`}
+                      className={`mt-1 text-xs font-semibold ${latestVisit ? 'text-brand-700' : 'text-slate-400'}`}
                     >
                       {latestVisit ? `Last visited: ${latestVisit}` : 'No completed visit yet'}
                     </p>
@@ -462,7 +462,7 @@ export function DoctorPatientHistory({
                     <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-600">
                       {patient.history.length} records
                     </span>
-                    <span className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-700">
+                    <span className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-700">
                       View details
                     </span>
                   </div>
@@ -520,7 +520,7 @@ export function DoctorPatientHistory({
               {statusSuccess ? (
                 <p
                   role="status"
-                  className="mb-3 rounded-xl bg-teal-50 px-3 py-2 text-sm font-semibold text-teal-800"
+                  className="mb-3 rounded-xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-800"
                 >
                   {statusSuccess}
                 </p>
@@ -614,7 +614,7 @@ export function DoctorPatientHistory({
                                   onChange={(event) =>
                                     setDraftStatus(event.target.value as EditableAppointmentStatus)
                                   }
-                                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+                                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
                                 >
                                   {STATUS_OPTIONS.map((option) => (
                                     <option key={option.value} value={option.value}>
@@ -628,7 +628,7 @@ export function DoctorPatientHistory({
                                     aria-label="Save appointment status"
                                     disabled={savingStatus || draftStatus === row.status}
                                     onClick={() => void saveStatus(row)}
-                                    className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                                    className="rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50"
                                   >
                                     {savingStatus ? 'Saving…' : 'Save'}
                                   </button>
@@ -653,7 +653,7 @@ export function DoctorPatientHistory({
                                     title="Edit appointment status"
                                     disabled={savingStatus}
                                     onClick={() => startStatusEdit(row)}
-                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-600/20 disabled:opacity-50"
+                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-600/20 disabled:opacity-50"
                                   >
                                     <svg
                                       aria-hidden="true"

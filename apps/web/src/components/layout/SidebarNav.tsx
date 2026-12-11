@@ -19,11 +19,8 @@ export function SidebarNav() {
           <Link
             key={item.id}
             href={item.href}
-            className={`flex items-center justify-between rounded-[14px] px-3.5 py-3 text-sm font-bold transition-colors ${
-              active
-                ? 'bg-white text-slate-900'
-                : 'text-slate-300 hover:bg-white/10 hover:text-white'
-            }`}
+            aria-current={active ? 'page' : undefined}
+            className="portal-nav-link flex items-center justify-between rounded-[14px] px-3.5 py-3 text-sm font-bold text-slate-300 transition-colors hover:bg-[#14213a] hover:text-white"
           >
             <span>{item.label}</span>
           </Link>

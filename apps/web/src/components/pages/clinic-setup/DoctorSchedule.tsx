@@ -291,7 +291,7 @@ export function DoctorSchedule() {
           <button
             type="button"
             onClick={() => void loadSchedules()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -330,7 +330,7 @@ export function DoctorSchedule() {
               setConflicts([]);
               setError(null);
             }}
-            className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+            className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
           >
             <option value="all">All doctors</option>
             {doctors.map((doctor) => (
@@ -343,7 +343,7 @@ export function DoctorSchedule() {
       )}
 
       {notice && (
-        <p role="status" className="mb-4 rounded-lg bg-teal-50 p-3 text-sm text-teal-800">
+        <p role="status" className="mb-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
           {notice}
         </p>
       )}
@@ -457,7 +457,7 @@ export function DoctorSchedule() {
                               onChange={(e) =>
                                 updateScheduleSlot(slot.id, 'startTime', e.target.value)
                               }
-                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                             />
                           </label>
                           <label className="block min-w-0">
@@ -470,7 +470,7 @@ export function DoctorSchedule() {
                               onChange={(e) =>
                                 updateScheduleSlot(slot.id, 'endTime', e.target.value)
                               }
-                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                             />
                           </label>
                           <RemoveIconButton
@@ -490,7 +490,7 @@ export function DoctorSchedule() {
             <button
               onClick={() => void handleSave()}
               disabled={saving}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving
                 ? conflicts.length > 0

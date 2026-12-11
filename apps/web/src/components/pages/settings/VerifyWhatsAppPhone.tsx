@@ -155,7 +155,7 @@ export function VerifyWhatsAppPhone({
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-3">
           <span
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-700"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700"
             aria-hidden="true"
           >
             <svg
@@ -183,7 +183,7 @@ export function VerifyWhatsAppPhone({
           <button
             type="button"
             onClick={startEditing}
-            className="shrink-0 self-start rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs font-bold text-teal-700 transition-colors hover:bg-teal-50 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 sm:self-auto"
+            className="shrink-0 self-start rounded-xl border border-brand-200 bg-white px-3 py-2 text-xs font-bold text-brand-700 transition-colors hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 sm:self-auto"
           >
             {savedPhone ? 'Update number' : 'Add number'}
           </button>
@@ -219,7 +219,7 @@ export function VerifyWhatsAppPhone({
                 setError(null);
                 setNotice(null);
               }}
-              className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/10 disabled:bg-slate-50"
+              className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/10 disabled:bg-slate-50"
             />
           </div>
           {challenge && (
@@ -236,7 +236,7 @@ export function VerifyWhatsAppPhone({
                 required
                 disabled={busy}
                 onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm tracking-[0.25em] text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/10 disabled:bg-slate-50"
+                className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm tracking-[0.25em] text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/10 disabled:bg-slate-50"
               />
             </div>
           )}
@@ -244,7 +244,7 @@ export function VerifyWhatsAppPhone({
             <button
               type="submit"
               disabled={busy || !number.trim() || Boolean(challenge && otp.length !== 6)}
-              className="rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl bg-brand-700 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {pending === 'verify'
                 ? 'Verifying…'
@@ -259,7 +259,7 @@ export function VerifyWhatsAppPhone({
                 type="button"
                 disabled={busy}
                 onClick={() => void send()}
-                className="rounded-xl border border-teal-200 bg-white px-3 py-2.5 text-xs font-bold text-teal-700 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-xl border border-brand-200 bg-white px-3 py-2.5 text-xs font-bold text-brand-700 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {pending === 'send' ? 'Sending…' : 'Resend code'}
               </button>
@@ -281,7 +281,7 @@ export function VerifyWhatsAppPhone({
         </p>
       )}
       {notice && (
-        <p role="status" className="text-xs font-medium text-teal-700">
+        <p role="status" className="text-xs font-medium text-brand-700">
           {notice}
         </p>
       )}

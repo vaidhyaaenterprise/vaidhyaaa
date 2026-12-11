@@ -11,7 +11,7 @@ import {
 import { ApiRequestError } from '@/lib/api/client';
 
 const inputClasses =
-  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-500';
+  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-500';
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
@@ -171,7 +171,7 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
             type="button"
             onClick={() => void handleSendCode()}
             disabled={!emailValid || busy}
-            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-teal-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? 'Sending...' : 'Send Code'}
           </button>
@@ -180,7 +180,7 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
 
       {step === 'verify' ? (
         <>
-          <div className="mt-5 rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+          <div className="mt-5 rounded-xl border border-brand-200 bg-brand-50/60 p-4">
             <p className="text-xs font-semibold text-slate-700">
               We sent a verification code to:
             </p>
@@ -196,14 +196,14 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
               value={otp}
               onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
               placeholder="6-digit code"
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-teal-500"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm tracking-[0.3em] text-slate-900 outline-none focus:border-brand-500"
             />
           </div>
           <button
             type="button"
             onClick={() => void handleVerify()}
             disabled={!/^\d{6}$/.test(otp) || busy}
-            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-teal-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? 'Verifying...' : 'Verify'}
           </button>
@@ -213,7 +213,7 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
               type="button"
               onClick={() => void handleSendCode(true)}
               disabled={busy || remainingCooldown > 0}
-              className="text-xs font-extrabold text-teal-700 disabled:cursor-not-allowed disabled:text-slate-400"
+              className="text-xs font-extrabold text-brand-700 disabled:cursor-not-allowed disabled:text-slate-400"
             >
               {remainingCooldown > 0
                 ? `Resend Code available in ${remainingCooldown} seconds`
@@ -263,7 +263,7 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
             type="button"
             onClick={() => void handleReset()}
             disabled={newPassword.length < 6 || confirmPassword !== newPassword || busy}
-            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-teal-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? 'Resetting...' : 'Reset Password'}
           </button>
@@ -272,8 +272,8 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
 
       {step === 'success' ? (
         <>
-          <div className="mt-5 flex items-start gap-3 rounded-xl border-2 border-teal-200 bg-teal-50/60 p-4">
-            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-teal-700 text-white">
+          <div className="mt-5 flex items-start gap-3 rounded-xl border-2 border-brand-200 bg-brand-50/60 p-4">
+            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-brand-700 text-white">
               <svg viewBox="0 0 24 24" fill="none" className="h-4.5 w-4.5" aria-hidden>
                 <path
                   d="M5 13l4 4L19 7"
@@ -294,7 +294,7 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
           <button
             type="button"
             onClick={onDone}
-            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-teal-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-teal-800"
+            className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800"
           >
             Back to Login
           </button>

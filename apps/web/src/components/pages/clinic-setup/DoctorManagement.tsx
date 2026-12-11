@@ -622,7 +622,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
           <button
             type="button"
             onClick={() => void loadData()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -722,9 +722,9 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                           aria-describedby={`${statusId}${rowError ? ` ${errorId}` : ''}`}
                           disabled={Boolean(togglingDoctorId)}
                           onClick={() => void toggleAppointmentAvailability(doctor.id)}
-                          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-wait disabled:opacity-70 ${
+                          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700 disabled:cursor-wait disabled:opacity-70 ${
                             doctor.active
-                              ? 'border-teal-700 bg-teal-700'
+                              ? 'border-brand-700 bg-brand-700'
                               : 'border-slate-300 bg-slate-200'
                           }`}
                         >
@@ -809,7 +809,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                         placeholder="Doctor name"
                         aria-label="Doctor name"
                         aria-describedby={`doctor-name-help-${doctor.id}`}
-                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                       />
                       <p
                         id={`doctor-name-help-${doctor.id}`}
@@ -830,7 +830,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                         }
                         placeholder="Qualification"
                         aria-label={`Qualification for ${formatDoctorName(doctor.name, 'new doctor')}`}
-                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                       />
                     </label>
                     <label className="doctor-service-field block min-w-0">
@@ -847,7 +847,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                           }
                         }}
                         aria-label={`Service for ${formatDoctorName(doctor.name, 'new doctor')}`}
-                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                         required
                       >
                         <option value="">Select service</option>
@@ -872,7 +872,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                         onValueChange={(value) => updateDoctor(doctor.id, 'fee', value)}
                         placeholder="Fee"
                         aria-label={`Fee for ${formatDoctorName(doctor.name, 'new doctor')}`}
-                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                        className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                         min={0}
                       />
                     </label>
@@ -899,7 +899,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
               type="button"
               onClick={() => void handleSave()}
               disabled={saving}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving ? 'Saving…' : 'Save'}
             </button>

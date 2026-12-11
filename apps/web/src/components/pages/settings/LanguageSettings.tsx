@@ -41,12 +41,12 @@ function LanguageBadge({
   onRemove?: () => void;
 }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-teal-300 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-700">
+    <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-brand-300 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-700">
       {getLanguageLabel(language)}
       {removable && onRemove && (
         <button
           onClick={onRemove}
-          className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full text-teal-500 hover:bg-teal-200 hover:text-teal-800"
+          className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full text-brand-500 hover:bg-brand-200 hover:text-brand-800"
         >
           ×
         </button>
@@ -136,7 +136,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                   Primary language used by Vaidhyaa when speaking with patients
                 </p>
               </div>
-              <span className="rounded-full border-2 border-teal-300 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-700">
+              <span className="rounded-full border-2 border-brand-300 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-700">
                 {getLanguageLabel(settings.defaultLanguage)}
               </span>
             </div>
@@ -179,7 +179,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                 onChange={(e) =>
                   setTempSettings({ ...tempSettings, defaultLanguage: e.target.value as Language })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               >
                 <option value="ta_tanglish">Tanglish</option>
                 <option value="english">English</option>
@@ -201,7 +201,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                     <label
                       key={language}
                       className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 transition-colors ${
-                        enabled ? 'border-teal-200 bg-teal-50/50' : 'border-slate-200 bg-slate-50'
+                        enabled ? 'border-brand-200 bg-brand-50/50' : 'border-slate-200 bg-slate-50'
                       }`}
                     >
                       <input
@@ -209,7 +209,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                         checked={enabled}
                         onChange={() => handleToggleLanguage(language)}
                         disabled={isAlwaysEnabled}
-                        className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                        className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                       />
                       <div className="flex-1">
                         <span className="text-sm font-bold text-slate-900">
@@ -235,7 +235,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
               <button
                 onClick={() => void handleSave()}
                 disabled={saving}
-                className="rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
+                className="rounded-xl bg-brand-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-800"
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>

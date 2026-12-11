@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { DevAuthSwitcher } from '@/components/auth/DevAuthSwitcher';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { VaidhyaaMark } from '@/components/brand/VaidhyaaMark';
 import { ClinicSwitcher } from '@/components/layout/ClinicSwitcher';
 import { SidebarNav } from '@/components/layout/SidebarNav';
 
@@ -19,8 +20,8 @@ export function AppShell({ children }: AppShellProps) {
     <div className="grid min-h-screen w-full max-w-full lg:grid-cols-[280px_minmax(0,1fr)]">
       <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto lg:bg-sidebar lg:px-[22px] lg:py-[22px] lg:text-slate-200">
         <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-400 to-blue-600 text-xl font-black text-white">
-            V
+          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white">
+            <VaidhyaaMark className="w-7 brightness-[1.06]" />
           </div>
           <div>
             <p className="text-[21px] font-bold text-white">Vaidhyaa</p>
