@@ -19,6 +19,29 @@ vi.mock('next/server', async (importOriginal) => ({
 }));
 
 describe('API proxy route', () => {
+  it.each([undefined, 'caller-integration-token'])(
+    'forwards only the caller integration credential and never injects a server token: %s',
+    async (token) => {
+      vi.stubEnv('API_BASE_URL', 'https://api.example.test');
+      vi.stubEnv('INTEGRATION_API_TOKEN', 'must-never-be-injected-by-the-public-proxy');
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(Response.json({ error: { code: 'UNAUTHORIZED' } }, { status: 401 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const response = await GET(
+        new NextRequest('https://web.example.test/api/backend/v1/api/tools/patient-names', {
+          headers: token ? { 'X-API-Key': token } : {},
+        }),
+        { params: Promise.resolve({ path: ['v1', 'api', 'tools', 'patient-names'] }) },
+      );
+      const headers = fetchMock.mock.calls[0]![1].headers as Headers;
+      expect(headers.get('x-api-key')).toBe(token ?? null);
+      expect(headers.get('authorization')).toBeNull();
+      expect(response.status).toBe(401);
+      expect(await response.text()).not.toContain('must-never-be-injected');
+    },
+  );
+
   afterEach(() => {
     Object.values(webLogger).forEach((log) => log.mockClear());
     logContext.mockClear();

@@ -328,8 +328,8 @@ function RequestCard({
               </dd>
             )}
           </div>
-          <div className="rounded-xl border border-teal-200 bg-teal-50 p-3">
-            <dt className="text-xs font-bold uppercase tracking-wide text-teal-700">
+          <div className="rounded-xl border border-brand-200 bg-brand-50 p-3">
+            <dt className="text-xs font-bold uppercase tracking-wide text-brand-700">
               Requested slot
             </dt>
             <dd className="mt-1.5 text-sm font-semibold text-slate-800">
@@ -354,7 +354,7 @@ function RequestCard({
                 <button
                   onClick={() => void handleApproveRequestedSlot()}
                   disabled={isSaving}
-                  className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-50"
+                  className="rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 disabled:cursor-wait disabled:opacity-50"
                 >
                   {isSaving ? 'Saving…' : 'Approve requested slot'}
                 </button>
@@ -400,7 +400,7 @@ function RequestCard({
                 type="date"
                 value={newDate}
                 onChange={(e) => setNewDate(e.target.value)}
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               />
             </div>
             <div>
@@ -415,7 +415,7 @@ function RequestCard({
                 type="time"
                 value={newTime}
                 onChange={(e) => setNewTime(e.target.value)}
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               />
               {!newTime && request.requestedTime ? (
                 <p className="mt-1 text-xs text-slate-500">
@@ -428,7 +428,7 @@ function RequestCard({
             <button
               onClick={() => void handleApproveReschedule()}
               disabled={isSaving || !newDate || !newTime}
-              className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSaving ? 'Saving…' : 'Save reschedule'}
             </button>

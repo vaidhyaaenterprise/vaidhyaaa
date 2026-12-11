@@ -31,6 +31,7 @@ export type CreateFromFreshHoldInput = {
   patientPhone?: string | null;
   patientId?: string | null;
   reasonForVisit: string;
+  isFollowup?: boolean;
   routingSource?: string | null;
   expectedDoctorId?: string;
   expectedClinicServiceId?: string;
@@ -104,6 +105,7 @@ export class BookingAppointmentService {
       patientId: input.patientId ?? null,
       patientName: input.patientName,
       reasonForVisit: input.reasonForVisit,
+      isFollowup: input.isFollowup ?? false,
       routingSource: input.routingSource ?? null,
       ...(input.expectedDoctorId ? { expectedDoctorId: input.expectedDoctorId } : {}),
       ...(input.expectedClinicServiceId

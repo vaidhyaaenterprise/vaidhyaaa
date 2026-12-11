@@ -6,6 +6,17 @@ Deploy the local API changes before configuring the new companion text fields. L
 
 Base URL for the endpoint suffixes below: `https://vaidhyaa.vercel.app/api/backend/v1/api/tools`. GET inputs are query parameters; POST inputs are JSON bodies.
 
+## Required authorization for every tool
+
+All `/v1/api/tools/*` endpoints now require a server integration token, including clinic resolution, available slots, booking, cancellation, rescheduling, patient lookups, knowledge and post-call `record-call` requests. Unauthenticated or invalid-token requests return HTTP **401** before any lookup or write.
+
+1. Generate a token in Terminal: `openssl rand -hex 32`.
+2. Save it as the secret environment variable **`INTEGRATION_API_TOKEN`** in the **API project's** Vercel environments, then redeploy. It is separate from `SARVAM_API_KEY` and `sarvam_api_key`. No database migration is required.
+3. In Sarvam, configure a fixed secret header **`X-API-Key: <that token>`** on **every API tool and the post-call webhook**. `Authorization: Bearer <that token>` is also supported; choose one. Keep `Content-Type: application/json` for JSON POSTs. Never ask the caller for the token or put it in prompt text, response mappings, request bodies or query strings.
+4. The existing web proxy forwards the caller's header; it does not supply or substitute a server token. No token is added to the public portal browser bundle or a `NEXT_PUBLIC_*` variable. Portal users continue using their own login tokens and clinic/doctor permissions.
+
+During rotation, set `INTEGRATION_API_TOKEN_PREVIOUS` to the old token and `INTEGRATION_API_TOKEN` to the new one, redeploy, update all tools/webhooks, then remove the previous value and redeploy. Leaving it configured keeps the old token valid. A missing current token fails closed; it never makes the endpoint public, including in development mode.
+
 ## How to configure
 
 1. Create the named agent variables below. Keep text/IDs/dates/errors as String variables with blank defaults. Flags must map to true/false; the prompt understands booleans or their string forms. Do not default success flags to true. Test the resulting values in Sarvam.
@@ -40,7 +51,7 @@ Required information must be collected/resolved first. `session_id` is included 
 | Any overview for a single doctor | Add that doctor's `doctor_id` | `doctor_name`, `exclude_doctor_ids` |
 | Any overview for all eligible doctors | Optionally add genuine non-empty same-service `exclude_doctor_ids` | Both doctor fields |
 | Exact-time recheck after overview | Date lookup base plus exact `time`; add chosen doctor ID only if specified, otherwise optional genuine exclusions | `mode`, range dates, `time_preference`, `after_time`, `before_time`, `doctor_name` |
-| `create_appointment` | `clinic_id`, `patient_name`, `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
+| `create_appointment` / `create_appointment_fast` | `clinic_id`, `patient_name`, `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`, caller's `is_followup`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
 | `get_appointment_status` | `clinic_id`, `phone` only | Session, appointment ID, doctor/service/date/time/search fields |
 | `get_patient_names` | `clinic_id`, `phone`, `service_key` only | Patient name, doctor fields, dates, session and booking fields |
 | `get_patient_doctor` | `clinic_id`, `phone`, `service_key`, selected `patient_name` only | Doctor fields, dates, session and booking fields |
@@ -159,7 +170,25 @@ Searches choose uniformly among doctors with matching slots, not by creation ord
 
 ## 4. create_appointment
 
-POST `/create-appointment`. After confirmation, send only `clinic_id`, `patient_name`, `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time` in HH:mm; include `session_id` when available. Omit `slot_id` and all search-only fields. Use current slot variables, never an older random doctor.
+POST `/create-appointment` or `/create-appointment-fast`. After confirmation, send only `clinic_id`, `patient_name`, `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time` in HH:mm, and the caller's `is_followup`; include `session_id` when available. Omit `slot_id` and all search-only fields. Use current slot variables, never an older random doctor.
+
+`is_followup` is an optional boolean on both endpoints: `true` for a follow-up consultation, `false` for a new consultation. Omission defaults to `false` for existing integrations. JSON booleans are preferred; strings `"true"`/`"false"` are also accepted for Sarvam variables. Invalid values such as `"new"`, `"follow_up"`, `1`, `0`, `null`, and blank strings return `error="invalid_is_followup"` before booking. Save the caller's choice in a Boolean input variable named `is_followup` and map it into the request body. If unclear, ask before confirmation; a past appointment or an existing phone number alone does not make this booking a follow-up. The value is stored in `appointment_requests.is_followup`, which supplies the portal's New/Follow-up label and analytics. No migration is needed.
+
+Example request for a follow-up (replace the ID placeholders):
+
+```json
+{
+  "clinic_id": "<clinic UUID>",
+  "patient_name": "Rajan Kumar",
+  "phone": "9876543210",
+  "reason_for_visit": "Follow-up for knee pain",
+  "doctor_id": "<doctor UUID>",
+  "clinic_service_id": "<service UUID>",
+  "date": "2026-12-15",
+  "time": "10:00",
+  "is_followup": true
+}
+```
 
 Call this only after the latest exact-time recheck returned the same `requestedTime` with `requestedTimeAvailable=true` and the caller explicitly confirmed the full read-back. If booking returns `invalid_slot` or `invalid_slot_time`, re-run the exact-time availability check. When that response has `requestedTimeAvailable=false`, offer `nearbySlotsText`, recheck the caller's new choice, and obtain confirmation again before another booking attempt.
 
@@ -169,6 +198,7 @@ Call this only after the latest exact-time recheck returned the same `requestedT
 | `status` | `booking_status` |
 | `missingFieldsText` | `booking_missing_fields_text` |
 | `appointmentId` | `booking_appointment_id` |
+| `isFollowup` | `booking_is_followup` |
 
 `missingFieldsText` is a new scalar companion to the legacy `missing` array. Success explicitly clears `error` and `missingFieldsText` to empty strings. `confirmed` means booked; `pending` means awaiting clinic confirmation. Check error first so old status values cannot turn a failed booking into success. `/create-appointment-fast` exposes the same scalar response fields if that alternative tool is used; do not call both creation tools for one booking.
 

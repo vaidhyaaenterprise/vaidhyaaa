@@ -93,6 +93,17 @@ export const apiEnvSchema = z
       .transform((value) => value === 'true' || value === '1'),
     AUTH_MODE: authModeSchema.default('dev'),
     JWT_SECRET: z.string().min(1, 'JWT_SECRET is required'),
+    INTEGRATION_API_TOKEN: z
+      .string()
+      .regex(
+        /^[A-Za-z0-9_-]{32,256}$/,
+        'Use a random integration token of 32–256 letters, digits, underscores or hyphens.',
+      )
+      .optional(),
+    INTEGRATION_API_TOKEN_PREVIOUS: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{32,256}$/, 'Use a valid previous integration token.')
+      .optional(),
     DEV_CLINIC_ID: z.string().uuid().optional(),
     DEV_USER_ID: z.string().uuid().optional(),
     DEV_USER_ROLE: z.enum(['clinic_admin', 'doctor', 'platform_admin']).optional(),
@@ -306,6 +317,14 @@ export const apiEnvSchema = z
         path: ['JWT_SECRET'],
         message:
           'JWT_SECRET must be a random secret of at least 32 characters outside the local environment.',
+      });
+    }
+
+    if (env.INTEGRATION_API_TOKEN_PREVIOUS && !env.INTEGRATION_API_TOKEN) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['INTEGRATION_API_TOKEN'],
+        message: 'INTEGRATION_API_TOKEN is required when a previous token is configured.',
       });
     }
 

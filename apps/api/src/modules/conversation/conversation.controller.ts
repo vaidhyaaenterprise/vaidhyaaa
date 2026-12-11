@@ -6,15 +6,17 @@ import {
   sendConversationMessageSchema,
 } from '@vaidya/shared';
 
-import { Public } from '../../common/decorators/public.decorator';
+import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
 
 import { ConversationService } from './conversation.service';
 
+@IntegrationClient()
 @Controller('conversations')
 export class ConversationController {
-  constructor(@Inject(ConversationService) private readonly conversationService: ConversationService) {}
+  constructor(
+    @Inject(ConversationService) private readonly conversationService: ConversationService,
+  ) {}
 
-  @Public()
   @Post()
   async createSession(@Body() body: unknown) {
     const parsed = createConversationSessionSchema.safeParse(body);
@@ -26,13 +28,11 @@ export class ConversationController {
     return { session };
   }
 
-  @Public()
   @Get(':sessionId')
   getSession(@Param('sessionId') sessionId: string) {
     return this.conversationService.getSession(sessionId);
   }
 
-  @Public()
   @Post(':sessionId/messages')
   async sendMessage(@Param('sessionId') sessionId: string, @Body() body: unknown) {
     const parsed = sendConversationMessageSchema.safeParse(body);

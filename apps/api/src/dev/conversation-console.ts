@@ -38,6 +38,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(process.env.INTEGRATION_API_TOKEN
+        ? { 'X-API-Key': process.env.INTEGRATION_API_TOKEN }
+        : {}),
       ...(init?.headers ?? {}),
     },
   });

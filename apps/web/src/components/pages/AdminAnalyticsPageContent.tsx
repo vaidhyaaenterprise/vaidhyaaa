@@ -32,9 +32,9 @@ type LoadState =
 
 const DEFAULT_FILTERS: Filters = { doctorId: 'all', from: '', to: '' };
 const INPUT_CLASS =
-  'mt-1.5 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50 disabled:text-slate-400';
+  'mt-1.5 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50 disabled:text-slate-400';
 const PRIMARY_BUTTON =
-  'rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50';
 const SECONDARY_BUTTON =
   'rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -280,7 +280,7 @@ export function AdminAnalyticsPageContent() {
               can cover up to 366 days.
             </p>
             {readyState?.refreshing ? (
-              <p role="status" className="mt-2 text-xs font-semibold text-teal-700">
+              <p role="status" className="mt-2 text-xs font-semibold text-brand-700">
                 Updating analytics…
               </p>
             ) : null}

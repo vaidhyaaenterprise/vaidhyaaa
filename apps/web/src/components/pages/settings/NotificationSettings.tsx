@@ -164,7 +164,7 @@ export function NotificationSettings({ children }: { children?: ReactNode }) {
   if (!clinicId) return null;
   return (
     <section
-      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+      className="notification-settings rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
       aria-labelledby="notification-policy-heading"
     >
       <h3 id="notification-policy-heading" className="text-lg font-bold text-slate-900">
@@ -182,12 +182,12 @@ export function NotificationSettings({ children }: { children?: ReactNode }) {
       ) : null}
       {draft ? (
         <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-          <table className="w-full min-w-[620px] text-left text-sm">
+          <table className="notification-table w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <th className="px-4 py-3">Appointment update</th>
                 {recipients.map(({ key, label }) => (
-                  <th key={key} className="w-36 px-4 py-3 text-center">
+                  <th key={key} scope="col" className="w-36 px-4 py-3 text-center">
                     {label}
                   </th>
                 ))}
@@ -213,9 +213,9 @@ export function NotificationSettings({ children }: { children?: ReactNode }) {
                           aria-label={`${label} notifications for ${accessibleLabel}`}
                           disabled={saving}
                           onClick={() => toggle(event, key)}
-                          className={`relative inline-flex h-7 w-12 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                          className={`relative inline-flex h-7 w-12 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${
                             enabled
-                              ? 'border-teal-700 bg-teal-700'
+                              ? 'border-brand-700 bg-brand-700'
                               : 'border-slate-300 bg-slate-200'
                           }`}
                         >
@@ -247,7 +247,7 @@ export function NotificationSettings({ children }: { children?: ReactNode }) {
             <button
               type="button"
               onClick={() => setRetry((value) => value + 1)}
-              className="mt-2 text-sm font-bold text-teal-700"
+              className="mt-2 text-sm font-bold text-brand-700"
             >
               Retry notification settings
             </button>
@@ -260,12 +260,12 @@ export function NotificationSettings({ children }: { children?: ReactNode }) {
             type="button"
             disabled={!dirty || saving}
             onClick={() => void save()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save notification settings'}
           </button>
           {saved ? (
-            <p role="status" className="text-sm font-semibold text-teal-700">
+            <p role="status" className="text-sm font-semibold text-brand-700">
               Appointment notification settings saved.
             </p>
           ) : null}

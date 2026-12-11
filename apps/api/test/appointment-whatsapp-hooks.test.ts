@@ -91,6 +91,36 @@ function createHarness(status = 'confirmed') {
 }
 
 describe('appointment WhatsApp transaction hooks', () => {
+  it.each([true, false, undefined])(
+    'persists the booking classification %j in the appointment transaction',
+    async (isFollowup) => {
+      const h = createHarness('pending_confirmation');
+      const booking = Object.create(
+        BookingAppointmentService.prototype,
+      ) as BookingAppointmentService;
+      dependency(booking, 'slotHoldService', h.service);
+      dependency(booking, 'repos', {
+        clinics: {
+          findClinicSettings: vi.fn().mockResolvedValue([{ bookingMode: 'pending_confirmation' }]),
+        },
+        platform: { findClinicSubscription: vi.fn().mockResolvedValue([]) },
+      });
+      await booking.createAppointmentFromFreshHold({
+        clinicId: 'clinic-1',
+        slotId: 'slot-1',
+        patientName: 'Patient',
+        reasonForVisit: 'Check-up',
+        ...(isFollowup !== undefined ? { isFollowup } : {}),
+      });
+      expect(h.slots.insertAppointment).toHaveBeenCalledWith(
+        expect.objectContaining({ isFollowup: isFollowup ?? false }),
+        h.tx,
+      );
+      expect(h.state.committed).toBe(true);
+      expect(h.whatsapp.created).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each(['fresh', 'held'] as const)(
     'persists one booking notification in the %s slot transaction and dispatches after commit',
     async (path) => {

@@ -24,14 +24,14 @@ function UsageBar({ used, included }: { used: number; included: number }) {
         <span className="font-semibold text-slate-500">
           {used.toLocaleString()} / {included.toLocaleString()} min
         </span>
-        <span className={`font-bold ${isOverThreshold ? 'text-amber-600' : 'text-teal-600'}`}>
+        <span className={`font-bold ${isOverThreshold ? 'text-amber-600' : 'text-brand-600'}`}>
           {Math.round(percentage)}%
         </span>
       </div>
       <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
         <div
           className={`h-full rounded-full transition-all ${
-            isOverThreshold ? 'bg-amber-500' : 'bg-teal-600'
+            isOverThreshold ? 'bg-amber-500' : 'bg-brand-600'
           }`}
           style={{ width: `${percentage}%` }}
         />

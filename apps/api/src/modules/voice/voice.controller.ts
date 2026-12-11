@@ -8,10 +8,11 @@ import {
   voiceTranscriptTurnSchema,
 } from '@vaidya/shared';
 
-import { Public } from '../../common/decorators/public.decorator';
+import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
 
 import { VoiceCallSessionServiceImpl } from './voice-call-session.service';
 
+@IntegrationClient()
 @Controller('voice/calls')
 export class VoiceController {
   constructor(
@@ -19,7 +20,6 @@ export class VoiceController {
     private readonly voiceCallSession: VoiceCallSessionServiceImpl,
   ) {}
 
-  @Public()
   @Post('incoming')
   async incoming(@Body() body: unknown) {
     const parsed = voiceIncomingCallSchema.safeParse(body);
@@ -31,7 +31,6 @@ export class VoiceController {
     return result;
   }
 
-  @Public()
   @Post(':callId/transcript-turn')
   async transcriptTurn(@Param('callId') callId: string, @Body() body: unknown) {
     const parsed = voiceTranscriptTurnSchema.safeParse(body);
@@ -42,7 +41,6 @@ export class VoiceController {
     return this.voiceCallSession.processTranscriptTurn(callId, parsed.data);
   }
 
-  @Public()
   @Post(':callId/events')
   async callEvent(@Param('callId') callId: string, @Body() body: unknown) {
     const parsed = voiceCallEventSchema.safeParse(body);
@@ -53,7 +51,6 @@ export class VoiceController {
     return this.voiceCallSession.processCallEvent(callId, parsed.data);
   }
 
-  @Public()
   @Post(':callId/recording-ready')
   async recordingReady(@Param('callId') callId: string, @Body() body: unknown) {
     const parsed = voiceRecordingReadySchema.safeParse(body);

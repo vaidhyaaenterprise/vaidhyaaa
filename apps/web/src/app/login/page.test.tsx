@@ -23,7 +23,9 @@ vi.mock('@/components/auth/AuthProvider', () => ({
   }),
 }));
 vi.mock('@/components/auth/ForgotPasswordFlow', () => ({ ForgotPasswordFlow: () => null }));
-vi.mock('@/components/auth/RegisterClinicForm', () => ({ RegisterClinicForm: () => null }));
+vi.mock('@/components/auth/RegisterClinicForm', () => ({
+  RegisterClinicForm: () => <form aria-label="Register your clinic" />,
+}));
 vi.mock('@/lib/api/auth', () => ({ loginWithUsernamePassword: vi.fn() }));
 
 const admin = {
@@ -76,21 +78,23 @@ function enterCredentials(submitWith: 'button' | 'form' = 'button') {
 }
 
 describe('role-specific sign-in', () => {
-  it('presents the enterprise clinic platform while keeping secure access immediately available', () => {
+  it('opens the sign-in form with a link back to the public landing page', () => {
     render(<LoginPage />);
 
-    expect(
-      screen.getByRole('heading', {
-        level: 1,
-        name: 'Every patient call. One intelligent front desk.',
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Clinic command centre')).toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { name: 'Built for the complete clinic journey.' }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Access your workspace' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Welcome back' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('form', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('opens the existing registration form from the landing page registration URL', () => {
+    window.history.replaceState({}, '', '/login?mode=register');
+    render(<LoginPage />);
+
+    expect(screen.getByRole('form', { name: 'Register your clinic' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Register clinic' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 
   it.each([

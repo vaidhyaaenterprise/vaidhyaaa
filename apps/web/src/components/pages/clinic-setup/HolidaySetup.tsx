@@ -441,7 +441,7 @@ export function HolidaySetup() {
         <button
           type="button"
           onClick={refreshProfile}
-          className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+          className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
         >
           Retry
         </button>
@@ -456,7 +456,7 @@ export function HolidaySetup() {
           <button
             type="button"
             onClick={() => void loadHolidays()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -480,7 +480,7 @@ export function HolidaySetup() {
       </div>
 
       {notice && (
-        <p role="status" className="mb-4 rounded-lg bg-teal-50 p-3 text-sm text-teal-800">
+        <p role="status" className="mb-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
           {notice}
         </p>
       )}
@@ -570,7 +570,7 @@ export function HolidaySetup() {
                     value={holiday.date}
                     onChange={(event) => updateHoliday(holiday.id, { date: event.target.value })}
                     aria-label="Holiday date"
-                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                   />
                   <input
                     type="text"
@@ -578,7 +578,7 @@ export function HolidaySetup() {
                     onChange={(event) => updateHoliday(holiday.id, { reason: event.target.value })}
                     placeholder="Reason"
                     aria-label="Holiday reason"
-                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                   />
                   <RemoveIconButton
                     onClick={() => removeHoliday(holiday.id)}
@@ -636,7 +636,7 @@ export function HolidaySetup() {
 
           <button
             onClick={addHoliday}
-            className="rounded-lg border border-green-300 bg-green-50 px-3 py-1.5 text-xs font-bold text-green-700 hover:bg-green-100"
+            className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-800 hover:bg-brand-100"
           >
             + Add holiday
           </button>
@@ -645,7 +645,7 @@ export function HolidaySetup() {
             <button
               onClick={() => void handleSave()}
               disabled={saving}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving ? 'Saving…' : conflicts.length > 0 ? 'Recheck and save' : 'Save'}
             </button>

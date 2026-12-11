@@ -166,7 +166,7 @@ export function ReviewQueue({
             <button
               onClick={() => void handleBulkApprove()}
               disabled={isBulkApproving}
-              className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isBulkApproving
                 ? `Approving ${selectedIds.size}...`
@@ -188,7 +188,7 @@ export function ReviewQueue({
           <div
             key={entry.id}
             className={`rounded-xl border p-4 ${
-              editingId === entry.id ? 'border-teal-300 bg-teal-50' : 'border-slate-200 bg-slate-50'
+              editingId === entry.id ? 'border-brand-300 bg-brand-50' : 'border-slate-200 bg-slate-50'
             }`}
           >
             <div className="mb-3 flex items-start gap-3">
@@ -197,7 +197,7 @@ export function ReviewQueue({
                 checked={selectedIds.has(entry.id)}
                 onChange={() => handleSelect(entry.id)}
                 disabled={isBulkApproving || !isEntryApprovable(entry)}
-                className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
               />
               <div className="flex-1">
                 {editingId === entry.id ? (
@@ -210,7 +210,7 @@ export function ReviewQueue({
                         value={editForm.question}
                         onChange={(e) => setEditForm({ ...editForm, question: e.target.value })}
                         disabled={isSavingEdit}
-                        className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                        className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                         rows={2}
                       />
                     </div>
@@ -222,7 +222,7 @@ export function ReviewQueue({
                         value={editForm.answer}
                         onChange={(e) => setEditForm({ ...editForm, answer: e.target.value })}
                         disabled={isSavingEdit}
-                        className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                        className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                         rows={3}
                       />
                     </div>
@@ -234,7 +234,7 @@ export function ReviewQueue({
                         value={editForm.category}
                         onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
                         disabled={isSavingEdit}
-                        className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                        className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                       >
                         {categories.map((cat) => (
                           <option key={cat.id} value={cat.id}>
@@ -294,7 +294,7 @@ export function ReviewQueue({
                   <button
                     onClick={() => void handleEditSave()}
                     disabled={isBulkApproving || isSavingEdit}
-                    className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isSavingEdit ? 'Saving...' : 'Save'}
                   </button>

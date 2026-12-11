@@ -209,7 +209,7 @@ function CallbackActionCard({
           {callback.patient_phone ? (
             <a
               href={`tel:${callback.patient_phone}`}
-              className="mt-0.5 block break-all text-xs font-semibold text-teal-700 hover:underline"
+              className="mt-0.5 block break-all text-xs font-semibold text-brand-700 hover:underline"
             >
               {callback.patient_phone}
             </a>
@@ -230,7 +230,7 @@ function CallbackActionCard({
         disabled={isUpdating}
         aria-label={`Mark callback completed for ${caller}`}
         onClick={() => void onComplete(callback.id)}
-        className="mt-3 rounded-xl border-2 border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-700 transition-colors hover:bg-teal-100 disabled:cursor-wait disabled:opacity-60"
+        className="mt-3 rounded-xl border-2 border-brand-300 bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-700 transition-colors hover:bg-brand-100 disabled:cursor-wait disabled:opacity-60"
       >
         {isUpdating ? 'Completing…' : 'Callback completed'}
       </button>
@@ -289,7 +289,7 @@ function TodayBookingListItem({
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <p className="break-words text-sm font-bold text-slate-900">{appointment.patientName}</p>
-          <span className="rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-700">
+          <span className="rounded-full border border-brand-200 bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">
             {appointmentStatusLabel(appointment.status)}
           </span>
         </div>
@@ -821,7 +821,7 @@ export function HomePageContent() {
         />
       ) : (
         <>
-          <div className="mb-6 rounded-[22px] bg-gradient-to-br from-brand-700 to-slate-900 p-6 text-white shadow-card">
+          <div className="portal-banner mb-6 rounded-[22px] p-6 text-white shadow-card">
             <div className="portal-feature-grid gap-6">
               <div>
                 <h2 className="text-xl font-black">
@@ -829,7 +829,7 @@ export function HomePageContent() {
                     ? 'Your clinic day at a glance'
                     : `Vaidhyaa dashboard for ${me?.user.name ?? 'your clinic'}`}
                 </h2>
-                <p className="mt-2 text-sm text-teal-100">
+                <p className="mt-2 text-sm text-brand-100">
                   {effectiveRole === 'doctor'
                     ? 'You see only your appointments and schedule tools in this milestone shell.'
                     : `${pendingStaffActions} ${pendingStaffActions === 1 ? 'request needs' : 'requests need'} action today.${
@@ -848,7 +848,7 @@ export function HomePageContent() {
               </div>
               <div className="text-center lg:text-left">
                 <p className="text-4xl font-black">{pendingStaffActions}</p>
-                <p className="text-sm text-teal-100">pending staff actions</p>
+                <p className="text-sm text-brand-100">pending staff actions</p>
               </div>
             </div>
           </div>

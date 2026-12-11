@@ -44,7 +44,7 @@ function formFromProfile(profile: ClinicProfile): ClinicProfileForm {
 }
 
 const inputClassName =
-  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
+  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-600/15 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
 
 const labelClassName = 'mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500';
 
@@ -344,7 +344,7 @@ export function ClinicProfileEditModal({ profile, onSave, onClose }: ClinicProfi
             <button
               type="submit"
               disabled={isSaving}
-              className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSaving ? 'Saving…' : 'Save'}
             </button>

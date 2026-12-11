@@ -142,7 +142,7 @@ export function PlatformClinicsList() {
           <button
             type="button"
             onClick={() => void loadClinics()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -283,7 +283,7 @@ export function PlatformClinicsList() {
             <button
               type="button"
               onClick={() => setIsOnboardingDetailOpen(false)}
-              className="mt-4 rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+              className="mt-4 rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
             >
               Close
             </button>

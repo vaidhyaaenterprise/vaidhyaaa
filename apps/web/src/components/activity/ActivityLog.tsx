@@ -28,9 +28,9 @@ type LoadState =
 
 const DEFAULT_FILTERS: Filters = { from: '', to: '', order: 'desc', actor: 'all' };
 const INPUT_CLASS =
-  'mt-1.5 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50 disabled:text-slate-400';
+  'mt-1.5 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50 disabled:text-slate-400';
 const PRIMARY_BUTTON =
-  'rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50';
 const SECONDARY_BUTTON =
   'rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -315,7 +315,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
               {page ? ` Dates and times use ${page.timezone}.` : ''}
             </p>
             {page && refreshing ? (
-              <p role="status" className="mt-2 text-xs font-semibold text-teal-700">
+              <p role="status" className="mt-2 text-xs font-semibold text-brand-700">
                 Updating activity…
               </p>
             ) : null}
@@ -400,7 +400,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                               </p>
                             ) : null}
                             <span
-                              className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${entry.source === 'manual' ? 'bg-blue-50 text-blue-700' : 'bg-teal-50 text-teal-700'}`}
+                              className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${entry.source === 'manual' ? 'bg-blue-50 text-blue-700' : 'bg-brand-50 text-brand-700'}`}
                             >
                               {entry.source === 'manual' ? 'Manual activity' : 'Portal activity'}
                             </span>

@@ -132,18 +132,18 @@ export function AgentToggle() {
     <div className="flex flex-col items-start gap-2">
       <div
         className={`flex items-center gap-3 rounded-full border-2 px-4 py-2.5 ${
-          enabled ? 'border-emerald-300 bg-emerald-50' : 'border-slate-300 bg-slate-100'
+          enabled ? 'border-brand-300 bg-brand-50' : 'border-slate-300 bg-slate-100'
         }`}
         aria-label="AI Voice Agent status"
         aria-busy={loading || saving}
       >
         <span
-          className={`h-2.5 w-2.5 rounded-full ${enabled ? 'bg-emerald-600' : 'bg-slate-400'}`}
+          className={`h-2.5 w-2.5 rounded-full ${enabled ? 'bg-brand-700' : 'bg-slate-400'}`}
         />
         <div className="mr-2">
           <p className="text-sm font-bold text-slate-900">AI Voice Agent</p>
           <p
-            className={`text-xs font-bold ${enabled ? 'text-emerald-700' : 'text-slate-500'}`}
+            className={`text-xs font-bold ${enabled ? 'text-brand-800' : 'text-slate-500'}`}
             aria-live="polite"
           >
             {status}
@@ -157,7 +157,7 @@ export function AgentToggle() {
           disabled={!clinicId || !saved || loading || saving}
           onClick={() => void handleToggle()}
           className={`relative h-[26px] w-[46px] rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-            enabled ? 'bg-emerald-600' : 'bg-slate-400'
+            enabled ? 'bg-brand-700' : 'bg-slate-400'
           }`}
           title={enabled ? 'Pause AI voice agent' : 'Enable AI voice agent'}
         >
@@ -177,7 +177,7 @@ export function AgentToggle() {
         <button
           type="button"
           onClick={() => setReadAttempt((attempt) => attempt + 1)}
-          className="text-xs font-bold text-teal-700 underline hover:text-teal-800"
+          className="text-xs font-bold text-brand-700 underline hover:text-brand-800"
         >
           Retry voice agent status
         </button>

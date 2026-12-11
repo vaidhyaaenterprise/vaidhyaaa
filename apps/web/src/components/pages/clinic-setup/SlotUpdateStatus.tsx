@@ -62,7 +62,7 @@ export function SlotUpdateStatus({
     return (
       <p
         role="status"
-        className="mb-4 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-800"
+        className="mb-4 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800"
       >
         Appointment slots are up to date.
       </p>

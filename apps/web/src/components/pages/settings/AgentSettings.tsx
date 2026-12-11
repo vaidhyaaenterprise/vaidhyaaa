@@ -143,7 +143,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
                   setTempSettings({ ...tempSettings, agentEnabled: e.target.checked })
                 }
                 disabled={saving || !tempSettings.onboardingComplete}
-                className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
               />
               <div>
                 <span className="text-sm font-bold text-slate-900">Enable voice agent</span>
@@ -168,7 +168,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
               onChange={(e) =>
                 setTempSettings({ ...tempSettings, bookingMode: e.target.value as BookingMode })
               }
-              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
             >
               <option value="pending_confirmation">Pending confirmation</option>
               <option value="auto_confirm">Auto confirmation</option>
@@ -192,7 +192,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
                   language: event.target.value as AgentLanguage,
                 })
               }
-              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+              className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
             >
               <option value="ta_tanglish">Tanglish</option>
               <option value="english">English</option>
@@ -208,7 +208,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
             <button
               onClick={() => void handleSave()}
               disabled={saving}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? 'Saving…' : 'Save'}
             </button>

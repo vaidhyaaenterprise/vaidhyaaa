@@ -13,5 +13,11 @@ export function assertVercelDeploymentEnv(env: ApiEnv): void {
     throw new Error('AUTH_MODE=dev is not allowed for a Vercel deployment.');
   }
 
+  if (!env.INTEGRATION_API_TOKEN) {
+    throw new Error(
+      'INTEGRATION_API_TOKEN is required to authorize Sarvam and other integrations.',
+    );
+  }
+
   assertSupabaseTransactionPoolerUrl(env.DATABASE_URL);
 }

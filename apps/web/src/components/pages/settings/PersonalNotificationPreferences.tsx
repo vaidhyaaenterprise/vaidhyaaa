@@ -80,7 +80,7 @@ export function PersonalNotificationPreferences({ embedded = false }: { embedded
           <button
             type="button"
             onClick={() => setRetry((value) => value + 1)}
-            className="mt-2 text-sm font-bold text-teal-700 hover:underline"
+            className="mt-2 text-sm font-bold text-brand-700 hover:underline"
           >
             Retry number
           </button>

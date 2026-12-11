@@ -388,7 +388,7 @@ export function SettingsPageContent() {
         <button
           type="button"
           onClick={() => void loadSettings()}
-          className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+          className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
         >
           Retry
         </button>

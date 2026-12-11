@@ -211,7 +211,7 @@ export function ClinicHours() {
           <button
             type="button"
             onClick={() => void loadHours()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -238,7 +238,7 @@ export function ClinicHours() {
       </div>
 
       {notice && (
-        <p role="status" className="mb-4 rounded-lg bg-teal-50 p-3 text-sm text-teal-800">
+        <p role="status" className="mb-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
           {notice}
         </p>
       )}
@@ -283,7 +283,7 @@ export function ClinicHours() {
                     <span className="font-bold text-slate-900">{day}</span>
                     <button
                       onClick={() => addTimeSlot(day)}
-                      className="rounded-lg border border-green-300 bg-green-50 px-2 py-1 text-xs font-bold text-green-700 hover:bg-green-100"
+                      className="rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-xs font-bold text-brand-800 hover:bg-brand-100"
                     >
                       + Add slot
                     </button>
@@ -305,7 +305,7 @@ export function ClinicHours() {
                               type="time"
                               value={slot.startTime}
                               onChange={(e) => updateTimeSlot(slot.id, 'startTime', e.target.value)}
-                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                             />
                           </label>
                           <label className="block min-w-0">
@@ -316,7 +316,7 @@ export function ClinicHours() {
                               type="time"
                               value={slot.endTime}
                               onChange={(e) => updateTimeSlot(slot.id, 'endTime', e.target.value)}
-                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                              className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                             />
                           </label>
                           <RemoveIconButton
@@ -336,7 +336,7 @@ export function ClinicHours() {
             <button
               onClick={() => void handleSave()}
               disabled={saving}
-              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving
                 ? conflicts.length > 0

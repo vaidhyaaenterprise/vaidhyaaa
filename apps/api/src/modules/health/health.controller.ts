@@ -2,6 +2,7 @@ import { Controller, Get, HttpStatus, Inject, Res } from '@nestjs/common';
 import { FastifyReply } from 'fastify';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
 
 import { HealthService } from './health.service';
 
@@ -18,7 +19,7 @@ export class HealthController {
     };
   }
 
-  @Public()
+  @IntegrationClient()
   @Get('infra')
   async getInfraHealth(@Res({ passthrough: true }) response: FastifyReply) {
     const status = await this.healthService.getInfraStatus();

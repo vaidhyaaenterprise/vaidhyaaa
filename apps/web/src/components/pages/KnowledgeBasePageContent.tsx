@@ -358,7 +358,7 @@ export function KnowledgeBasePageContent() {
           <button
             type="button"
             onClick={() => void loadEntries()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -594,7 +594,7 @@ export function KnowledgeBasePageContent() {
       <div className="mb-4 flex justify-end">
         <button
           onClick={() => setIsManualFormOpen(true)}
-          className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800"
+          className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800"
         >
           Manage Knowledge Q&A
         </button>
@@ -648,7 +648,7 @@ export function KnowledgeBasePageContent() {
             <button
               type="button"
               onClick={() => setIsManualFormOpen(true)}
-              className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
+              className="rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800"
             >
               Add your first answers
             </button>

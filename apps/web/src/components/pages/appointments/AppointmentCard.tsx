@@ -163,7 +163,7 @@ export function AppointmentCard({
         className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
           appointment.visitType === 'new'
             ? 'border-purple-300 bg-purple-50 text-purple-700'
-            : 'border-teal-300 bg-teal-50 text-teal-700'
+            : 'border-brand-300 bg-brand-50 text-brand-700'
         }`}
       >
         {appointment.visitType === 'new' ? 'New' : 'Follow-up'}
@@ -342,7 +342,7 @@ export function AppointmentCard({
                   setEditTimeError(null);
                 }}
                 disabled={isSavingTime}
-                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold normal-case tracking-normal text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold normal-case tracking-normal text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               />
             </label>
             <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -355,7 +355,7 @@ export function AppointmentCard({
                   setEditTimeError(null);
                 }}
                 disabled={isSavingTime}
-                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold normal-case tracking-normal text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold normal-case tracking-normal text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               />
             </label>
           </div>
@@ -406,14 +406,14 @@ export function AppointmentCard({
             aria-invalid={visitError ? true : undefined}
             aria-describedby={visitError ? `visit-error-${appointment.id}` : undefined}
             placeholder="Enter visit reason (required)..."
-            className="mb-2 w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+            className="mb-2 w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
             rows={2}
           />
           <div className="flex gap-2">
             <button
               onClick={() => void handleMarkVisitedSave()}
               disabled={isSavingVisit || !visitReason.trim() || !canMarkVisited}
-              className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSavingVisit ? 'Saving Visit…' : 'Save Visit'}
             </button>

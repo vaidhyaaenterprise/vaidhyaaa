@@ -45,7 +45,7 @@ type UserCredentialModalProps = {
 };
 
 const inputClassName =
-  'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-semibold text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-teal-600 focus:ring-4 focus:ring-teal-600/10 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
+  'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-semibold text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-4 focus:ring-brand-600/10 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
 const labelClassName = 'mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500';
 
 function normalizeDoctorPhone(value: string | null | undefined): string {
@@ -288,7 +288,7 @@ export function UserCredentialModal({
       >
         <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5 sm:px-7">
           <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-teal-700">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-brand-700">
               Secure clinic access
             </p>
             <h2 id={titleId} className="text-xl font-bold text-slate-900">
@@ -341,7 +341,7 @@ export function UserCredentialModal({
                     <button
                       type="button"
                       onClick={() => void copyValue(field, value)}
-                      className="flex shrink-0 items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-bold text-teal-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-teal-50"
+                      className="flex shrink-0 items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-bold text-brand-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-brand-50"
                     >
                       <span className="h-4 w-4">
                         <CopyIcon />
@@ -365,7 +365,7 @@ export function UserCredentialModal({
             <button
               type="button"
               onClick={onClose}
-              className="mt-6 w-full rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-teal-700/20 transition hover:bg-teal-800"
+              className="mt-6 w-full rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-brand-700/20 transition hover:bg-brand-800"
             >
               Done
             </button>
@@ -384,7 +384,7 @@ export function UserCredentialModal({
                       aria-pressed={role === option}
                       className={`rounded-xl px-4 py-2.5 text-sm font-bold transition ${
                         role === option
-                          ? 'bg-white text-teal-800 shadow-sm ring-1 ring-slate-200'
+                          ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200'
                           : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
@@ -405,7 +405,7 @@ export function UserCredentialModal({
                     Role and doctor association cannot be changed
                   </p>
                 </div>
-                <span className="rounded-full bg-teal-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-teal-800">
+                <span className="rounded-full bg-brand-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-brand-800">
                   {editingUser?.role === 'admin' ? 'Clinic admin' : 'Doctor'}
                 </span>
               </div>
@@ -511,7 +511,7 @@ export function UserCredentialModal({
               <div className="mt-2 flex items-center justify-between gap-3 text-xs">
                 <span className="text-slate-500">Clinic ID suffix is fixed</span>
                 {previewUsername ? (
-                  <code className="min-w-0 truncate font-bold text-teal-700">
+                  <code className="min-w-0 truncate font-bold text-brand-700">
                     {previewUsername}
                   </code>
                 ) : null}
@@ -622,7 +622,7 @@ export function UserCredentialModal({
               <button
                 type="submit"
                 disabled={!canSubmit || submitting}
-                className="rounded-xl bg-teal-700 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-teal-700/20 transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
+                className="rounded-xl bg-brand-700 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-brand-700/20 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
               >
                 {submitting ? 'Saving…' : isEditing ? 'Save changes' : 'Create login'}
               </button>

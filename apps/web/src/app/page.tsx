@@ -2,6 +2,7 @@
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { RequireAuth } from '@/components/auth/RequireAuth';
+import { LandingPage } from '@/components/landing/LandingPage';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { LoadingState } from '@/components/ui/StateViews';
@@ -15,6 +16,8 @@ export default function HomePage() {
   useEffect(() => {
     if (status === 'authenticated' && effectiveRole === 'doctor') router.replace('/doctor');
   }, [effectiveRole, router, status]);
+
+  if (status === 'unauthenticated') return <LandingPage />;
 
   if (status !== 'authenticated') {
     return (

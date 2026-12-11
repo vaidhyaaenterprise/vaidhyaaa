@@ -862,7 +862,7 @@ export function ManualAppointmentModal({
               <button
                 type="button"
                 onClick={onRetryReferenceData}
-                className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
+                className="rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800"
               >
                 Try again
               </button>
@@ -911,7 +911,7 @@ export function ManualAppointmentModal({
                 value={formData.patientName}
                 onChange={(e) => setFormData({ ...formData, patientName: e.target.value })}
                 placeholder="Enter patient name"
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                 required
               />
             </div>
@@ -932,7 +932,7 @@ export function ManualAppointmentModal({
                 maxLength={10}
                 autoComplete="tel-national"
                 aria-describedby="manual-patient-phone-help"
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                 required
               />
               <p id="manual-patient-phone-help" className="mt-1.5 text-xs text-slate-500">
@@ -951,7 +951,7 @@ export function ManualAppointmentModal({
                   value={formData.patientAge}
                   onValueChange={(value) => setFormData({ ...formData, patientAge: value })}
                   placeholder="e.g. 38"
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                   required
                 />
               </div>
@@ -964,7 +964,7 @@ export function ManualAppointmentModal({
                   type="date"
                   value={formData.patientDateOfBirth}
                   onChange={(e) => setFormData({ ...formData, patientDateOfBirth: e.target.value })}
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                   max={todayIsoDate ?? undefined}
                 />
                 {formData.visitType === 'follow_up' &&
@@ -1001,7 +1001,7 @@ export function ManualAppointmentModal({
                       appointmentEnd: undefined,
                     })
                   }
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                   required
                 >
                   {availableDoctors.map((doctor) => (
@@ -1028,7 +1028,7 @@ export function ManualAppointmentModal({
                       appointmentEnd: undefined,
                     })
                   }
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                   required
                 >
                   {serviceOptionsForDoctor.map((service) => (
@@ -1058,7 +1058,7 @@ export function ManualAppointmentModal({
                     }}
                     aria-haspopup="dialog"
                     aria-expanded={isDatePickerOpen}
-                    className="flex w-full items-center justify-between rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                    className="flex w-full items-center justify-between rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                   >
                     <span>
                       {formData.appointmentDate
@@ -1126,9 +1126,9 @@ export function ManualAppointmentModal({
                             styleClass = 'bg-amber-100 text-amber-900 hover:bg-amber-200';
                           }
                           if (isSelected) {
-                            styleClass = 'bg-teal-700 text-white shadow-sm hover:bg-teal-800';
+                            styleClass = 'bg-brand-700 text-white shadow-sm hover:bg-brand-800';
                           } else if (isToday) {
-                            styleClass = `${styleClass} ring-1 ring-teal-300`;
+                            styleClass = `${styleClass} ring-1 ring-brand-300`;
                           }
 
                           const title = [
@@ -1180,7 +1180,7 @@ export function ManualAppointmentModal({
                           type="button"
                           disabled={!todayIsoDate}
                           onClick={pickTodayDate}
-                          className="text-xs font-bold text-teal-700 hover:text-teal-800 disabled:cursor-not-allowed disabled:text-slate-300"
+                          className="text-xs font-bold text-brand-700 hover:text-brand-800 disabled:cursor-not-allowed disabled:text-slate-300"
                         >
                           Today
                         </button>
@@ -1220,7 +1220,7 @@ export function ManualAppointmentModal({
                       appointmentEnd: selected.appointmentEnd,
                     }));
                   }}
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                   required={!showOverride}
                   disabled={slotsLoading || (!showOverride && slotOptions.length === 0)}
                 >
@@ -1261,7 +1261,7 @@ export function ManualAppointmentModal({
                       type="time"
                       value={effectiveAppointmentTime}
                       onChange={(e) => setManualOverrideTime(e.target.value)}
-                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                       required={showOverride}
                     />
                   </div>
@@ -1277,7 +1277,7 @@ export function ManualAppointmentModal({
                 value={formData.reasonForVisit}
                 onChange={(e) => setFormData({ ...formData, reasonForVisit: e.target.value })}
                 placeholder="Describe the reason for visit"
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                 rows={3}
                 required
               />
@@ -1297,7 +1297,7 @@ export function ManualAppointmentModal({
                     onChange={(e) =>
                       setFormData({ ...formData, visitType: e.target.value as 'new' | 'follow_up' })
                     }
-                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                   />
                   <span className="text-sm font-semibold text-slate-900">New patient</span>
                 </label>
@@ -1310,7 +1310,7 @@ export function ManualAppointmentModal({
                     onChange={(e) =>
                       setFormData({ ...formData, visitType: e.target.value as 'new' | 'follow_up' })
                     }
-                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                   />
                   <span className="text-sm font-semibold text-slate-900">Follow-up</span>
                 </label>
@@ -1324,7 +1324,7 @@ export function ManualAppointmentModal({
                     type="checkbox"
                     checked={showOverride}
                     onChange={(e) => setShowOverride(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                   />
                   <span className="text-sm font-semibold text-slate-900">
                     Override clinic hours
@@ -1341,7 +1341,7 @@ export function ManualAppointmentModal({
                       value={formData.overrideReason}
                       onChange={(e) => setFormData({ ...formData, overrideReason: e.target.value })}
                       placeholder="Explain why this appointment is outside normal hours"
-                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                       required={showOverride}
                     />
                   </div>
@@ -1365,7 +1365,7 @@ export function ManualAppointmentModal({
               disabled={
                 isSubmitting || (!showOverride && (!formData.slotId || slotOptions.length === 0))
               }
-              className="flex-1 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex-1 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSubmitting ? 'Creating appointment…' : 'Create appointment'}
             </button>

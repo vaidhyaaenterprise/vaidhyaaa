@@ -131,6 +131,7 @@ export class SlotHoldService {
     patientId?: string | null;
     patientName: string;
     reasonForVisit: string;
+    isFollowup?: boolean;
     routingSource?: string | null;
     expectedDoctorId?: string;
     expectedClinicServiceId?: string;
@@ -232,6 +233,7 @@ export class SlotHoldService {
             appointmentStart: slot.startTime,
             appointmentEnd: slot.endTime,
             status: 'pending_confirmation',
+            isFollowup: input.isFollowup ?? false,
             routingSource: input.routingSource ?? 'service_router',
             sourceSessionId: input.sessionId ?? null,
           },

@@ -16,6 +16,8 @@
         "APP_ENV",
         "DATABASE_URL",
         "JWT_SECRET",
+        "INTEGRATION_API_TOKEN",
+        "INTEGRATION_API_TOKEN_PREVIOUS",
         "AUTH_MODE",
         "API_BASE_URL",
         "LOG_LEVEL",

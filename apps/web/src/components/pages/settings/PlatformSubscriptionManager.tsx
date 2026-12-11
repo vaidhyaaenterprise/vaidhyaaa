@@ -139,7 +139,7 @@ export function PlatformSubscriptionManager({
               <select
                 value={planKey}
                 onChange={(e) => setPlanKey(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               >
                 {PLAN_OPTIONS.map((plan) => (
                   <option key={plan.planKey} value={plan.planKey}>
@@ -156,7 +156,7 @@ export function PlatformSubscriptionManager({
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as SubscriptionStatus)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               >
                 {SUBSCRIPTION_STATUSES.map((s) => (
                   <option key={s.value} value={s.value}>
@@ -176,7 +176,7 @@ export function PlatformSubscriptionManager({
                 onChange={(e) =>
                   setTrialEnd(e.target.value ? `${e.target.value}T00:00:00.000Z` : '')
                 }
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               />
             </div>
 
@@ -189,7 +189,7 @@ export function PlatformSubscriptionManager({
                 onChange={(e) => setNotes(e.target.value)}
                 rows={3}
                 placeholder="Reason for plan change, special terms, etc."
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
               />
             </div>
 

@@ -98,7 +98,7 @@ export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQ
           <div
             key={entry.id}
             className={`rounded-xl border p-4 ${
-              editingId === entry.id ? 'border-teal-300 bg-teal-50' : 'border-slate-200 bg-slate-50'
+              editingId === entry.id ? 'border-brand-300 bg-brand-50' : 'border-slate-200 bg-slate-50'
             }`}
           >
             <div className="mb-3">
@@ -112,7 +112,7 @@ export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQ
                       value={editForm.question}
                       onChange={(e) => setEditForm({ ...editForm, question: e.target.value })}
                       disabled={isSavingEdit}
-                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                       rows={2}
                     />
                   </div>
@@ -124,7 +124,7 @@ export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQ
                       value={editForm.answer}
                       onChange={(e) => setEditForm({ ...editForm, answer: e.target.value })}
                       disabled={isSavingEdit}
-                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                       rows={3}
                     />
                   </div>
@@ -136,7 +136,7 @@ export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQ
                       value={editForm.category}
                       onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
                       disabled={isSavingEdit}
-                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/12"
+                      className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
                     >
                       {categories.map((cat) => (
                         <option key={cat.id} value={cat.id}>
@@ -190,7 +190,7 @@ export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQ
                   <button
                     onClick={() => void handleEditSave()}
                     disabled={isSavingEdit}
-                    className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isSavingEdit ? 'Saving...' : 'Save'}
                   </button>

@@ -593,13 +593,13 @@ export function TodayQueue() {
             Appointment date
           </label>
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex min-w-0 flex-1 items-center rounded-xl border border-slate-200 bg-white p-1 shadow-sm focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/15">
+            <div className="flex min-w-0 flex-1 items-center rounded-xl border border-slate-200 bg-white p-1 shadow-sm focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/15">
               <button
                 type="button"
                 aria-label="Previous day"
                 disabled={!selectedDate}
                 onClick={() => selectDate(shiftDate(selectedDate, -1))}
-                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-slate-500 hover:bg-slate-50 hover:text-teal-700 disabled:opacity-40"
+                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-slate-500 hover:bg-slate-50 hover:text-brand-700 disabled:opacity-40"
               >
                 <span aria-hidden="true">‹</span>
               </button>
@@ -620,7 +620,7 @@ export function TodayQueue() {
                 aria-label="Next day"
                 disabled={!selectedDate}
                 onClick={() => selectDate(shiftDate(selectedDate, 1))}
-                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-slate-500 hover:bg-slate-50 hover:text-teal-700 disabled:opacity-40"
+                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-xl text-slate-500 hover:bg-slate-50 hover:text-brand-700 disabled:opacity-40"
               >
                 <span aria-hidden="true">›</span>
               </button>
@@ -631,7 +631,7 @@ export function TodayQueue() {
               onClick={() => {
                 if (todayDate) selectDate(todayDate);
               }}
-              className="h-12 shrink-0 rounded-xl border border-teal-200 bg-teal-50 px-4 text-sm font-bold text-teal-800 transition hover:bg-teal-100 disabled:cursor-default disabled:border-slate-200 disabled:bg-white disabled:text-slate-400"
+              className="h-12 shrink-0 rounded-xl border border-brand-200 bg-brand-50 px-4 text-sm font-bold text-brand-800 transition hover:bg-brand-100 disabled:cursor-default disabled:border-slate-200 disabled:bg-white disabled:text-slate-400"
             >
               Today
             </button>
@@ -675,7 +675,7 @@ export function TodayQueue() {
       {queueReady && availability ? (
         <section
           aria-label="Appointment summary"
-          className="mb-5 rounded-[22px] bg-gradient-to-br from-teal-700 to-slate-900 p-5 sm:p-6"
+          className="portal-banner mb-5 rounded-[22px] p-5 sm:p-6"
         >
           <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)] xl:items-center">
             <div className="min-w-0">
@@ -683,11 +683,11 @@ export function TodayQueue() {
                 {patients.length} {patients.length === 1 ? 'appointment' : 'appointments'}{' '}
                 {isViewingToday ? 'today' : `on ${selectedDateLabelShort}`}
               </h2>
-              <p className="mt-1 text-[13px] text-teal-100">
+              <p className="mt-1 text-[13px] text-brand-100">
                 Confirmed and visited appointments for the selected date.
               </p>
               <section aria-label="Working hours" className="mt-4">
-                <p className="mb-2 text-xs font-bold text-teal-100">Working hours</p>
+                <p className="mb-2 text-xs font-bold text-brand-100">Working hours</p>
                 {availability.windows.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {availability.windows.map((window) => (
@@ -703,7 +703,7 @@ export function TodayQueue() {
                   <p className="text-sm font-semibold text-white">{availability.message}</p>
                 )}
               </section>
-              <div className="mt-3 flex flex-wrap gap-x-2 gap-y-1 text-xs text-teal-100">
+              <div className="mt-3 flex flex-wrap gap-x-2 gap-y-1 text-xs text-brand-100">
                 <span className="font-bold">Services:</span>
                 {availability.serviceNames.length ? (
                   <span>{availability.serviceNames.join(' · ')}</span>
@@ -723,7 +723,7 @@ export function TodayQueue() {
                   className="min-w-0 rounded-2xl border border-white/15 bg-white/10 px-2 py-4 text-center"
                 >
                   <dd className="text-2xl font-black text-white">{stat.value}</dd>
-                  <dt className="mt-1 text-xs font-semibold text-teal-100">{stat.label}</dt>
+                  <dt className="mt-1 text-xs font-semibold text-brand-100">{stat.label}</dt>
                 </div>
               ))}
             </dl>
@@ -1039,7 +1039,7 @@ function PatientCard({
     <article
       className={`cursor-pointer rounded-[18px] border p-[14px] transition-all ${
         selected
-          ? 'border-teal-700 bg-green-50 shadow-[inset_3px_0_0_#0f766e]'
+          ? 'border-brand-700 bg-brand-50 shadow-[inset_3px_0_0_#2463eb]'
           : 'border-slate-200 bg-white hover:border-slate-300'
       }`}
       onClick={() => onSelect(patient.id)}
@@ -1096,7 +1096,7 @@ function PatientCard({
 
       {/* In-progress note */}
       {patient.status === 'in-progress' && (
-        <p className="mt-2 text-xs font-bold text-teal-700">
+        <p className="mt-2 text-xs font-bold text-brand-700">
           ⚠ Consultation in progress — see panel
         </p>
       )}
@@ -1131,14 +1131,14 @@ function ConsultationPanel({
   return (
     <aside className="overflow-hidden rounded-[22px] border border-slate-200 bg-white shadow-lg">
       {/* Header */}
-      <div className="bg-gradient-to-br from-teal-700 to-slate-900 px-[22px] py-[18px] text-white">
+      <div className="portal-banner px-[22px] py-[18px] text-white">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-teal-200">
+            <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-brand-200">
               Current Consultation
             </p>
             <p className="text-xl font-black">{patient.name}</p>
-            <p className="mt-1 text-[13px] text-teal-100">
+            <p className="mt-1 text-[13px] text-brand-100">
               {[demographicLabel(patient), patient.phone].filter(Boolean).join(' · ') ||
                 'Patient details not recorded'}
             </p>
@@ -1148,7 +1148,7 @@ function ConsultationPanel({
           </div>
         </div>
         <div className="mt-3 rounded-xl border border-white/[0.15] bg-white/[0.1] px-3 py-2 text-[13px]">
-          <b className="text-teal-200">Chief Complaint:</b> {patient.reason}
+          <b className="text-brand-200">Chief Complaint:</b> {patient.reason}
         </div>
       </div>
 
@@ -1157,7 +1157,7 @@ function ConsultationPanel({
         {/* Visit History */}
         <div>
           <div className="mb-[10px] flex items-center gap-2 text-sm font-extrabold text-slate-900">
-            <span className="text-teal-700">↺</span> Visit History
+            <span className="text-brand-700">↺</span> Visit History
           </div>
           {patient.history.length > 0 ? (
             <div className="flex flex-col gap-[14px] border-l-[3px] border-slate-200 pl-[14px]">
@@ -1168,10 +1168,10 @@ function ConsultationPanel({
                   className="relative w-full text-left hover:underline"
                   onClick={() => onShowHistory(h)}
                 >
-                  <span className="absolute -left-[21px] top-[3px] h-[11px] w-[11px] rounded-full bg-teal-700 shadow-[0_0_0_4px_#ccfbf1]" />
+                  <span className="absolute -left-[21px] top-[3px] h-[11px] w-[11px] rounded-full bg-brand-700 shadow-[0_0_0_4px_#dbeafe]" />
                   <p className="text-[13px] font-bold text-slate-900">{h.date}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{h.reason}</p>
-                  <p className="mt-0.5 text-xs font-bold text-teal-700">Dx: {h.diagnosis}</p>
+                  <p className="mt-0.5 text-xs font-bold text-brand-700">Dx: {h.diagnosis}</p>
                   <p className="mt-0.5 text-[11px] text-slate-400">
                     by {formatDoctorName(h.doctor)}
                   </p>
@@ -1190,7 +1190,7 @@ function ConsultationPanel({
         {/* Examination Notes */}
         <div>
           <div className="mb-[10px] flex items-center gap-2 text-sm font-extrabold text-slate-900">
-            <span className="text-teal-700">⚕</span> Examination Notes
+            <span className="text-brand-700">⚕</span> Examination Notes
           </div>
           <div className="mb-3">
             <label
@@ -1201,7 +1201,7 @@ function ConsultationPanel({
             </label>
             <textarea
               id="noteField"
-              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               rows={3}
               placeholder="Enter examination findings, observations..."
               defaultValue={patient.visitNote ?? ''}
@@ -1217,7 +1217,7 @@ function ConsultationPanel({
             <input
               id="diagnosisField"
               type="text"
-              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               placeholder="e.g. Osteoarthritis Grade II – Left Knee"
               defaultValue={patient.diagnosis ?? ''}
             />
@@ -1231,7 +1231,7 @@ function ConsultationPanel({
             </label>
             <textarea
               id="adviceField"
-              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               rows={3}
               placeholder="Advice, medicines, dosage, follow-up instructions..."
               defaultValue={patient.advice ?? ''}
@@ -1252,7 +1252,7 @@ function ConsultationPanel({
                   ? undefined
                   : 'Mark as Visited is available only on the appointment date.'
               }
-              className="flex-1 rounded-[13px] bg-teal-700 px-4 py-[10px] text-[13px] font-extrabold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex-1 rounded-[13px] bg-brand-700 px-4 py-[10px] text-[13px] font-extrabold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isMarkingVisited ? 'Saving...' : '✓ Mark as Visited'}
             </button>

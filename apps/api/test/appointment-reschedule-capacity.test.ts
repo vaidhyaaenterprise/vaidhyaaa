@@ -154,66 +154,69 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
     expect(harness.kick).not.toHaveBeenCalled();
   });
 
-  it('atomically moves the appointment and releases its old active hold association', async () => {
-    const harness = createHarness();
+  it.each(['pending_confirmation', 'confirmed'])(
+    'atomically moves a %s appointment without changing its status and releases its old hold',
+    async (status) => {
+      const harness = createHarness({ appointment: createAppointment({ status }) });
 
-    await expect(
-      harness.service.rescheduleAppointmentTime({
-        clinicId: 'clinic-1',
-        appointmentId: 'appointment-1',
-        newSlotId: 'slot-new',
-        actorUserId: 'admin-1',
-      }),
-    ).resolves.toEqual(harness.updatedAppointment);
+      await expect(
+        harness.service.rescheduleAppointmentTime({
+          clinicId: 'clinic-1',
+          appointmentId: 'appointment-1',
+          newSlotId: 'slot-new',
+          actorUserId: 'admin-1',
+        }),
+      ).resolves.toEqual(harness.updatedAppointment);
 
-    expect(harness.appointmentLifecycle.findAppointmentByIdForUpdate).toHaveBeenCalledWith(
-      'clinic-1',
-      'appointment-1',
-      harness.tx,
-    );
-    expect(harness.withSlotForUpdate).toHaveBeenCalledWith(
-      'clinic-1',
-      'slot-new',
-      expect.any(Function),
-    );
-    expect(harness.slots.updateHoldStatus).toHaveBeenCalledWith(
-      'clinic-1',
-      'hold-old',
-      'released',
-      harness.tx,
-    );
-    expect(harness.slots.updateAppointmentSlotAndTime).toHaveBeenCalledWith(
-      'clinic-1',
-      'appointment-1',
-      {
-        slotId: 'slot-new',
-        slotHoldId: null,
-        appointmentStart: '2026-09-22 10:00:00',
-        appointmentEnd: '2026-09-22 10:30:00',
-      },
-      harness.tx,
-    );
-    expect(harness.appointmentLifecycle.insertAppointmentEvent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: 'appointment.rescheduled',
-        actorUserId: 'admin-1',
-        oldValuesJson: expect.objectContaining({
-          slot_id: 'slot-old',
-          slot_hold_id: 'hold-old',
+      expect(harness.appointmentLifecycle.findAppointmentByIdForUpdate).toHaveBeenCalledWith(
+        'clinic-1',
+        'appointment-1',
+        harness.tx,
+      );
+      expect(harness.withSlotForUpdate).toHaveBeenCalledWith(
+        'clinic-1',
+        'slot-new',
+        expect.any(Function),
+      );
+      expect(harness.slots.updateHoldStatus).toHaveBeenCalledWith(
+        'clinic-1',
+        'hold-old',
+        'released',
+        harness.tx,
+      );
+      expect(harness.slots.updateAppointmentSlotAndTime).toHaveBeenCalledWith(
+        'clinic-1',
+        'appointment-1',
+        {
+          slotId: 'slot-new',
+          slotHoldId: null,
+          appointmentStart: '2026-09-22 10:00:00',
+          appointmentEnd: '2026-09-22 10:30:00',
+        },
+        harness.tx,
+      );
+      expect(harness.appointmentLifecycle.insertAppointmentEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'appointment.rescheduled',
+          actorUserId: 'admin-1',
+          oldValuesJson: expect.objectContaining({
+            slot_id: 'slot-old',
+            slot_hold_id: 'hold-old',
+          }),
+          newValuesJson: expect.objectContaining({
+            slot_id: 'slot-new',
+            slot_hold_id: null,
+          }),
         }),
-        newValuesJson: expect.objectContaining({
-          slot_id: 'slot-new',
-          slot_hold_id: null,
-        }),
-      }),
-      harness.tx,
-    );
-    expect(harness.changed).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'reschedule', {
-      tx: harness.tx,
-      previousStart: harness.appointment.appointmentStart,
-    });
-    expect(harness.kick).toHaveBeenCalledOnce();
-  });
+        harness.tx,
+      );
+      expect(harness.changed).toHaveBeenCalledWith('clinic-1', 'appointment-1', 'reschedule', {
+        tx: harness.tx,
+        previousStart: harness.appointment.appointmentStart,
+      });
+      expect(harness.kick).toHaveBeenCalledOnce();
+    },
+  );
 
   it('does not count its own reservation hold and converts that hold after the move', async () => {
     const reservationHold = {

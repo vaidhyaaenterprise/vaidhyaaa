@@ -353,7 +353,7 @@ export function UserManagement() {
 
   return (
     <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white font-sans shadow-sm">
-      <div className="border-b border-slate-100 bg-gradient-to-br from-white via-white to-teal-50/60 p-5 sm:p-6">
+      <div className="border-b border-slate-100 bg-gradient-to-br from-white via-white to-brand-50/60 p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h3 className="text-lg font-bold text-slate-900">User management</h3>
@@ -366,7 +366,7 @@ export function UserManagement() {
             onClick={() => void handleOpenCreate()}
             disabled={!clinicLoginNumber || userManagementBusy}
             aria-busy={preparingCreate}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-teal-700/20 transition hover:-translate-y-0.5 hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-brand-700/20 transition hover:-translate-y-0.5 hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
           >
             <span className="h-4 w-4">
               <PlusIcon />
@@ -385,7 +385,7 @@ export function UserManagement() {
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Active</p>
           </div>
           <div className="rounded-xl border border-slate-200/80 bg-white/90 px-3 py-2.5">
-            <p className="text-lg font-bold text-teal-700">#{clinicLoginNumber ?? '—'}</p>
+            <p className="text-lg font-bold text-brand-700">#{clinicLoginNumber ?? '—'}</p>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               Clinic ID
             </p>
@@ -428,7 +428,7 @@ export function UserManagement() {
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <div
-                    className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-sm font-bold ${user.role === 'doctor' ? 'bg-teal-100 text-teal-800' : 'bg-indigo-100 text-indigo-800'}`}
+                    className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-sm font-bold ${user.role === 'doctor' ? 'bg-brand-100 text-brand-800' : 'bg-indigo-100 text-indigo-800'}`}
                   >
                     {initials(user.name)}
                   </div>
@@ -452,7 +452,7 @@ export function UserManagement() {
                             : 'Account disabled'}
                       </span>
                     </div>
-                    <p className="mt-1 truncate text-sm font-semibold text-teal-700">
+                    <p className="mt-1 truncate text-sm font-semibold text-brand-700">
                       {user.username ?? 'Username not configured'}
                     </p>
                     <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -496,7 +496,7 @@ export function UserManagement() {
                         },
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <span className="h-3.5 w-3.5">
                       <EditIcon />

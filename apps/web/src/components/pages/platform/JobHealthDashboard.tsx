@@ -77,7 +77,7 @@ function HealthCard({
       {value !== null ? (
         <p
           className={`text-lg font-black ${
-            ok === false ? 'text-red-600' : ok === true ? 'text-teal-700' : 'text-slate-900'
+            ok === false ? 'text-red-600' : ok === true ? 'text-brand-700' : 'text-slate-900'
           }`}
         >
           {value}
@@ -223,7 +223,7 @@ export function JobHealthDashboard() {
           <button
             type="button"
             onClick={() => void loadHealth()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>

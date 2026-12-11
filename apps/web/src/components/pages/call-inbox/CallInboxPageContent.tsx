@@ -303,7 +303,7 @@ export function CallInboxPageContent() {
           <button
             type="button"
             onClick={() => void loadCalls()}
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
@@ -434,7 +434,7 @@ export function CallInboxPageContent() {
               aria-controls="call-inbox-outcome-menu"
               aria-expanded={outcomeMenuOpen}
               onClick={() => setOutcomeMenuOpen((open) => !open)}
-              className="flex min-h-12 min-w-48 items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white py-2 pl-4 pr-3 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              className="flex min-h-12 min-w-48 items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white py-2 pl-4 pr-3 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
             >
               <span className="truncate text-left">{outcomeTriggerLabel}</span>
               <svg
@@ -467,7 +467,7 @@ export function CallInboxPageContent() {
                     type="checkbox"
                     checked={filters.outcomes.length === 0}
                     onChange={() => setFilters((current) => ({ ...current, outcomes: [] }))}
-                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                   />
                   <span className="text-sm font-semibold text-slate-900">All outcomes</span>
                 </label>
@@ -481,7 +481,7 @@ export function CallInboxPageContent() {
                       type="checkbox"
                       checked={filters.outcomes.includes(option.value)}
                       onChange={() => toggleOutcome(option.value)}
-                      className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                      className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                     />
                     <span className="text-sm font-medium text-slate-800">{option.label}</span>
                   </label>
@@ -495,7 +495,7 @@ export function CallInboxPageContent() {
             aria-busy={refreshing}
             disabled={refreshing}
             onClick={() => void loadCalls(true)}
-            className="ml-auto min-h-12 rounded-xl border border-teal-200 bg-white px-4 py-2 text-sm font-bold text-teal-700 hover:bg-teal-50 focus:outline-none focus:ring-2 focus:ring-teal-600/20 disabled:cursor-wait disabled:opacity-60"
+            className="ml-auto min-h-12 rounded-xl border border-brand-200 bg-white px-4 py-2 text-sm font-bold text-brand-700 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-600/20 disabled:cursor-wait disabled:opacity-60"
           >
             {refreshing ? 'Refreshing…' : 'Refresh calls'}
           </button>
@@ -520,7 +520,7 @@ export function CallInboxPageContent() {
               <div className="flex flex-wrap justify-center gap-3">
                 <Link
                   href="/settings"
-                  className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
+                  className="rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800"
                 >
                   Review voice assistant settings
                 </Link>
@@ -539,7 +539,7 @@ export function CallInboxPageContent() {
               <button
                 type="button"
                 onClick={clinicSetup.refresh}
-                className="mt-2 font-bold text-teal-700 underline"
+                className="mt-2 font-bold text-brand-700 underline"
               >
                 Retry setup check
               </button>
@@ -560,7 +560,7 @@ export function CallInboxPageContent() {
                 <button
                   type="button"
                   onClick={() => setFilters({ outcomes: [] })}
-                  className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-teal-700 hover:bg-teal-50"
+                  className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-brand-700 hover:bg-brand-50"
                 >
                   Clear outcome filters
                 </button>
@@ -579,9 +579,9 @@ export function CallInboxPageContent() {
                     setOutcomeMenuOpen(false);
                     setSelectedCall(call);
                   }}
-                  className={`block w-full rounded-xl border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-teal-600 focus:ring-offset-2 ${
+                  className={`block w-full rounded-xl border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-brand-600 focus:ring-offset-2 ${
                     selectedCall?.id === call.id
-                      ? 'border-teal-500 bg-teal-50'
+                      ? 'border-brand-500 bg-brand-50'
                       : 'border-slate-200 bg-slate-50 hover:border-slate-300'
                   }`}
                 >

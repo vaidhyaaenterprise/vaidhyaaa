@@ -17,6 +17,7 @@ import { SEED } from './test-constants';
 
 async function createConversation(app: NestFastifyApplication, phone: string) {
   const response = await app.inject({
+    headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
     method: 'POST',
     url: '/v1/conversations',
     payload: {
@@ -109,6 +110,7 @@ describe('A10 agent capability baseline and failure audit', () => {
       process.env.DEBUG_API = 'false';
       const sessionId = await createConversation(app, '+919222331005');
       await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {
@@ -133,6 +135,7 @@ describe('A10 agent capability baseline and failure audit', () => {
     it('6. low-confidence classifier output stores reviewable audit event', async () => {
       const sessionId = await createConversation(app, '+919222331006');
       await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {
@@ -157,6 +160,7 @@ describe('A10 agent capability baseline and failure audit', () => {
       process.env.DEBUG_API = 'true';
       const sessionId = await createConversation(app, '+919222331007');
       const response = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages?debug=true`,
         payload: {
@@ -182,6 +186,7 @@ describe('A10 agent capability baseline and failure audit', () => {
       const debugOffApp = await createTestApp();
       const sessionId = await createConversation(debugOffApp, '+919222331008');
       const response = await debugOffApp.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {

@@ -238,6 +238,7 @@ describe('C05 background job foundation', () => {
 
     it('exposes infra health with queue mode and database status', async () => {
       const response = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'GET',
         url: '/v1/health/infra',
       });

@@ -52,7 +52,7 @@ export function ClinicSwitcher({ readOnly = false }: { readOnly?: boolean }) {
           <p className="min-w-0 flex-1 text-sm font-bold text-white">{label}</p>
           <div className="flex shrink-0 items-center gap-1.5">
             {profile ? (
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-300">
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-300">
                 #{profile.clinic_unique_number}
               </span>
             ) : null}
@@ -61,7 +61,7 @@ export function ClinicSwitcher({ readOnly = false }: { readOnly?: boolean }) {
                 type="button"
                 onClick={() => setIsEditOpen(true)}
                 aria-label="Edit clinic details"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-teal-300/70"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-brand-300/70"
               >
                 <svg
                   aria-hidden="true"
@@ -93,7 +93,7 @@ export function ClinicSwitcher({ readOnly = false }: { readOnly?: boolean }) {
             <button
               type="button"
               onClick={refresh}
-              className="text-[11px] font-bold text-teal-300 hover:text-teal-200"
+              className="text-[11px] font-bold text-brand-300 hover:text-brand-200"
             >
               Retry
             </button>

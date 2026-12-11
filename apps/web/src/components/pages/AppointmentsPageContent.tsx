@@ -437,27 +437,35 @@ export function AppointmentsPageContent() {
       setClinicDate(null);
       return;
     }
-    let previousDate: string | null = null;
     const refreshDate = () => {
       try {
         const date = getClinicDate(new Date(), timezone);
         setClinicDate(date);
-        if (previousDate && previousDate !== date) {
-          void loadAppointments({ showLoading: false, includeSettings: false });
-        }
-        previousDate = date;
       } catch {
         setClinicDate(null);
       }
     };
+    const refreshFromServer = () => {
+      if (document.visibilityState === 'hidden') return;
+      refreshDate();
+      // Sarvam can submit a request while this page is already open. Refresh
+      // bookings and requests together so the old booking is not left actionable.
+      void loadAppointments({
+        showLoading: false,
+        includeActionRequests: isAdmin,
+        includeActivity: isAdmin,
+      });
+    };
     refreshDate();
-    const timer = window.setInterval(refreshDate, 60_000);
-    document.addEventListener('visibilitychange', refreshDate);
+    const timer = window.setInterval(refreshFromServer, 60_000);
+    document.addEventListener('visibilitychange', refreshFromServer);
+    window.addEventListener('focus', refreshFromServer);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refreshDate);
+      document.removeEventListener('visibilitychange', refreshFromServer);
+      window.removeEventListener('focus', refreshFromServer);
     };
-  }, [clinicProfile?.timezone, loadAppointments]);
+  }, [clinicProfile?.timezone, isAdmin, loadAppointments]);
 
   const currentAndFuturePending = useMemo(
     () =>
@@ -478,12 +486,18 @@ export function AppointmentsPageContent() {
     [clinicDate, confirmedAppointments],
   );
 
-  const visiblePending = filterByDate(currentAndFuturePending, selectedDate);
-  const visibleMissed = filterByDate(missedPending, selectedDate);
   const pendingRescheduleIds = new Set(
     actionRequests
       .filter((request) => request.actionType === 'reschedule' && request.status === 'pending')
       .map((request) => request.appointmentId),
+  );
+  const visiblePending = filterByDate(
+    currentAndFuturePending.filter((appointment) => !pendingRescheduleIds.has(appointment.id)),
+    selectedDate,
+  );
+  const visibleMissed = filterByDate(
+    missedPending.filter((appointment) => !pendingRescheduleIds.has(appointment.id)),
+    selectedDate,
   );
   const visibleConfirmed = filterByDate(
     currentAndFutureConfirmed.filter((appointment) => !pendingRescheduleIds.has(appointment.id)),
@@ -771,7 +785,7 @@ export function AppointmentsPageContent() {
         type="button"
         onClick={() => void handleOpenManualAppointment()}
         disabled={manualReferenceStatus === 'loading'}
-        className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"
+        className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-wait disabled:opacity-60"
       >
         {manualReferenceStatus === 'loading' ? 'Loading booking options…' : 'New appointment'}
       </button>
@@ -821,7 +835,7 @@ export function AppointmentsPageContent() {
                 includeSettings: isAdmin,
               })
             }
-            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white"
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white"
           >
             Retry
           </button>
