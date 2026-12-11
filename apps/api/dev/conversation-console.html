@@ -143,6 +143,9 @@
           <label>Clinic ID
             <input id="clinicId" value="00000000-0000-0000-0000-000000000001" />
           </label>
+          <label>Integration API token
+            <input id="integrationToken" type="password" autocomplete="off" placeholder="Enter a token for this test session" />
+          </label>
           <label>Patient phone
             <input id="patientPhone" value="+919111111111" />
           </label>
@@ -195,6 +198,7 @@
       const state = { sessionId: null, latestDebug: null };
 
       const apiBaseInput = document.getElementById('apiBase');
+      const integrationTokenInput = document.getElementById('integrationToken');
       const clinicIdInput = document.getElementById('clinicId');
       const patientPhoneInput = document.getElementById('patientPhone');
       const messageTextInput = document.getElementById('messageText');
@@ -211,14 +215,28 @@
       function appendChat(kind, title, body, meta) {
         const el = document.createElement('div');
         el.className = `msg ${kind}`;
-        el.innerHTML = `<strong>${title}</strong><div>${body}</div>${meta ? `<div class="meta">${meta}</div>` : ''}`;
+        const heading = document.createElement('strong');
+        heading.textContent = title;
+        const text = document.createElement('div');
+        text.textContent = body;
+        el.append(heading, text);
+        if (meta) {
+          const details = document.createElement('div');
+          details.className = 'meta';
+          details.textContent = meta;
+          el.append(details);
+        }
         chatLog.prepend(el);
       }
 
       function appendSystemToChat(title, payload) {
         const el = document.createElement('div');
         el.className = 'msg system';
-        el.innerHTML = `<strong>${title}</strong><pre>${JSON.stringify(payload, null, 2)}</pre>`;
+        const heading = document.createElement('strong');
+        heading.textContent = title;
+        const details = document.createElement('pre');
+        details.textContent = JSON.stringify(payload, null, 2);
+        el.append(heading, details);
         chatLog.prepend(el);
       }
 
@@ -249,13 +267,15 @@
           ].filter(Boolean).join(' · ') || 'See debug payload';
 
         debugSummary.textContent = summary;
-        debugPanel.innerHTML = `<pre>${JSON.stringify(payload, null, 2)}</pre>`;
+        const details = document.createElement('pre');
+        details.textContent = JSON.stringify(payload, null, 2);
+        debugPanel.replaceChildren(details);
       }
 
       async function api(path, options) {
         const response = await fetch(`${apiBaseInput.value.replace(/\/$/, '')}${path}`, {
-          headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
           ...options,
+          headers: { 'Content-Type': 'application/json', 'X-API-Key': integrationTokenInput.value, ...(options?.headers || {}) },
         });
         const json = await response.json();
         if (!response.ok) {
@@ -314,13 +334,13 @@
           message.reply_template_key ? `template: ${message.reply_template_key}` : null,
           message.flow_after ? `flow: ${message.flow_before}/${message.state_before} → ${message.flow_after}/${message.state_after}` : null,
         ].filter(Boolean).join(' · ');
-        appendChat(message.sender, message.sender, message.message_text.replace(/</g, '&lt;'), meta);
+        appendChat(message.sender, message.sender, message.message_text, meta);
       }
 
       async function sendMessage(text) {
         if (!state.sessionId || !text.trim()) return;
         const idempotencyKey = `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        appendChat('patient', 'patient', text.replace(/</g, '&lt;'));
+        appendChat('patient', 'patient', text);
         try {
           const body = await api(`/v1/conversations/${state.sessionId}/messages`, {
             method: 'POST',

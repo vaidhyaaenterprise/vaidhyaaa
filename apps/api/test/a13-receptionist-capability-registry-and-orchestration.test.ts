@@ -14,6 +14,7 @@ import { SEED } from './test-constants';
 
 async function createConversation(app: NestFastifyApplication, phone: string) {
   const response = await app.inject({
+    headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
     method: 'POST',
     url: '/v1/conversations',
     payload: {
@@ -34,6 +35,7 @@ async function sendMessage(
   idempotencyKey: string,
 ) {
   const response = await app.inject({
+    headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
     method: 'POST',
     url: `/v1/conversations/${sessionId}/messages`,
     payload: { message_text: messageText, idempotency_key: idempotencyKey },

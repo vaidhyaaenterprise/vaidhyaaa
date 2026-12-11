@@ -11,9 +11,16 @@ const validVercelEnv = parseApiEnv({
   DATABASE_URL:
     'postgresql://postgres.project-ref:password@aws-0-us-east-2.pooler.supabase.com:6543/postgres?sslmode=require',
   JWT_SECRET: 'valid-random-test-secret-with-more-than-32-characters',
+  INTEGRATION_API_TOKEN: 'integration-test-token-with-at-least-32-characters',
 });
 
 describe('assertVercelDeploymentEnv', () => {
+  it('rejects a deployment without a client integration token', () => {
+    expect(() =>
+      assertVercelDeploymentEnv({ ...validVercelEnv, INTEGRATION_API_TOKEN: undefined }),
+    ).toThrow('INTEGRATION_API_TOKEN is required');
+  });
+
   it('accepts a production-safe Vercel environment', () => {
     expect(() => assertVercelDeploymentEnv(validVercelEnv)).not.toThrow();
   });

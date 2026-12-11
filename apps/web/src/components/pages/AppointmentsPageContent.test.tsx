@@ -105,7 +105,7 @@ vi.mock('@/components/pages/appointments/PendingAppointments', () => ({
     emptyMessage,
     onEditPatientName,
   }: {
-    appointments: Array<{ id: string; patientName: string }>;
+    appointments: Array<{ id: string; patientName: string; appointmentDate: string }>;
     emptyMessage?: string;
     onEditPatientName: (id: string, patientName: string) => Promise<void>;
   }) => (
@@ -114,6 +114,7 @@ vi.mock('@/components/pages/appointments/PendingAppointments', () => ({
       {appointments.map((appointment) => (
         <div key={appointment.id}>
           <p>{appointment.patientName}</p>
+          <p>{appointment.appointmentDate}</p>
           <button
             type="button"
             onClick={() => void onEditPatientName(appointment.id, 'Updated Patient Name')}
@@ -212,6 +213,12 @@ function shiftDate(date: string, days: number): string {
   return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 1) + days))
     .toISOString()
     .slice(0, 10);
+}
+
+function bookingSection(status: string) {
+  return status === 'confirmed'
+    ? screen.getByRole('heading', { name: 'Confirmed appointments' }).parentElement!
+    : screen.getByRole('region', { name: 'Pending confirmation' });
 }
 
 function appointmentRow(
@@ -364,83 +371,142 @@ describe('AppointmentsPageContent', () => {
     status: 'pending',
   };
 
-  it('hides only the old confirmed booking while its reschedule request is pending', async () => {
+  it.each(['pending_confirmation', 'confirmed'])(
+    'hides only the old %s booking while its reschedule request is pending',
+    async (status) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+      mockedFetchAppointments.mockResolvedValue([
+        appointmentRow('reschedule-booking', 'Latha', '2026-12-07', status),
+        appointmentRow('other-booking', 'Other patient', '2026-12-07', status),
+      ]);
+      mockedFetchAppointmentActionRequests.mockResolvedValue([pendingReschedule]);
+      render(<AppointmentsPageContent />);
+      const requests = await screen.findByRole('region', { name: 'Appointment requests' });
+      expect(within(requests).getByText('Latha')).toBeInTheDocument();
+      const confirmed = bookingSection(status);
+      expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
+      expect(within(confirmed).getByText('Other patient')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
+        target: { value: '2026-12-07' },
+      });
+      expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['pending_confirmation', 'confirmed'])(
+    'restores the original %s booking only after a reschedule rejection succeeds',
+    async (status) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+      mockedFetchAppointments.mockResolvedValue([
+        appointmentRow('reschedule-booking', 'Latha', '2026-12-07', status),
+      ]);
+      mockedFetchAppointmentActionRequests
+        .mockResolvedValueOnce([pendingReschedule])
+        .mockResolvedValue([]);
+      const decision = deferred<Awaited<ReturnType<typeof resolveAppointmentActionRequest>>>();
+      vi.mocked(resolveAppointmentActionRequest).mockReturnValueOnce(decision.promise);
+      render(<AppointmentsPageContent />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Reject Latha' }));
+      const confirmed = bookingSection(status);
+      expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
+      await act(async () => decision.resolve({ action_request: { status: 'rejected' } }));
+      await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
+      expect(within(confirmed).getByText('2026-12-07')).toBeInTheDocument();
+      expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
+        CLINIC_ID,
+        pendingReschedule.id,
+        { status: 'rejected' },
+      );
+      expect(screen.queryByRole('button', { name: 'Reject Latha' })).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['pending_confirmation', 'confirmed'])(
+    'shows the approved slot with status %s and never restores the old slot',
+    async (status) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+      mockedFetchAppointments
+        .mockResolvedValueOnce([
+          appointmentRow('reschedule-booking', 'Latha', '2026-12-07', status),
+        ])
+        .mockResolvedValue([
+          appointmentRow('reschedule-booking', 'Latha', '2026-12-08', status, '10:30:00'),
+        ]);
+      mockedFetchAppointmentActionRequests
+        .mockResolvedValueOnce([pendingReschedule])
+        .mockResolvedValue([]);
+      render(<AppointmentsPageContent />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Approve Latha' }));
+      const confirmed = bookingSection(status);
+      await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
+      expect(within(confirmed).getByText('2026-12-08')).toBeInTheDocument();
+      expect(within(confirmed).queryByText('2026-12-07')).not.toBeInTheDocument();
+      expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
+        CLINIC_ID,
+        pendingReschedule.id,
+        { status: 'approved', new_slot_id: 'requested-slot' },
+      );
+      expect(mockedFetchAvailableAppointmentSlots).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a pending reschedule out of missed actions when the original date has passed', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
+    vi.setSystemTime(new Date('2026-12-08T08:00:00Z'));
     mockedFetchAppointments.mockResolvedValue([
-      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'confirmed'),
-      appointmentRow('other-booking', 'Other patient', '2026-12-07', 'confirmed'),
+      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'pending_confirmation'),
+      appointmentRow('other-booking', 'Other patient', '2026-12-07', 'pending_confirmation'),
     ]);
     mockedFetchAppointmentActionRequests.mockResolvedValue([pendingReschedule]);
     render(<AppointmentsPageContent />);
     const requests = await screen.findByRole('region', { name: 'Appointment requests' });
     expect(within(requests).getByText('Latha')).toBeInTheDocument();
-    const confirmed = screen.getByRole('heading', {
-      name: 'Confirmed appointments',
-    }).parentElement!;
-    expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
-    expect(within(confirmed).getByText('Other patient')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
-      target: { value: '2026-12-07' },
-    });
-    expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
+    const missed = screen.getByRole('region', { name: 'Missed actions' });
+    expect(within(missed).queryByText('Latha')).not.toBeInTheDocument();
+    expect(within(missed).getByText('Other patient')).toBeInTheDocument();
   });
 
-  it('restores the original confirmed booking only after a reschedule rejection succeeds', async () => {
+  it('refreshes bookings and requests on focus after Sarvam submits a reschedule', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
     mockedFetchAppointments.mockResolvedValue([
-      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'confirmed'),
+      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'pending_confirmation'),
     ]);
     mockedFetchAppointmentActionRequests
-      .mockResolvedValueOnce([pendingReschedule])
-      .mockResolvedValue([]);
-    const decision = deferred<Awaited<ReturnType<typeof resolveAppointmentActionRequest>>>();
-    vi.mocked(resolveAppointmentActionRequest).mockReturnValueOnce(decision.promise);
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([pendingReschedule]);
     render(<AppointmentsPageContent />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Reject Latha' }));
-    const confirmed = screen.getByRole('heading', {
-      name: 'Confirmed appointments',
-    }).parentElement!;
-    expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
-    await act(async () => decision.resolve({ action_request: { status: 'rejected' } }));
-    await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
-    expect(within(confirmed).getByText('2026-12-07')).toBeInTheDocument();
-    expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
-      CLINIC_ID,
-      pendingReschedule.id,
-      { status: 'rejected' },
-    );
-    expect(screen.queryByRole('button', { name: 'Reject Latha' })).not.toBeInTheDocument();
+    const pending = await screen.findByRole('region', { name: 'Pending confirmation' });
+    await waitFor(() => expect(within(pending).getByText('Latha')).toBeInTheDocument());
+    fireEvent(window, new Event('focus'));
+    const requests = screen.getByRole('region', { name: 'Appointment requests' });
+    await waitFor(() => expect(within(requests).getByText('Latha')).toBeInTheDocument());
+    expect(within(pending).queryByText('Latha')).not.toBeInTheDocument();
+    expect(mockedFetchAppointments).toHaveBeenCalledTimes(2);
+    expect(mockedFetchAppointmentActionRequests).toHaveBeenCalledTimes(2);
   });
 
-  it('shows the newly approved slot in Confirmed and never restores the old slot', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+  it('picks up a Sarvam reschedule within a minute while the page remains open', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.setSystemTime(new Date('2026-12-03T08:00:00Z'));
-    mockedFetchAppointments
-      .mockResolvedValueOnce([
-        appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'confirmed'),
-      ])
-      .mockResolvedValue([
-        appointmentRow('reschedule-booking', 'Latha', '2026-12-08', 'confirmed', '10:30:00'),
-      ]);
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'pending_confirmation'),
+    ]);
     mockedFetchAppointmentActionRequests
-      .mockResolvedValueOnce([pendingReschedule])
-      .mockResolvedValue([]);
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([pendingReschedule]);
     render(<AppointmentsPageContent />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve Latha' }));
-    const confirmed = screen.getByRole('heading', {
-      name: 'Confirmed appointments',
-    }).parentElement!;
-    await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
-    expect(within(confirmed).getByText('2026-12-08')).toBeInTheDocument();
-    expect(within(confirmed).queryByText('2026-12-07')).not.toBeInTheDocument();
-    expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
-      CLINIC_ID,
-      pendingReschedule.id,
-      { status: 'approved', new_slot_id: 'requested-slot' },
-    );
-    expect(mockedFetchAvailableAppointmentSlots).not.toHaveBeenCalled();
+    const pending = await screen.findByRole('region', { name: 'Pending confirmation' });
+    await waitFor(() => expect(within(pending).getByText('Latha')).toBeInTheDocument());
+    await act(async () => vi.advanceTimersByTime(60_000));
+    const requests = screen.getByRole('region', { name: 'Appointment requests' });
+    expect(within(requests).getByText('Latha')).toBeInTheDocument();
+    expect(within(pending).queryByText('Latha')).not.toBeInTheDocument();
+    expect(mockedFetchAppointments).toHaveBeenCalledTimes(2);
+    expect(mockedFetchAppointmentActionRequests).toHaveBeenCalledTimes(2);
   });
 
   it('shows a cancellation made today for a December 8 appointment under the December 8 filter', async () => {

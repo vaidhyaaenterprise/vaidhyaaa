@@ -207,8 +207,8 @@ it('exposes GET query tools with flat replies and prevents caching patient ident
         AppointmentLookupService,
         StaffNotificationService,
         ADAPTER_TOKENS.ServiceRouterAdapter,
-        API_ENV,
       ].map((provide) => ({ provide, useValue: {} })),
+      { provide: API_ENV, useValue: { INTEGRATION_API_TOKEN: process.env.INTEGRATION_API_TOKEN } },
     ],
   }).compile();
   const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), {
@@ -237,7 +237,11 @@ it('exposes GET query tools with flat replies and prevents caching patient ident
       ['patient-names', { patientNamesText: 'Rajan', patientCount: 1 }],
       ['patient-doctor', { patientName: 'Rajan', doctorId: 'doctor-a', doctorName: 'Asha' }],
     ] as const) {
-      const response = await app.inject({ method: 'GET', url: `/v1/api/tools/${route}?${params}` });
+      const response = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
+        method: 'GET',
+        url: `/v1/api/tools/${route}?${params}`,
+      });
       expect(response.statusCode).toBe(200);
       expect(response.headers['cache-control']).toBe('no-store, private');
       expect(response.json()).toEqual({ success: true, found: true, error: '', ...expected });

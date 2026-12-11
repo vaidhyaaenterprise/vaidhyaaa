@@ -62,6 +62,7 @@ async function bootstrap(): Promise<void> {
       DEV_AUTH_HEADERS.USER_ROLE,
       DEV_AUTH_HEADERS.DOCTOR_ID,
       'Authorization',
+      'X-API-Key',
     ],
   });
 

@@ -17,6 +17,37 @@ const validApiEnv: Record<string, string> = {
 };
 
 describe('parseApiEnv', () => {
+  it('accepts separate current and previous integration tokens without exposing a web variable', () => {
+    const input = {
+      ...validApiEnv,
+      INTEGRATION_API_TOKEN: 'integration-current-test-token-0123456789',
+      INTEGRATION_API_TOKEN_PREVIOUS: 'integration-previous-test-token-0123456789',
+    };
+    expect(parseApiEnv(input).INTEGRATION_API_TOKEN).toBe(input.INTEGRATION_API_TOKEN);
+    expect(parseApiEnv(input).INTEGRATION_API_TOKEN_PREVIOUS).toBe(
+      input.INTEGRATION_API_TOKEN_PREVIOUS,
+    );
+    expect(parseApiEnv(validApiEnv).INTEGRATION_API_TOKEN).toBeUndefined();
+  });
+
+  it.each(['too-short', 'a'.repeat(257), `${'a'.repeat(40)}\ninjected`, `${'a'.repeat(40)} space`])(
+    'rejects an invalid integration token',
+    (token) => {
+      expect(() => parseApiEnv({ ...validApiEnv, INTEGRATION_API_TOKEN: token })).toThrow(
+        EnvValidationError,
+      );
+    },
+  );
+
+  it('requires a current integration token when rotation is configured', () => {
+    expect(() =>
+      parseApiEnv({
+        ...validApiEnv,
+        INTEGRATION_API_TOKEN_PREVIOUS: 'previous-integration-test-token-0123456789',
+      }),
+    ).toThrow('INTEGRATION_API_TOKEN is required');
+  });
+
   it('keeps optional lowercase Sarvam authoring credentials separate from the model API key', () => {
     const env = parseApiEnv({
       ...validApiEnv,

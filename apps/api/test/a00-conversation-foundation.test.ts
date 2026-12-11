@@ -41,6 +41,7 @@ describe('A00 conversation foundation', () => {
 
   it('1. creates conversation with valid clinic', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: '/v1/conversations',
       payload: {
@@ -72,6 +73,7 @@ describe('A00 conversation foundation', () => {
 
   it('2. rejects invalid clinic', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: '/v1/conversations',
       payload: {
@@ -88,6 +90,7 @@ describe('A00 conversation foundation', () => {
 
   it('3. send message inserts patient and assistant message', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: `/v1/conversations/${sessionId}/messages`,
       payload: {
@@ -130,6 +133,7 @@ describe('A00 conversation foundation', () => {
     };
 
     const first = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: `/v1/conversations/${sessionId}/messages`,
       payload,
@@ -138,6 +142,7 @@ describe('A00 conversation foundation', () => {
     const firstBody = apiSuccessBodySchema.parse(first.json());
 
     const second = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: `/v1/conversations/${sessionId}/messages`,
       payload,
@@ -158,6 +163,7 @@ describe('A00 conversation foundation', () => {
 
   it('5. GET /conversations/{id} returns messages in order', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'GET',
       url: `/v1/conversations/${sessionId}`,
     });
@@ -181,6 +187,7 @@ describe('A00 conversation foundation', () => {
     await lockService.acquire(sessionLockKey(sessionId), 30_000);
 
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: `/v1/conversations/${sessionId}/messages`,
       payload: {
@@ -200,6 +207,7 @@ describe('A00 conversation foundation', () => {
   it('7. different sessions can process in parallel', async () => {
     const createSession = async (phone: string) => {
       const response = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/conversations',
         payload: {
@@ -219,6 +227,7 @@ describe('A00 conversation foundation', () => {
 
     const [responseA, responseB] = await Promise.all([
       app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${parallelSessionA}/messages`,
         payload: {
@@ -227,6 +236,7 @@ describe('A00 conversation foundation', () => {
         },
       }),
       app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${parallelSessionB}/messages`,
         payload: {
@@ -242,6 +252,7 @@ describe('A00 conversation foundation', () => {
 
   it('8. DEBUG_API=false hides debug', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: `/v1/conversations/${sessionId}/messages`,
       payload: {
@@ -259,6 +270,7 @@ describe('A00 conversation foundation', () => {
 
   it('9. language switch message updates session language', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: `/v1/conversations/${sessionId}/messages`,
       payload: {
@@ -281,6 +293,7 @@ describe('A00 conversation foundation', () => {
 
   it('10. missing session returns 404', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'GET',
       url: '/v1/conversations/00000000-0000-0000-0000-000000009999',
     });
@@ -292,6 +305,7 @@ describe('A00 conversation foundation', () => {
 
   it('rejects missing message_text with VALIDATION_ERROR', async () => {
     const response = await app.inject({
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',
       url: `/v1/conversations/${sessionId}/messages`,
       payload: {

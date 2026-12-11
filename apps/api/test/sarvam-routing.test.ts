@@ -432,6 +432,77 @@ describe('Sarvam service and doctor routing', () => {
   );
 });
 
+describe.each(['createAppointment', 'createAppointmentFast'] as const)(
+  'Sarvam booking classification through %s',
+  (method) => {
+    const body = {
+      clinic_id: clinicId,
+      session_id: 'session-1',
+      patient_name: 'Patient',
+      phone: '9876543210',
+      doctor_id: 'zed',
+      clinic_service_id: 'general',
+      reason_for_visit: 'consultation',
+      date,
+      slot_id: 'zed-general-slot',
+    };
+
+    it.each([
+      [true, true],
+      [false, false],
+      ['true', true],
+      ['false', false],
+      [' FALSE ', false],
+      [undefined, false],
+    ])('books is_followup=%j as %j', async (value, expected) => {
+      const { controller, createAppointmentFromFreshHold } = setup();
+      const input = value === undefined ? body : { ...body, is_followup: value };
+      expect(await controller[method](input, req)).toMatchObject({
+        status: 'confirmed',
+        error: '',
+        isFollowup: expected,
+      });
+      expect(createAppointmentFromFreshHold).toHaveBeenCalledWith(
+        expect.objectContaining({ isFollowup: expected }),
+      );
+    });
+
+    it.each([null, 0, 1, 'yes', 'new', 'follow_up', '', [], {}])(
+      'rejects invalid is_followup=%j before any lookup or write',
+      async (value) => {
+        const { controller, repos, createAppointmentFromFreshHold } = setup();
+        expect(await controller[method]({ ...body, is_followup: value }, req)).toEqual({
+          error: 'invalid_is_followup',
+        });
+        expect(repos.clinical.listServices).not.toHaveBeenCalled();
+        expect(repos.patients.upsertByPhone).not.toHaveBeenCalled();
+        expect(createAppointmentFromFreshHold).not.toHaveBeenCalled();
+      },
+    );
+
+    it('accepts a follow-up flag in a raw JSON request', async () => {
+      const { controller, createAppointmentFromFreshHold } = setup();
+      await controller[method]({ '(raw)': JSON.stringify({ ...body, is_followup: true }) }, req);
+      expect(createAppointmentFromFreshHold).toHaveBeenCalledWith(
+        expect.objectContaining({ isFollowup: true }),
+      );
+    });
+
+    it('uses a header fallback but lets an explicit false body override it', async () => {
+      const { controller, createAppointmentFromFreshHold } = setup();
+      const headerRequest = { headers: { 'is-followup': 'true' } } as unknown as FastifyRequest;
+      await controller[method](body, headerRequest);
+      expect(createAppointmentFromFreshHold).toHaveBeenLastCalledWith(
+        expect.objectContaining({ isFollowup: true }),
+      );
+      await controller[method]({ ...body, is_followup: false }, headerRequest);
+      expect(createAppointmentFromFreshHold).toHaveBeenLastCalledWith(
+        expect.objectContaining({ isFollowup: false }),
+      );
+    });
+  },
+);
+
 describe('Booking slot service guard', () => {
   it('rejects a stale same-doctor slot from a different service under the slot lock', async () => {
     const holds = Object.create(SlotHoldService.prototype) as SlotHoldService;

@@ -147,6 +147,7 @@ describe('A08 voice adapter preparation', () => {
       const forwardSpy = vi.spyOn(app.get(ADAPTER_TOKENS.TelephonyProvider), 'forwardCall');
 
       const response = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {
@@ -267,6 +268,7 @@ describe('A08 voice adapter preparation', () => {
       await setClinicVoiceSettings(sql, { agent_enabled: true, answering_mode: 'always_on' });
 
       const response = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {
@@ -306,6 +308,7 @@ describe('A08 voice adapter preparation', () => {
       await setClinicVoiceSettings(sql, { agent_enabled: true, answering_mode: 'always_on' });
 
       const incoming = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {
@@ -319,6 +322,7 @@ describe('A08 voice adapter preparation', () => {
         .data as { call_id: string; session_id: string };
 
       const turn = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/voice/calls/${callId}/transcript-turn`,
         payload: {
@@ -357,6 +361,7 @@ describe('A08 voice adapter preparation', () => {
       await setClinicVoiceSettings(sql, { agent_enabled: true, answering_mode: 'always_on' });
 
       const incoming = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {
@@ -370,6 +375,7 @@ describe('A08 voice adapter preparation', () => {
         .data as { call_id: string; session_id: string };
 
       const turn = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/voice/calls/${callId}/transcript-turn`,
         payload: {
@@ -401,6 +407,7 @@ describe('A08 voice adapter preparation', () => {
       await setClinicVoiceSettings(sql, { agent_enabled: true, answering_mode: 'always_on' });
 
       const incoming = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {
@@ -413,6 +420,7 @@ describe('A08 voice adapter preparation', () => {
       const { call_id: callId } = apiSuccessBodySchema.parse(incoming.json()).data as { call_id: string };
 
       const recording = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/voice/calls/${callId}/recording-ready`,
         payload: {
@@ -451,6 +459,7 @@ describe('A08 voice adapter preparation', () => {
       await setClinicVoiceSettings(sql, { agent_enabled: true, answering_mode: 'always_on' });
 
       const incoming = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {
@@ -463,6 +472,7 @@ describe('A08 voice adapter preparation', () => {
       const { call_id: callId } = apiSuccessBodySchema.parse(incoming.json()).data as { call_id: string };
 
       const ended = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/voice/calls/${callId}/events`,
         payload: {
@@ -489,6 +499,7 @@ describe('A08 voice adapter preparation', () => {
       await setClinicVoiceSettings(sql, { agent_enabled: true, answering_mode: 'always_on' });
 
       const incoming = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {
@@ -506,6 +517,7 @@ describe('A08 voice adapter preparation', () => {
       `;
 
       const turn = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/voice/calls/${callId}/transcript-turn`,
         payload: {
@@ -534,6 +546,7 @@ describe('A08 voice adapter preparation', () => {
       `;
 
       const incoming = await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: '/v1/voice/calls/incoming',
         payload: {

@@ -14,6 +14,7 @@ import { devAuthHeaders, SEED } from './test-constants';
 
 async function createConversation(app: NestFastifyApplication, phone: string) {
   const response = await app.inject({
+    headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
     method: 'POST',
     url: '/v1/conversations',
     payload: {
@@ -100,6 +101,7 @@ describe('A16 NLU feedback loop and real LLM QA gates', () => {
     it('1. unknown classification creates review item', async () => {
       const sessionId = await createConversation(app, '+919222226001');
       await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {
@@ -125,6 +127,7 @@ describe('A16 NLU feedback loop and real LLM QA gates', () => {
     it('2. low-confidence state extraction creates review item', async () => {
       const sessionId = await createConversation(app, '+919222226002');
       await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {
@@ -133,6 +136,7 @@ describe('A16 NLU feedback loop and real LLM QA gates', () => {
         },
       });
       await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {
@@ -159,6 +163,7 @@ describe('A16 NLU feedback loop and real LLM QA gates', () => {
     it('3. review item can be marked reviewed with correct intent/entities', async () => {
       const sessionId = await createConversation(app, '+919222226003');
       await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {
@@ -196,6 +201,7 @@ describe('A16 NLU feedback loop and real LLM QA gates', () => {
     it('4. reviewed item export includes expected label', async () => {
       const sessionId = await createConversation(app, '+919222226004');
       await app.inject({
+        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
         method: 'POST',
         url: `/v1/conversations/${sessionId}/messages`,
         payload: {

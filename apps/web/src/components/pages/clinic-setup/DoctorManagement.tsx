@@ -776,7 +776,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
               <button
                 type="button"
                 onClick={addDoctor}
-                className="doctor-add-button w-full shrink-0 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-xs font-bold text-green-700 hover:bg-green-100"
+                className="doctor-add-button w-full shrink-0 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-xs font-bold text-brand-800 hover:bg-brand-100"
               >
                 + Add doctor
               </button>

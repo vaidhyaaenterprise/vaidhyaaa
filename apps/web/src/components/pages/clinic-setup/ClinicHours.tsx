@@ -283,7 +283,7 @@ export function ClinicHours() {
                     <span className="font-bold text-slate-900">{day}</span>
                     <button
                       onClick={() => addTimeSlot(day)}
-                      className="rounded-lg border border-green-300 bg-green-50 px-2 py-1 text-xs font-bold text-green-700 hover:bg-green-100"
+                      className="rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-xs font-bold text-brand-800 hover:bg-brand-100"
                     >
                       + Add slot
                     </button>

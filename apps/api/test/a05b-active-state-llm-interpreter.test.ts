@@ -39,6 +39,7 @@ function findBookableDate(timezone: string, minOffsetFromToday = 1): string {
 
 async function createConversation(app: NestFastifyApplication, phone: string) {
   const response = await app.inject({
+    headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
     method: 'POST',
     url: '/v1/conversations',
     payload: {
@@ -60,6 +61,7 @@ async function sendMessage(
   debug = false,
 ) {
   const response = await app.inject({
+    headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
     method: 'POST',
     url: `/v1/conversations/${sessionId}/messages`,
     ...(debug ? { query: { debug: 'true' } } : {}),
