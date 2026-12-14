@@ -189,7 +189,7 @@ export function ClinicHours() {
     return (
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-bold text-slate-900">Clinic working hours</h3>
+          <h2 className="text-lg font-bold text-slate-900">Clinic working hours</h2>
         </div>
         <p className="text-sm text-slate-500">Only admins can edit clinic hours.</p>
       </div>
@@ -226,11 +226,11 @@ export function ClinicHours() {
       className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-bold text-slate-900">Clinic working hours</h3>
+        <h2 className="text-lg font-bold text-slate-900">Clinic working hours</h2>
         {!isEditing && (
           <button
             onClick={handleEdit}
-            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
           >
             Edit
           </button>
@@ -251,7 +251,7 @@ export function ClinicHours() {
             return (
               <div
                 key={day}
-                className="flex min-w-0 flex-col gap-1 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
+                className="flex min-w-0 flex-col gap-1 border-b border-slate-200 py-2.5 last:border-0 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
               >
                 <span className="shrink-0 font-bold text-slate-900 sm:w-24">{day}</span>
                 <span className="min-w-0 break-words text-sm text-slate-600 sm:text-right">
@@ -278,12 +278,12 @@ export function ClinicHours() {
               const daySlots = tempHours.filter((h) => h.day === day);
 
               return (
-                <div key={day} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div key={day} className="border-b border-slate-200 px-1 pb-3 last:border-0">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-slate-900">{day}</span>
                     <button
                       onClick={() => addTimeSlot(day)}
-                      className="rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-xs font-bold text-brand-800 hover:bg-brand-100"
+                      className="min-h-9 rounded-lg border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800 hover:bg-brand-100"
                     >
                       + Add slot
                     </button>
@@ -298,7 +298,7 @@ export function ClinicHours() {
                           className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
                         >
                           <label className="block min-w-0">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                               Start
                             </span>
                             <input
@@ -309,7 +309,7 @@ export function ClinicHours() {
                             />
                           </label>
                           <label className="block min-w-0">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                               End
                             </span>
                             <input

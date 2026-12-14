@@ -4,6 +4,7 @@ import { PREDEFINED_CLINIC_SERVICES } from '@vaidya/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { useModalFocus } from '@/hooks/useModalFocus';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import {
   createManualKnowledgeSection,
@@ -364,6 +365,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
   const [removalTarget, setRemovalTarget] = useState<RemovalTarget | null>(null);
   const [removalError, setRemovalError] = useState<string | null>(null);
   const [newQuestionId, setNewQuestionId] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const newQuestionRef = useRef<HTMLElement>(null);
   const questionPaneRef = useRef<HTMLElement>(null);
   const openRef = useRef(isOpen);
@@ -373,6 +375,8 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
   const formContextSequenceRef = useRef(0);
   const activeLoadControllerRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
+
+  useModalFocus(dialogRef, isOpen, onClose);
 
   useEffect(() => {
     if (!newQuestionId || !newQuestionRef.current) return;
@@ -1102,11 +1106,19 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 sm:p-4">
-      <div inert={removalTarget !== null} className="flex h-[94vh] w-full max-w-[1280px] min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manual-knowledge-title"
+        inert={removalTarget !== null}
+        tabIndex={-1}
+        className="flex h-[94dvh] min-h-0 w-full max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      >
         <div className="border-b border-slate-200 bg-gradient-to-r from-brand-50 via-white to-indigo-50 px-6 py-4">
           <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <h3 className="text-xl font-black text-slate-900">Manual Knowledge Template</h3>
+              <h2 id="manual-knowledge-title" className="text-xl font-black text-slate-900">Manual Knowledge Template</h2>
               <p className="mt-1 text-sm text-slate-600">
                 Add and manage clinic-approved questions and answers section by section.
               </p>
@@ -1302,7 +1314,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                           </div>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <h4 className="break-words text-lg font-black text-slate-900">{activeSection.title}</h4>
+                            <h3 className="break-words text-lg font-black text-slate-900">{activeSection.title}</h3>
                             <button
                               type="button"
                               aria-label="Rename section"
@@ -1364,7 +1376,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
                           </span>
                           <div>
-                            <h5 className="text-sm font-bold text-amber-900">Awaiting first approval</h5>
+                            <h4 className="text-sm font-bold text-amber-900">Awaiting first approval</h4>
                             <p className="mt-1 text-xs text-amber-800">No approved questions in this section yet.</p>
                             <p className="mt-1 text-xs text-amber-800">Add or complete an answer, then save and approve.</p>
                           </div>
@@ -1372,7 +1384,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                       ) : (
                         <>
                           <div className="flex items-center justify-between gap-3">
-                            <h5 className="text-sm font-bold text-emerald-900">✓ Approved questions</h5>
+                            <h4 className="text-sm font-bold text-emerald-900">✓ Approved questions</h4>
                             <span className="text-xs font-bold text-emerald-800">{approvedQuestionsInActiveSection.length} approved</span>
                           </div>
                           <div className="mt-2 flex flex-wrap gap-2">
@@ -1484,10 +1496,11 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                               </div>
 
                               <div>
-                                <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                                  <label htmlFor={`answer-${question.id}`} className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-600">
                                   Answer
                                 </label>
                                 <textarea
+                                  id={`answer-${question.id}`}
                                   value={question.answer}
                                   onChange={(event) =>
                                     applyQuestionPatch(activeSection.key, question.id, (current) =>
@@ -1504,10 +1517,11 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
 
                               <div className="grid gap-3 sm:grid-cols-2">
                                 <div>
-                                  <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                                  <label htmlFor={`category-${question.id}`} className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-600">
                                     Category
                                   </label>
                                   <select
+                                    id={`category-${question.id}`}
                                     value={question.category}
                                     onChange={(event) =>
                                       applyQuestionPatch(

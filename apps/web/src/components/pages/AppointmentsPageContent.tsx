@@ -101,6 +101,7 @@ export function AppointmentsPageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const manualAppointmentButtonRef = useRef<HTMLButtonElement>(null);
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [bookingRules, setBookingRules] = useState<BookingRules>(DEFAULT_BOOKING_RULES);
   const [pendingAppointments, setPendingAppointments] = useState<Appointment[]>([]);
@@ -782,6 +783,7 @@ export function AppointmentsPageContent() {
   const manualAppointmentAction = canCreateManualAppointment ? (
     <div className="flex max-w-md flex-col items-end gap-2">
       <button
+        ref={manualAppointmentButtonRef}
         type="button"
         onClick={() => void handleOpenManualAppointment()}
         disabled={manualReferenceStatus === 'loading'}
@@ -998,6 +1000,7 @@ export function AppointmentsPageContent() {
 
       <ManualAppointmentModal
         isOpen={isManualModalOpen}
+        returnFocusRef={manualAppointmentButtonRef}
         onClose={() => setIsManualModalOpen(false)}
         bookingRules={bookingRules}
         clinicTimezone={clinicProfile?.timezone ?? null}

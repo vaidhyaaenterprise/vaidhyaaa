@@ -1,4 +1,5 @@
 import {
+  detectActiveSideQuestion,
   extractActiveExactTime,
   extractActivePreferredDate,
   selectOfferedSlot,
@@ -160,6 +161,8 @@ export function runActiveStatePreflight(
   if (contextual) {
     return contextual;
   }
+
+  if (detectActiveSideQuestion(input.messageText)) return null;
 
   const fastPath = interpretLanguagePackFastPath(input, pack);
   if (fastPath && fastPath.confidence >= 0.9) {

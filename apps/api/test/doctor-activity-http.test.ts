@@ -89,8 +89,10 @@ describe('Doctor Activity HTTP routes and feature-module wiring', () => {
       const ignored = await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_page_viewed', page: 'settings' } });
       expect(ignored.json()).toEqual({ ignored: true });
       expect(repository.insert).not.toHaveBeenCalled();
-      expect((await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_signed_out' } })).statusCode).toBe(201);
-      expect(repository.insert).toHaveBeenLastCalledWith(expect.objectContaining({ clinicId, doctorId, actorUserId: userId, action: 'portal_signed_out', source: 'automatic' }));
+      const legacyLogout = await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_signed_out' } });
+      expect(legacyLogout.statusCode).toBe(201);
+      expect(legacyLogout.json()).toEqual({ ignored: true });
+      expect(repository.insert).not.toHaveBeenCalled();
       expect(JSON.stringify(repository.insert.mock.calls)).not.toContain('Private');
     } finally { await app.close(); }
   });

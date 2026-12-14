@@ -65,6 +65,8 @@ import { UserManagementEmailService } from './user-management-email.service';
     NotificationDeliveryService,
     NotificationJobsRegistrar,
     KnowledgeUploadService,
+    RecordingCleanupService,
+    TranscriptCleanupService,
   ],
 })
 export class NotificationModule {}

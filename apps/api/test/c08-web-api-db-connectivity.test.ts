@@ -5,7 +5,6 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
   addDays,
   combineDateAndTime,
-  formatClinicLocalTimestamp,
   formatDateInTimezone,
 } from '@vaidya/db';
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
@@ -13,6 +12,8 @@ import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
+import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
+import { SlotReconciliationService } from '../src/modules/slots/slot-reconciliation.service';
 
 const TIMEZONE = 'Asia/Kolkata';
 const HISTORY_PATIENT_PHONE = '9700000082';
@@ -23,13 +24,9 @@ function digitsOnly(value: string): string {
 }
 
 function buildSlotWindow(date: string, startTime: string, endTime: string) {
-  const startDate = combineDateAndTime(date, startTime, TIMEZONE);
-  const endDate = combineDateAndTime(date, endTime, TIMEZONE);
   return {
-    startDate,
-    endDate,
-    startLocal: formatClinicLocalTimestamp(startDate, TIMEZONE),
-    endLocal: formatClinicLocalTimestamp(endDate, TIMEZONE),
+    startDate: combineDateAndTime(date, startTime, TIMEZONE),
+    endDate: combineDateAndTime(date, endTime, TIMEZONE),
   };
 }
 
@@ -414,21 +411,21 @@ describe('C08 web API to DB connectivity', () => {
       headers: adminHeaders,
     });
     expect(hoursResponse.statusCode).toBe(200);
+    const currentHours = await sql<{ day_of_week: number; start_time: string; end_time: string; active: boolean }[]>`
+      SELECT day_of_week, start_time::text, end_time::text, active
+      FROM clinic_hours WHERE clinic_id = ${SEED.CLINIC_ID} AND active
+    `;
+    const windows = currentHours.map((window) => ({
+      ...window,
+      end_time: window.day_of_week === 1 && window.start_time === '09:00:00' ? '11:00' : window.end_time,
+    }));
+
 
     const previewHoursResponse = await app.inject({
       method: 'POST',
       url: `/v1/clinics/${SEED.CLINIC_ID}/hours/preview`,
       headers: adminHeaders,
-      payload: {
-        windows: [
-          {
-            day_of_week: 1,
-            start_time: '09:00',
-            end_time: '11:00',
-            active: true,
-          },
-        ],
-      },
+      payload: { windows },
     });
 
     expect(previewHoursResponse.statusCode).toBe(201);
@@ -442,16 +439,7 @@ describe('C08 web API to DB connectivity', () => {
       method: 'PUT',
       url: `/v1/clinics/${SEED.CLINIC_ID}/hours`,
       headers: adminHeaders,
-      payload: {
-        windows: [
-          {
-            day_of_week: 1,
-            start_time: '09:00',
-            end_time: '11:00',
-            active: true,
-          },
-        ],
-      },
+      payload: { windows },
     });
 
     expect(replaceHoursResponse.statusCode).toBe(200);
@@ -595,33 +583,24 @@ describe('C08 web API to DB connectivity', () => {
 
   it('5. appointments list/lifecycle/action-request endpoints are DB-backed', async () => {
     const today = formatDateInTimezone(new Date(), TIMEZONE);
-    const pendingDate = addDays(today, 7, TIMEZONE);
-    const pendingWindow = buildSlotWindow(pendingDate, '18:00:00', '18:15:00');
-
-    const [pendingSlot] = await sql<{ id: string }[]>`
-      INSERT INTO appointment_slots (
-        clinic_id,
-        doctor_id,
-        clinic_service_id,
-        start_time,
-        end_time,
-        capacity_total,
-        status,
-        config_version
-      )
-      VALUES (
-        ${SEED.CLINIC_ID},
-        ${SEED.DOCTOR_MURUGAN_ID},
-        ${SEED.GENERAL_SERVICE_ID},
-        ${pendingWindow.startLocal}::timestamp,
-        ${pendingWindow.endLocal}::timestamp,
-        2,
-        'open',
-        1
-      )
-      RETURNING id
+    await app.get(SlotReconciliationService).drain(SEED.CLINIC_ID);
+    await app.get(SlotGenerationService).generateSlots({
+      clinicId: SEED.CLINIC_ID,
+      doctorId: SEED.DOCTOR_MURUGAN_ID,
+      clinicServiceId: SEED.GENERAL_SERVICE_ID,
+      horizonDays: 14,
+    });
+    const [pendingSlot] = await sql<{ id: string; date: string; start: string; end: string }[]>`
+      SELECT id, start_time::date::text AS date, start_time::time::text AS start, end_time::time::text AS end
+      FROM appointment_slots
+      WHERE clinic_id = ${SEED.CLINIC_ID} AND doctor_id = ${SEED.DOCTOR_MURUGAN_ID}
+        AND clinic_service_id = ${SEED.GENERAL_SERVICE_ID}
+        AND start_time >= ${addDays(today, 7, TIMEZONE)}::date AND status = 'open'
+      ORDER BY start_time LIMIT 1
     `;
-    expect(pendingSlot?.id).toBeTruthy();
+    if (!pendingSlot) throw new Error('Expected a generated slot for the seeded doctor.');
+    const pendingDate = pendingSlot.date;
+    const pendingWindow = buildSlotWindow(pendingDate, pendingSlot.start, pendingSlot.end);
 
     const availableSlotsResponse = await app.inject({
       method: 'GET',
@@ -755,31 +734,6 @@ describe('C08 web API to DB connectivity', () => {
 
     const visitedDate = today;
     const visitedWindow = buildSlotWindow(visitedDate, '19:00:00', '19:15:00');
-    const [visitedSlot] = await sql<{ id: string }[]>`
-      INSERT INTO appointment_slots (
-        clinic_id,
-        doctor_id,
-        clinic_service_id,
-        start_time,
-        end_time,
-        capacity_total,
-        status,
-        config_version
-      )
-      VALUES (
-        ${SEED.CLINIC_ID},
-        ${SEED.DOCTOR_MURUGAN_ID},
-        ${SEED.GENERAL_SERVICE_ID},
-        ${visitedWindow.startLocal}::timestamp,
-        ${visitedWindow.endLocal}::timestamp,
-        2,
-        'open',
-        1
-      )
-      RETURNING id
-    `;
-    expect(visitedSlot?.id).toBeTruthy();
-
     const createVisitedAppointmentResponse = await app.inject({
       method: 'POST',
       url: `/v1/clinics/${SEED.CLINIC_ID}/appointments`,
@@ -788,7 +742,7 @@ describe('C08 web API to DB connectivity', () => {
         patient_name: 'C08 History Patient',
         patient_phone: HISTORY_PATIENT_PHONE,
         patient_age: 41,
-        slot_id: visitedSlot?.id,
+        override_reason: 'Staff-entered visit without a scheduled slot',
         doctor_id: SEED.DOCTOR_MURUGAN_ID,
         clinic_service_id: SEED.GENERAL_SERVICE_ID,
         reason_for_visit: 'History follow-up',
@@ -1538,7 +1492,8 @@ describe('C08 web API to DB connectivity', () => {
         timezone,
         default_language_code,
         active,
-        onboarding_status
+        onboarding_status,
+        unique_number
       )
       VALUES (
         ${tempClinicId}::uuid,
@@ -1546,7 +1501,8 @@ describe('C08 web API to DB connectivity', () => {
         'Asia/Kolkata',
         'ta_tanglish',
         true,
-        'setup_pending'
+        'setup_pending',
+        nextval('clinic_unique_number_seq')
       )
       ON CONFLICT (id) DO NOTHING
     `;

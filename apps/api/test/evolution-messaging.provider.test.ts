@@ -45,6 +45,17 @@ afterEach(() => {
 });
 
 describe('Evolution WhatsApp provider', () => {
+  it('keeps hosted API keys and messages off plain HTTP', async () => {
+    const provider = new EvolutionMessagingProvider({
+      ...environment({ EVOLUTION_API_URL: 'http://evolution.example.test/' }),
+      APP_ENV: 'production',
+    });
+    await expect(provider.sendWhatsApp(otp)).rejects.toMatchObject({
+      reason: 'insecure_transport',
+      deliveryUncertain: false,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it('posts only the documented 2.3.8 number/text body and apikey header to the encoded instance', async () => {
     const provider = new EvolutionMessagingProvider(environment());
     await expect(provider.sendWhatsApp(otp)).resolves.toEqual({ providerMessageId: 'MESSAGE_ID' });

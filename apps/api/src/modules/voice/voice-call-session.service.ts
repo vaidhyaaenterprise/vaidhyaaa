@@ -1,4 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { assertIntegrationClinic } from '../../common/guards/integration-token.guard';
+import { isCallRecordingAvailable } from '../../common/call-recording-retention';
+import { isManagedCallRecordingKey } from '../../common/call-recording-key';
 
 import { type ApiEnv } from '@vaidya/config';
 import { createRepositories, type Repositories } from '@vaidya/db';
@@ -42,8 +45,10 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(ConversationService) private readonly conversationService: ConversationService,
     @Inject(TemplateRenderer) private readonly templateRenderer: TemplateRenderer,
-    @Inject(VoiceAnsweringPolicyService) private readonly answeringPolicy: VoiceAnsweringPolicyService,
-    @Inject(CallRecordingStorageService) private readonly recordingStorage: CallRecordingStorageService,
+    @Inject(VoiceAnsweringPolicyService)
+    private readonly answeringPolicy: VoiceAnsweringPolicyService,
+    @Inject(CallRecordingStorageService)
+    private readonly recordingStorage: CallRecordingStorageService,
     @Inject(ADAPTER_TOKENS.TelephonyProvider) private readonly telephony: TelephonyProvider,
     @Inject(ADAPTER_TOKENS.AuditService) private readonly audit: AuditService,
     @Inject(API_ENV) private readonly env: ApiEnv,
@@ -51,7 +56,10 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     this.repos = createRepositories(connection.db);
   }
 
-  async handleIncomingCall(input: VoiceIncomingCallInput): Promise<VoiceIncomingCallResponse> {
+  async handleIncomingCall(
+    input: VoiceIncomingCallInput,
+    clinicIds?: readonly string[],
+  ): Promise<VoiceIncomingCallResponse> {
     const [telephonySettings] = await this.repos.voice.findTelephonyByProviderNumber(
       input.provider,
       input.provider_number,
@@ -61,18 +69,26 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     }
 
     const clinicId = telephonySettings.clinicId;
-    const [settings] = await this.repos.clinics.findClinicSettings(clinicId);
-    if (!settings) {
+    assertIntegrationClinic(clinicId, clinicIds);
+    const [[settings], [clinic]] = await Promise.all([
+      this.repos.clinics.findClinicSettings(clinicId),
+      this.repos.clinics.findClinicById(clinicId),
+    ]);
+    if (!settings || !clinic) {
       throw new AppError('NOT_FOUND', 'Clinic settings not found.');
     }
 
-    const decision = await this.answeringPolicy.evaluate({
-      clinicId,
-      agentEnabled: settings.agentEnabled,
-      answeringMode: settings.answeringMode as AnsweringMode,
-      fallbackPhone: settings.fallbackPhone,
-      ...(input.overflow_forwarded !== undefined ? { overflowForwarded: input.overflow_forwarded } : {}),
-    });
+    const decision = clinic.active
+      ? await this.answeringPolicy.evaluate({
+          clinicId,
+          agentEnabled: settings.agentEnabled,
+          answeringMode: settings.answeringMode as AnsweringMode,
+          fallbackPhone: settings.fallbackPhone,
+          ...(input.overflow_forwarded !== undefined
+            ? { overflowForwarded: input.overflow_forwarded }
+            : {}),
+        })
+      : { shouldAnswer: false, reason: 'clinic_suspended' };
 
     const fallbackPhone = settings.fallbackPhone ?? telephonySettings.fallbackPhone;
     if (!decision.shouldAnswer) {
@@ -113,14 +129,15 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
       };
     }
 
-    const session = await this.conversationService.createSession({
-      clinic_id: clinicId,
-      channel: 'voice_call',
-      patient_phone: input.caller_phone,
-    });
+    const session = await this.conversationService.createSession(
+      { clinic_id: clinicId, channel: 'voice_call', patient_phone: input.caller_phone },
+      input.caller_phone,
+    );
 
-    const recordingRetentionDays = settings.recordingRetentionDays ?? this.env.DEFAULT_RECORDING_RETENTION_DAYS;
-    const transcriptRetentionDays = settings.transcriptRetentionDays ?? this.env.DEFAULT_TRANSCRIPT_RETENTION_DAYS;
+    const recordingRetentionDays =
+      settings.recordingRetentionDays ?? this.env.DEFAULT_RECORDING_RETENTION_DAYS;
+    const transcriptRetentionDays =
+      settings.transcriptRetentionDays ?? this.env.DEFAULT_TRANSCRIPT_RETENTION_DAYS;
     const startedAt = new Date();
 
     const [call] = await this.repos.voice.createCall({
@@ -138,12 +155,11 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
       throw new AppError('INTERNAL_ERROR', 'Failed to create call row.');
     }
 
-    const [clinic] = await this.repos.clinics.findClinicById(clinicId);
     const greeting = await this.templateRenderer.render(
       'booking.greeting',
       session.language_code as 'ta_tanglish' | 'english',
       {
-        clinic_name: clinic?.name ?? 'Clinic',
+        clinic_name: clinic.name,
       },
     );
 
@@ -174,8 +190,9 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
   async processTranscriptTurn(
     callId: string,
     input: VoiceTranscriptTurnInput,
+    clinicIds?: readonly string[],
   ): Promise<Record<string, unknown>> {
-    const call = await this.requireCall(callId);
+    const call = await this.requireCall(callId, clinicIds);
 
     if (!call.sessionId) {
       throw new AppError('VALIDATION_ERROR', 'Call has no linked conversation session.');
@@ -192,6 +209,11 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
       };
     }
 
+    const messageResult = await this.conversationService.sendMessage(call.sessionId, {
+      message_text: input.transcript_text,
+      ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
+    });
+
     await this.repos.voice.insertCallTranscript({
       clinicId: call.clinicId,
       callId: call.id,
@@ -199,11 +221,6 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
       transcriptText: input.transcript_text,
       startedAtMs: input.started_at_ms ?? null,
       endedAtMs: input.ended_at_ms ?? null,
-    });
-
-    const messageResult = await this.conversationService.sendMessage(call.sessionId, {
-      message_text: input.transcript_text,
-      ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
     });
 
     if (messageResult.assistant_message.reply_template_key === 'safety.emergency') {
@@ -221,8 +238,9 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
   async processCallEvent(
     callId: string,
     input: VoiceCallEventInput,
+    clinicIds?: readonly string[],
   ): Promise<Record<string, unknown>> {
-    const call = await this.requireCall(callId);
+    const call = await this.requireCall(callId, clinicIds);
     const endedAt = input.event_type === 'call_ended' ? new Date() : undefined;
 
     const [updated] = await this.repos.voice.updateCall(call.clinicId, call.id, {
@@ -245,18 +263,29 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
       },
     });
 
-    return { call: updated ?? call };
+    const updatedCall = updated ?? call;
+    if (updatedCall.recordingStorageKey && !isManagedCallRecordingKey(
+      updatedCall.recordingStorageKey, updatedCall.clinicId, updatedCall.id,
+    )) {
+      return { call: { ...updatedCall, recordingStorageKey: null, recordingUrl: null } };
+    }
+    return { call: updatedCall };
   }
 
   async handleRecordingReady(
     callId: string,
     input: VoiceRecordingReadyInput,
+    clinicIds?: readonly string[],
   ): Promise<Record<string, unknown>> {
-    const call = await this.requireCall(callId);
+    const call = await this.requireCall(callId, clinicIds);
     const [settings] = await this.repos.clinics.findClinicSettings(call.clinicId);
-    const retentionDays = settings?.recordingRetentionDays ?? this.env.DEFAULT_RECORDING_RETENTION_DAYS;
-    const referenceTime = call.startedAt ?? new Date();
-    const recordingExpiresAt = addDays(referenceTime, retentionDays);
+    const retentionDays =
+      settings?.recordingRetentionDays ?? this.env.DEFAULT_RECORDING_RETENTION_DAYS;
+    if (!isCallRecordingAvailable(call, new Date(), retentionDays)) {
+      throw new AppError('NOT_FOUND', 'Call recording has expired.');
+    }
+    const referenceTime = call.startedAt && call.startedAt < call.createdAt ? call.startedAt : call.createdAt;
+    const recordingExpiresAt = call.recordingExpiresAt ?? addDays(referenceTime, retentionDays);
 
     const stored = await this.recordingStorage.storeRecordingMetadata({
       clinicId: call.clinicId,
@@ -292,11 +321,12 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     };
   }
 
-  private async requireCall(callId: string) {
+  private async requireCall(callId: string, clinicIds?: readonly string[]) {
     const [call] = await this.repos.voice.findCallByIdGlobal(callId);
     if (!call) {
       throw new AppError('NOT_FOUND', 'Call not found.');
     }
+    assertIntegrationClinic(call.clinicId, clinicIds);
     return call;
   }
 

@@ -12,7 +12,7 @@ const localUrl =
   configuredUrl && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(configuredUrl).hostname)
     ? configuredUrl
     : undefined;
-type Row = Record<string, unknown>;
+type Row = Record<string, postgres.JSONValue>;
 const renames = [
   [
     'first_visit_documents',
@@ -119,7 +119,7 @@ describe.skipIf(!localUrl)('028 manual knowledge migration in local PostgreSQL',
       await client.unsafe(
         `INSERT INTO ${table} SELECT * FROM jsonb_populate_recordset(
         NULL::${table}, $1::jsonb)`,
-        [JSON.stringify(fixtures)],
+        [client.json(fixtures)],
       );
       const getRows = async () =>
         (

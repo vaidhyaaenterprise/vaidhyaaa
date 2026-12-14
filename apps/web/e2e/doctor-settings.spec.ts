@@ -20,6 +20,7 @@ type Holiday = {
 async function mockDoctorApi(context: BrowserContext) {
   const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
   const unexpected: string[] = [];
+  const logouts: string[] = [];
   const identity = {
     user: {
       id: '00000000-0000-4000-8000-000000000101',
@@ -59,7 +60,7 @@ async function mockDoctorApi(context: BrowserContext) {
     const body = ['POST', 'PUT', 'PATCH'].includes(method)
       ? (request.postDataJSON() as Record<string, unknown>)
       : {};
-    if (!['GET', 'HEAD'].includes(method) && !path.endsWith('/auth/login')) {
+    if (!['GET', 'HEAD'].includes(method) && !path.endsWith('/auth/login') && !path.endsWith('/auth/logout')) {
       writes.push({ path, body });
     }
     let data: unknown;
@@ -72,6 +73,11 @@ async function mockDoctorApi(context: BrowserContext) {
         json: { error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } },
       });
       return;
+    } else if (path.endsWith('/auth/logout') && method === 'POST') {
+      logouts.push(request.headers().authorization!);
+      data = { ok: true };
+    } else if (path.endsWith('/notification-preferences') && method === 'GET') {
+      data = { major_updates_opt_in: false, whatsapp_phone: null, whatsapp_phone_verified: false };
     } else if (path.endsWith('/me')) data = identity;
     else if (path.endsWith('/profile') && method === 'GET') {
       data = {
@@ -226,7 +232,7 @@ async function mockDoctorApi(context: BrowserContext) {
       json: { data, meta: { request_id: 'req_doctor_settings_e2e', debug: null } },
     });
   });
-  return { writes, unexpected };
+  return { writes, unexpected, logouts };
 }
 
 async function signIn(page: Page) {
@@ -260,7 +266,7 @@ test('desktop doctor sidebar shows real qualification, read-only full address, S
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { writes, unexpected } = await mockDoctorApi(context);
+  const { writes, unexpected, logouts } = await mockDoctorApi(context);
   await signIn(page);
   const sidebar = page.locator('aside');
   await expect(sidebar.getByText(QUALIFICATION, { exact: true })).toBeVisible();
@@ -278,7 +284,9 @@ test('desktop doctor sidebar shows real qualification, read-only full address, S
   await expect(page.getByText('Dr. Other Doctor', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: '/tmp/vaidhyaa-doctor-settings-desktop.png', fullPage: true });
   await logout.click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login(?:\?|$)/);
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/doctor/settings');
+  expect(logouts).toEqual(['Bearer doctor-settings-test-token']);
   expect(writes).toEqual([]);
   expect(unexpected).toEqual([]);
 });

@@ -608,6 +608,7 @@ export class SlotsRepository {
     clinicServiceId: string,
     date: string,
     time: string,
+    futureOnly = false,
   ) {
     const startTime = sql`${date}::date + ${time}::time`;
 
@@ -621,6 +622,7 @@ export class SlotsRepository {
           eq(appointmentSlots.clinicServiceId, clinicServiceId),
           eq(appointmentSlots.status, 'open'),
           sql`${appointmentSlots.startTime} = ${startTime}`,
+          futureOnly ? gt(appointmentSlots.startTime, clinicLocalNow(clinicId)) : undefined,
           slotConfigurationReady(),
           slotMatchesEffectiveRule(),
           sql`NOT EXISTS (

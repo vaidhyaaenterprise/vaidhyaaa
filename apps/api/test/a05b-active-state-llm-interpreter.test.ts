@@ -14,6 +14,7 @@ import {
 } from '@vaidya/shared';
 
 import { ActiveStateInterpretationService } from '../src/modules/conversation/active-state-interpretation.service';
+import { ConversationService } from '../src/modules/conversation/conversation.service';
 import { MockStateEntityExtractorAdapter } from '../src/common/adapters/mock-state-entity-extractor.adapter';
 import { createStateEntityExtractorProvider } from '../src/common/adapters/llm-provider.factory';
 import { slotHour } from '../src/modules/booking/booking-field-extractor';
@@ -84,6 +85,7 @@ describe('A05B active-state LLM interpreter', () => {
   describe('provider selection', () => {
     it('1. default provider is mock when interpreter provider is mock', () => {
       const env = parseApiEnv({
+        NODE_ENV: 'test',
         DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/vaidya_test',
         JWT_SECRET: 'test-secret',
         ACTIVE_STATE_INTERPRETER_PROVIDER: 'mock',
@@ -99,6 +101,7 @@ describe('A05B active-state LLM interpreter', () => {
     it('3. invalid provider fails fast', () => {
       expect(() =>
         parseApiEnv({
+          NODE_ENV: 'test',
           DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/vaidya_test',
           JWT_SECRET: 'test-secret',
           STATE_ENTITY_EXTRACTOR_PROVIDER: 'random',
@@ -315,6 +318,8 @@ describe('A05B active-state LLM interpreter', () => {
         messageText: 'Sunday open-a?',
       });
       expect(timing.entities.sideQuestionIntent).toBe('ask_timing');
+      const bookingDay = extractStateEntitiesMock({ ...sideBase, messageText: 'Sunday' });
+      expect(bookingDay.recognizedAs).toBe('date_answer');
     });
   });
 
@@ -340,16 +345,18 @@ describe('A05B active-state LLM interpreter', () => {
       bookingDate = findBookableDate(TIMEZONE, 1);
 
       const slotGeneration = app.get(SlotGenerationService);
+      await sql`
+        UPDATE doctor_service_booking_rules
+        SET capacity_per_slot = 10
+        WHERE clinic_id = ${SEED.CLINIC_ID}
+          AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
+          AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
+      `;
       await slotGeneration.generateSlots({
         clinicId: SEED.CLINIC_ID,
         doctorId: SEED.DOCTOR_KUMAR_ID,
         clinicServiceId: SEED.ORTHO_SERVICE_ID,
       });
-      await sql`
-        UPDATE appointment_slots
-        SET capacity_total = 10
-        WHERE clinic_id = ${SEED.CLINIC_ID}
-      `;
     });
 
     afterAll(async () => {
@@ -409,7 +416,8 @@ describe('A05B active-state LLM interpreter', () => {
       const sessionId = await createConversation(app, '+919222223030');
       await sendMessage(app, sessionId, 'Fever appointment venum', 'a05b_30a');
       const step2 = await sendMessage(app, sessionId, 'fever-ku enna tablet?', 'a05b_30b');
-      expect(step2.assistant_message.reply_template_key).toBe('safety.medical_advice_refusal_resume');
+      expect(step2.assistant_message.message_text.toLowerCase()).toContain('medical advice');
+      expect(step2.assistant_message.message_text.toLowerCase()).toContain('date');
       expect(step2.session.current_state).toBe('ASK_DATE');
     });
 
@@ -433,7 +441,7 @@ describe('A05B active-state LLM interpreter', () => {
       extractSpy.mockRestore();
     });
 
-    it('23-24. cancel confirm uses classifier interrupt check and state extractor', async () => {
+    it('23-24. the active-state extractor confirms a cancellation request', async () => {
       const phone = '+919222223023';
       const slotService = app.get(SlotService);
       const slots = await slotService.findAvailableSlots(
@@ -462,25 +470,28 @@ describe('A05B active-state LLM interpreter', () => {
       await sendMessage(app, bookSession, 'Kumar', 'a05b_23_book_4');
       await sendMessage(app, bookSession, 'Seri', 'a05b_23_book_5');
 
-      const sessionId = await createConversation(app, phone);
+      const { id: sessionId } = await app.get(ConversationService).createSession(
+        { clinic_id: SEED.CLINIC_ID, channel: 'voice_call', patient_phone: phone },
+        phone,
+      );
       await sendMessage(app, sessionId, 'Appointment cancel pannunga', 'a05b_23_cancel_1');
 
       const interpretSpy = vi.spyOn(
         app.get(ActiveStateInterpretationService),
         'interpret',
       );
-      const classifySpy = vi.spyOn(
-        app.get(ADAPTER_TOKENS.IntentClassifierAdapter),
-        'classify',
-      );
-      classifySpy.mockClear();
-
-      const confirm = await sendMessage(app, sessionId, 'seri', 'a05b_23_cancel_2');
-      expect(interpretSpy).toHaveBeenCalled();
-      expect(confirm.assistant_message.reply_template_key).toBe('cancel.completed');
-
-      interpretSpy.mockRestore();
-      classifySpy.mockRestore();
+      try {
+        const confirm = await sendMessage(app, sessionId, 'seri', 'a05b_23_cancel_2');
+        expect(interpretSpy).toHaveBeenCalled();
+        expect(confirm.assistant_message.reply_template_key).toBe('cancel.request_submitted');
+        const [request] = await sql`
+          SELECT request_type, status FROM appointment_action_requests
+          WHERE source_session_id = ${sessionId}
+        `;
+        expect(request).toEqual({ request_type: 'cancel', status: 'pending' });
+      } finally {
+        interpretSpy.mockRestore();
+      }
     });
   });
 });

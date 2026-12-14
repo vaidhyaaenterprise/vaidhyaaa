@@ -35,6 +35,7 @@ import {
 
 import type { DatabaseConnection } from '@vaidya/db';
 
+import { verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { ActiveStateInterpretationService } from '../conversation/active-state-interpretation.service';
@@ -72,6 +73,7 @@ export type BookingMachineInput = {
   session: ConversationSessionRow;
   clinicName: string;
   messageText: string;
+  interpretationDebug?: Record<string, unknown>;
   classification: IntentClassifierResult;
   llmRuntime?: import('@vaidya/shared').LlmRuntimeSettings;
   lastAssistantMessageText?: string | null;
@@ -95,7 +97,6 @@ export type BookingMachineResult = {
 @Injectable()
 export class BookingMachine {
   private readonly repos: Repositories;
-  private currentInterpretationDebug?: Record<string, unknown>;
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
@@ -117,14 +118,14 @@ export class BookingMachine {
   }
 
   async handle(input: BookingMachineInput): Promise<BookingMachineResult> {
-    delete this.currentInterpretationDebug;
     input = {
       ...input,
       session: resumeBookingSession(input.session),
     };
+    delete input.interpretationDebug;
     const flowBefore = input.session.currentFlow;
     const stateBefore = input.session.currentState;
-    const rawCollected = (input.session.collectedJson ?? {}) as Record<string, unknown>;
+    const rawCollected = { ...((input.session.collectedJson ?? {}) as Record<string, unknown>) };
     const bookingInterrupt = parseBookingInterrupt(rawCollected);
     let collected = parseBookingCollected(rawCollected);
     if (
@@ -134,6 +135,31 @@ export class BookingMachine {
       !collected.reason_for_visit
     ) {
       collected = parseBookingCollected(bookingInterrupt.collected);
+    }
+    if (
+      !collected.appointment_id &&
+      !verifiedCallerPhoneVariants(
+        input.session,
+        collected.patient_phone ?? input.session.patientPhone,
+      )
+    ) {
+      await this.clearUnverifiedHistory(input, collected, rawCollected);
+    }
+    if (
+      stateBefore === 'ASK_PROBLEM_OR_DOCTOR' &&
+      /^(?:ok(?:ay)?|seri|sari)[.!]?$/i.test(input.messageText.trim())
+    ) {
+      return this.result({
+        input,
+        flowBefore,
+        stateBefore,
+        flowAfter: BOOKING_FLOW,
+        stateAfter: 'ASK_PROBLEM_OR_DOCTOR',
+        collectedJson: collected,
+        templateKey: 'booking.ask_problem_or_doctor',
+        templateVariables: { clinic_name: input.clinicName },
+        intent: 'book_appointment',
+      });
     }
     const terminalAck = readAwaitingTerminalAck(collected) ?? readAwaitingTerminalAck(rawCollected);
     const timezone = await this.getClinicTimezone(input.session.clinicId);
@@ -241,7 +267,7 @@ export class BookingMachine {
         ...interpretation.debug,
         generic_classifier_called: false,
       };
-      this.currentInterpretationDebug = activeInterpretationDebug;
+      input.interpretationDebug = activeInterpretationDebug;
 
       if (interpretation.result.recognizedAs === 'side_question') {
         return this.handleActiveSideQuestion(
@@ -653,13 +679,13 @@ export class BookingMachine {
     collected: BookingCollected,
     extracted: ExtractedBookingFields,
   ): Promise<void> {
-    if (!input.session.patientPhone || collected.patient_id) {
+    if (collected.patient_id) {
       return;
     }
 
     const returning = await this.patientVisitService.findReturningPatientMatch({
-      clinicId: input.session.clinicId,
-      patientPhone: input.session.patientPhone,
+      session: input.session,
+      contactPhone: collected.patient_phone ?? null,
       reasonForVisit: collected.reason_for_visit ?? extracted.reason_for_visit ?? null,
       patientName: collected.patient_name ?? null,
       isFollowup: collected.is_followup ?? extracted.is_followup ?? false,
@@ -694,6 +720,33 @@ export class BookingMachine {
     }
   }
 
+  private async clearUnverifiedHistory(
+    input: BookingMachineInput,
+    collected: BookingCollected,
+    rawCollected: Record<string, unknown>,
+  ): Promise<void> {
+    const fields: Array<keyof BookingCollected> = ['pending_patient_candidates'];
+    if (collected.patient_id) fields.push('patient_id', 'patient_name');
+    if (collected.routing_source === 'returning_patient_followup') {
+      if (collected.hold_id) {
+        await this.slotHoldService.releaseSessionHolds(input.session.clinicId, input.session.id);
+      }
+      fields.push(
+        'routing_source',
+        'doctor_id',
+        'doctor_name',
+        'clinic_service_id',
+        'hold_id',
+        'selected_slot_id',
+        'proposed_slots',
+      );
+    }
+    for (const field of fields) {
+      delete collected[field];
+      delete rawCollected[field];
+    }
+  }
+
   private async advanceFromStart(
     input: BookingMachineInput,
     flowBefore: string,
@@ -702,8 +755,8 @@ export class BookingMachine {
     extracted: ExtractedBookingFields,
   ): Promise<BookingMachineResult> {
     const returning = await this.patientVisitService.findReturningPatientMatch({
-      clinicId: input.session.clinicId,
-      patientPhone: input.session.patientPhone,
+      session: input.session,
+      contactPhone: collected.patient_phone ?? null,
       reasonForVisit: collected.reason_for_visit ?? extracted.reason_for_visit ?? null,
       patientName: collected.patient_name ?? null,
       isFollowup: collected.is_followup ?? extracted.is_followup ?? false,
@@ -908,8 +961,8 @@ export class BookingMachine {
       llmRuntime: resolveLlmRuntimeSettings(input.session.channel, this.env),
     });
 
-    this.currentInterpretationDebug = {
-      ...(this.currentInterpretationDebug ?? {}),
+    input.interpretationDebug = {
+      ...(input.interpretationDebug ?? {}),
       service_router_called: true,
       service_router_matched_service_id: result.clinicServiceId ?? null,
     };
@@ -1545,15 +1598,16 @@ export class BookingMachine {
     sessionStatus?: 'active' | 'completed' | 'escalated';
     interpretationDebug?: Record<string, unknown>;
   }): BookingMachineResult {
+    const interpretationDebug = params.input.interpretationDebug ?? params.interpretationDebug;
     const debug =
       this.env.DEBUG_API && this.env.NODE_ENV !== 'production'
         ? {
             handler: 'a02_booking_machine',
             state_after: params.stateAfter,
             collected: params.collectedJson,
-            ...(this.currentInterpretationDebug ?? params.interpretationDebug ?? {}),
+            ...(interpretationDebug ?? {}),
           }
-        : this.currentInterpretationDebug ?? params.interpretationDebug;
+        : interpretationDebug;
 
     return {
       intent: params.intent,

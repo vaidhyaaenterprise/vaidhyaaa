@@ -827,8 +827,8 @@ describe('AppointmentsPageContent', () => {
 
     render(<AppointmentsPageContent />);
 
-    const todayCard = (await screen.findByText('Today action patient')).closest('.rounded-2xl');
-    const futureCard = screen.getByText('Future action patient').closest('.rounded-2xl');
+    const todayCard = (await screen.findByText('Today action patient')).closest('article');
+    const futureCard = screen.getByText('Future action patient').closest('article');
     expect(todayCard).not.toBeNull();
     expect(futureCard).not.toBeNull();
 

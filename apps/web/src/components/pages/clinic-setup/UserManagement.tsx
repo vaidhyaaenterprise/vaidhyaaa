@@ -329,7 +329,7 @@ export function UserManagement() {
   if (!isAdmin) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="text-lg font-bold text-slate-900">User management</h3>
+        <h2 className="text-lg font-bold text-slate-900">User management</h2>
         <p className="mt-2 text-sm text-slate-500">Only clinic administrators can manage logins.</p>
       </div>
     );
@@ -356,7 +356,7 @@ export function UserManagement() {
       <div className="border-b border-slate-100 bg-gradient-to-br from-white via-white to-brand-50/60 p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h3 className="text-lg font-bold text-slate-900">User management</h3>
+            <h2 className="text-lg font-bold text-slate-900">User management</h2>
             <p className="mt-1 max-w-lg text-sm leading-5 text-slate-500">
               Create and manage secure logins for doctors and clinic administrators.
             </p>
@@ -375,16 +375,16 @@ export function UserManagement() {
           </button>
         </div>
 
-        <div className="mt-5 grid grid-cols-3 gap-2">
-          <div className="rounded-xl border border-slate-200/80 bg-white/90 px-3 py-2.5">
+        <div className="mt-5 grid grid-cols-3 divide-x divide-slate-200 border-t border-slate-200 pt-3">
+          <div className="px-2 py-1 first:pl-0 sm:px-3">
             <p className="text-lg font-bold text-slate-900">{users.length}</p>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Logins</p>
           </div>
-          <div className="rounded-xl border border-slate-200/80 bg-white/90 px-3 py-2.5">
+          <div className="px-2 py-1 first:pl-0 sm:px-3">
             <p className="text-lg font-bold text-emerald-700">{activeCount}</p>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Active</p>
           </div>
-          <div className="rounded-xl border border-slate-200/80 bg-white/90 px-3 py-2.5">
+          <div className="px-2 py-1 first:pl-0 sm:px-3">
             <p className="text-lg font-bold text-brand-700">#{clinicLoginNumber ?? '—'}</p>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               Clinic ID
@@ -424,7 +424,7 @@ export function UserManagement() {
             return (
               <article
                 key={user.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-slate-300 hover:shadow-[0_10px_30px_rgba(15,23,42,0.06)]"
+                className="border-t border-slate-200 py-4"
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <div

@@ -119,7 +119,7 @@ describe('A13 receptionist capability registry and orchestration', () => {
       const capability = expectCapability('Cricket score', 'out_of_scope');
       expect(capability.key).toBe('out_of_scope');
       expect(capability.sourceOfTruth).toBe('fixed_template');
-      expect(capability.templateKey).toBe('unknown.clarify');
+      expect(capability.templateKey).toBe('scope.out_of_scope_redirect');
     });
   });
 
@@ -161,7 +161,7 @@ describe('A13 receptionist capability registry and orchestration', () => {
       const step2 = await sendMessage(app, sessionId, 'Receptionist kitta pesanum', 'a13_9b');
 
       expect(step2.session.current_flow).toBe('handoff');
-      expect(step2.assistant_message.reply_template_key).toBe('handoff.ask_reason');
+      expect(step2.assistant_message.reply_template_key).toBe('handoff.started_from_active_flow');
     });
 
     it('10. during booking, emergency ends unsafe continuation', async () => {

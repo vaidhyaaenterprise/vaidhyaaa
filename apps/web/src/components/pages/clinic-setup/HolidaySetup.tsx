@@ -415,7 +415,7 @@ export function HolidaySetup() {
     return (
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-bold text-slate-900">Holiday setup</h3>
+          <h2 className="text-lg font-bold text-slate-900">Holiday setup</h2>
         </div>
         <p className="text-sm text-slate-500">
           Your doctor profile is not linked to this clinic. Contact the clinic administrator.
@@ -468,11 +468,11 @@ export function HolidaySetup() {
   return (
     <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-bold text-slate-900">Holiday setup</h3>
+        <h2 className="text-lg font-bold text-slate-900">Holiday setup</h2>
         {!isEditing && (
           <button
             onClick={handleEdit}
-            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
           >
             Edit
           </button>
@@ -485,7 +485,7 @@ export function HolidaySetup() {
         </p>
       )}
       {managedHolidays.length > 0 && (
-        <div className="mb-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <div className="mb-4 space-y-2 border-y border-slate-200 py-3">
           <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
             Set by clinic admin · Read only
           </p>
@@ -510,7 +510,7 @@ export function HolidaySetup() {
       {!isEditing ? (
         <div className="space-y-2">
           {editableHolidays.length === 0 ? (
-            <p className="text-sm text-slate-500">
+            <p className="text-pretty text-sm text-slate-500">
               {isAdmin
                 ? 'No current or upcoming holidays configured.'
                 : 'No current or upcoming personal holidays configured.'}
@@ -519,7 +519,7 @@ export function HolidaySetup() {
             editableHolidays.map((holiday) => (
               <div
                 key={holiday.id}
-                className="flex min-w-0 flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:flex-row sm:items-start sm:justify-between"
+                className="flex min-w-0 flex-col gap-3 border-t border-slate-200 py-3 sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className="min-w-0 flex-1">
                   <p className="break-words font-bold text-slate-900">
@@ -533,7 +533,7 @@ export function HolidaySetup() {
                   <p className="break-words text-sm text-slate-500">
                     {holiday.reason || 'No reason set'}
                   </p>
-                  <p className="break-words text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  <p className="break-words text-xs font-semibold uppercase tracking-wide text-slate-600">
                     {scopeLabel(holiday)}
                   </p>
                 </div>

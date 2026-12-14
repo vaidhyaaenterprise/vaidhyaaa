@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import type { Database } from '../client';
@@ -88,6 +88,15 @@ const portalNotificationPhone = sql<string | null>`coalesce(
   nullif(btrim(${clinicUsers.notificationPhone}), ''),
   ${users.phone}
 )`;
+const verifiedAdminNotificationPhone = sql<string | null>`CASE
+  WHEN ${users.phoneVerifiedAt} IS NOT NULL THEN nullif(btrim(${users.phone}), '')
+END`;
+const appointmentStaffPhone = sql<string | null>`CASE
+  WHEN ${clinicUsers.role} = 'doctor' THEN
+    CASE WHEN ${clinicUsers.notificationPhoneVerifiedAt} IS NOT NULL
+      THEN ${clinicUsers.notificationPhone} END
+  ELSE ${verifiedAdminNotificationPhone}
+END`;
 
 export class WhatsAppNotificationRepository {
   constructor(private readonly db: Database) {}
@@ -133,10 +142,11 @@ export class WhatsAppNotificationRepository {
         doctorName: doctors.name,
         doctorUserId: doctors.userId,
         doctorPhone: sql<string | null>`CASE WHEN ${doctorUsers.active} = true THEN (
-        SELECT coalesce(nullif(btrim(cu.notification_phone), ''), ${doctorUsers.phone})
+        SELECT cu.notification_phone
         FROM clinic_users cu WHERE cu.clinic_id = ${clinics.id}
           AND cu.user_id = ${doctorUsers.id} AND cu.doctor_id = ${doctors.id}
           AND cu.role = 'doctor' AND cu.active = true AND cu.deleted_at IS NULL
+          AND cu.notification_phone_verified_at IS NOT NULL
         LIMIT 1
       ) ELSE NULL END`,
         clinicServiceId: clinicServices.id,
@@ -210,7 +220,7 @@ export class WhatsAppNotificationRepository {
 
   listActiveClinicAdmins(clinicId: string, db: Database = this.db) {
     return db
-      .select({ userId: users.id, name: users.name, phone: portalNotificationPhone })
+      .select({ userId: users.id, name: users.name, phone: verifiedAdminNotificationPhone })
       .from(clinicUsers)
       .innerJoin(users, eq(users.id, clinicUsers.userId))
       .where(
@@ -220,6 +230,7 @@ export class WhatsAppNotificationRepository {
           eq(clinicUsers.active, true),
           isNull(clinicUsers.deletedAt),
           eq(users.active, true),
+          isNotNull(verifiedAdminNotificationPhone),
         ),
       );
   }
@@ -233,7 +244,7 @@ export class WhatsAppNotificationRepository {
       .select({
         userId: users.id,
         role: clinicUsers.role,
-        phone: portalNotificationPhone,
+        phone: appointmentStaffPhone,
       })
       .from(clinicUsers)
       .innerJoin(users, eq(users.id, clinicUsers.userId))
@@ -244,6 +255,7 @@ export class WhatsAppNotificationRepository {
           eq(clinicUsers.active, true),
           isNull(clinicUsers.deletedAt),
           eq(users.active, true),
+          isNotNull(appointmentStaffPhone),
           doctorUserId
             ? or(
                 eq(clinicUsers.role, 'clinic_admin'),
@@ -385,11 +397,12 @@ export class WhatsAppNotificationRepository {
         coalesce((SELECT jsonb_agg(jsonb_build_object(
           'userId', u.id,
           'name', u.name,
-          'phone', coalesce(nullif(btrim(cu.notification_phone), ''), u.phone)
+          'phone', btrim(u.phone)
         ))
           FROM clinic_users cu JOIN users u ON u.id = cu.user_id
           WHERE cu.clinic_id = c.id AND cu.role = 'clinic_admin' AND cu.active = true
-            AND cu.deleted_at IS NULL AND u.active = true), '[]'::jsonb) AS admins
+            AND cu.deleted_at IS NULL AND u.active = true
+            AND u.phone_verified_at IS NOT NULL AND nullif(btrim(u.phone), '') IS NOT NULL), '[]'::jsonb) AS admins
       FROM clinics c WHERE c.active = true ORDER BY c.id
     `);
     return [...rows];

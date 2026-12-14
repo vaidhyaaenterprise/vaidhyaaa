@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
+import { assertIntegrationClinic } from '../../common/guards/integration-token.guard';
 
 import { type ApiEnv } from '@vaidya/config';
 import {
@@ -23,6 +24,7 @@ import {
 import type { DatabaseConnection } from '@vaidya/db';
 
 import { sessionLockKey } from '../../common/locks/in-memory-lock.service';
+import { patientLookupPhoneVariants } from '../../common/verified-caller';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../database/database.module';
 
@@ -73,7 +75,8 @@ export class ConversationService {
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(ConversationOrchestrator) private readonly orchestrator: ConversationOrchestrator,
-    @Inject(AgentNluFailureAuditService) private readonly nluFailureAudit: AgentNluFailureAuditService,
+    @Inject(AgentNluFailureAuditService)
+    private readonly nluFailureAudit: AgentNluFailureAuditService,
     @Inject(LanguageManager) private readonly languageManager: LanguageManager,
     @Inject(TemplateRenderer) private readonly templateRenderer: TemplateRenderer,
     @Inject(ADAPTER_TOKENS.LockService) private readonly lockService: LockService,
@@ -82,9 +85,12 @@ export class ConversationService {
     this.repos = createRepositories(connection.db);
   }
 
-  async createSession(input: CreateConversationSessionInput): Promise<ConversationSessionResponse> {
+  async createSession(
+    input: CreateConversationSessionInput,
+    inboundCallerPhone?: string,
+  ): Promise<ConversationSessionResponse> {
     const [clinic] = await this.repos.clinics.findClinicById(input.clinic_id);
-    if (!clinic) {
+    if (!clinic || (input.channel === 'voice_call' && !clinic.active)) {
       throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
     }
 
@@ -97,6 +103,12 @@ export class ConversationService {
       clinicId: input.clinic_id,
       channel: input.channel,
       patientPhone: input.patient_phone ?? null,
+      verifiedCallerPhone:
+        input.channel === 'voice_call' &&
+        inboundCallerPhone &&
+        patientLookupPhoneVariants(inboundCallerPhone)
+          ? inboundCallerPhone
+          : null,
       languageCode,
       languageSource,
       currentFlow: 'none',
@@ -112,11 +124,16 @@ export class ConversationService {
     return this.toSessionResponse(session);
   }
 
-  async getSession(sessionId: string): Promise<{
+  async getSession(
+    sessionId: string,
+    clinicIds?: readonly string[],
+  ): Promise<{
     session: ConversationSessionResponse;
     messages: ConversationMessageResponse[];
   }> {
     const session = await this.requireSession(sessionId);
+    assertIntegrationClinic(session.clinicId, clinicIds);
+    await this.assertVoiceTranscriptAvailable(session);
     const messages = await this.repos.conversationMessages.listBySession(
       session.clinicId,
       session.id,
@@ -131,12 +148,14 @@ export class ConversationService {
   async sendMessage(
     sessionId: string,
     input: SendConversationMessageInput,
+    clinicIds?: readonly string[],
   ): Promise<{
     session: ConversationSessionResponse;
     patient_message: ConversationMessageResponse;
     assistant_message: ConversationMessageResponse;
   }> {
     const session = await this.requireSession(sessionId);
+    assertIntegrationClinic(session.clinicId, clinicIds);
     const lockKey = sessionLockKey(sessionId);
     const acquired = await this.lockService.acquire(lockKey, SESSION_LOCK_TTL_MS);
 
@@ -148,9 +167,10 @@ export class ConversationService {
     }
 
     try {
+      await this.assertVoiceTranscriptAvailable(session);
       if (input.idempotency_key) {
         const cached = await this.lookupIdempotentResponse(
-          session.clinicId,
+          session,
           input.idempotency_key,
           input,
         );
@@ -194,7 +214,9 @@ export class ConversationService {
       session.clinicId,
       session.id,
     );
-    const lastAssistant = [...priorMessages].reverse().find((message) => message.sender === 'assistant');
+    const lastAssistant = [...priorMessages]
+      .reverse()
+      .find((message) => message.sender === 'assistant');
     const recentTurns = priorMessages.slice(-8).map((message) => ({
       role: message.sender === 'patient' ? ('patient' as const) : ('assistant' as const),
       text: message.messageText,
@@ -275,7 +297,7 @@ export class ConversationService {
               debug: orchestration.debug ?? {},
             }),
           }
-        : orchestration.debug ?? null;
+        : (orchestration.debug ?? null);
 
     const [assistantMessage] = await this.repos.conversationMessages.create({
       clinicId: session.clinicId,
@@ -303,20 +325,30 @@ export class ConversationService {
   }
 
   private async lookupIdempotentResponse(
-    clinicId: string,
+    session: Pick<ConversationSessionRow, 'id' | 'clinicId'>,
     idempotencyKey: string,
     input: SendConversationMessageInput,
   ) {
-    const [existing] = await this.repos.messageIdempotency.findByKey(clinicId, idempotencyKey);
+    const [existing] = await this.repos.messageIdempotency.findByKey(session.clinicId, idempotencyKey);
     if (!existing) {
       return null;
     }
 
+    if (existing.sessionId !== session.id) {
+      throw new AppError(
+        'IDEMPOTENCY_CONFLICT',
+        'Idempotency key was already used for another session.',
+      );
+    }
     const requestHash = this.hashRequest(input);
     if (existing.requestHash && existing.requestHash !== requestHash) {
-      throw new AppError('IDEMPOTENCY_CONFLICT', 'Idempotency key was already used with a different payload.', {
-        idempotency_key: idempotencyKey,
-      });
+      throw new AppError(
+        'IDEMPOTENCY_CONFLICT',
+        'Idempotency key was already used with a different payload.',
+        {
+          idempotency_key: idempotencyKey,
+        },
+      );
     }
 
     const cached = existing.responseJson as {
@@ -330,6 +362,21 @@ export class ConversationService {
     }
 
     return cached;
+  }
+
+  private async assertVoiceTranscriptAvailable(session: ConversationSessionRow): Promise<void> {
+    if (session.channel !== 'voice_call') return;
+    if (
+      session.status === 'expired' ||
+      await this.repos.callInbox.isVoiceSessionTranscriptExpired(
+        session.clinicId,
+        session.id,
+        new Date(),
+        this.env.DEFAULT_TRANSCRIPT_RETENTION_DAYS,
+      )
+    ) {
+      throw new AppError('NOT_FOUND', 'Conversation session has expired.');
+    }
   }
 
   private async requireSession(sessionId: string): Promise<ConversationSessionRow> {
@@ -395,7 +442,11 @@ export class ConversationService {
     const debug = input.orchestration.debug ?? {};
     const classification =
       debug.classification && typeof debug.classification === 'object'
-        ? (debug.classification as { intent?: string; confidence?: number; needsClarification?: boolean })
+        ? (debug.classification as {
+            intent?: string;
+            confidence?: number;
+            needsClarification?: boolean;
+          })
         : null;
 
     if (
@@ -453,10 +504,9 @@ export class ConversationService {
       const interpreterConfidence =
         typeof debug.confidence === 'number'
           ? debug.confidence
-          : classification?.confidence ?? null;
+          : (classification?.confidence ?? null);
       const reason =
-        interpreterConfidence !== null &&
-        interpreterConfidence <= LOW_STATE_ENTITY_CONFIDENCE
+        interpreterConfidence !== null && interpreterConfidence <= LOW_STATE_ENTITY_CONFIDENCE
           ? 'low_confidence_state_extraction'
           : 'unrecognized_active_state';
 

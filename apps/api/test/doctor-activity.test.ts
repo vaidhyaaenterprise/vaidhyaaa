@@ -54,10 +54,10 @@ describe('Doctor activity scope and saved-change policy', () => {
     expect(appointments.findAppointmentById).not.toHaveBeenCalled();
   });
 
-  it('records explicit sign-out using an authenticated actor and a server-owned summary', async () => {
+  it('acknowledges a legacy sign-out event without recording it', async () => {
     const { service, repository } = setup();
-    await service.recordClientEvent(auth, clinicId, { event: 'portal_signed_out' });
-    expect(repository.insert).toHaveBeenCalledWith({ clinicId, doctorId, actorUserId: userId, source: 'automatic', action: 'portal_signed_out', summary: 'Signed out of the doctor portal.' });
+    await expect(service.recordClientEvent(auth, clinicId, { event: 'portal_signed_out' })).resolves.toEqual({ ignored: true });
+    expect(repository.insert).not.toHaveBeenCalled();
   });
 
   it('rejects client-forged logins, saved changes and supplied log facts', async () => {

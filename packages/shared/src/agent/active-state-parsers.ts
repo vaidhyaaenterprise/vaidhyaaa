@@ -325,6 +325,7 @@ export function tryDeterministicActiveStateEntity(
         sideQuestionIntent: sideQuestion.intent,
         sideQuestionTopic: sideQuestion.topic,
         doctorName: extractActiveDoctorName(text),
+        date: extractActivePreferredDate(text, input.referenceDate),
       },
       needsClarification: false,
     };
@@ -469,18 +470,18 @@ export function detectActiveSideQuestion(text: string): {
     return { intent, topic };
   };
 
-  if (/\bfees?\b/i.test(normalized) || /\bevlo\b/i.test(normalized)) {
+  if (
+    /\bfees?\b|\bevlo\b/i.test(normalized) ||
+    /\bhow much\b.*\b(?:consultation|visit|appointment|charge|cost)\b/i.test(normalized)
+  ) {
     return sideQuestion('ask_fee', text.trim());
   }
   if (/\bparking\b/i.test(normalized) || /\bfasting\b/i.test(normalized) || /\bscan-ku\b/i.test(normalized)) {
     return sideQuestion('ask_previsit_instruction', text.trim());
   }
   if (
-    /\bopen-a\b/i.test(normalized) ||
-    /\bopen ah\b/i.test(normalized) ||
-    /\bopen time\b/i.test(normalized) ||
-    /\btoday open\b/i.test(normalized) ||
-    /\bsunday\b/i.test(normalized) ||
+    /\b(?:open-a|open ah|open time|open on|today open|tomorrow open)\b/i.test(normalized) ||
+    /\b(?:is the clinic|are you) open\b/i.test(normalized) ||
     /\btimings?\b/i.test(normalized)
   ) {
     return sideQuestion('ask_timing', text.trim());

@@ -261,6 +261,7 @@ export {
   correctActiveStateEntityResult,
   extractActiveReasonForVisit,
   extractActiveExactTime,
+  detectActiveSideQuestion,
   extractActivePreferredDate,
   isActiveAffirmative,
   isActiveDeclining,

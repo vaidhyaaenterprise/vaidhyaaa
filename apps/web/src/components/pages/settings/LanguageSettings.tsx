@@ -108,7 +108,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
       <div className="border-b border-slate-100 px-5 py-4">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Language settings</h3>
+            <h2 className="text-lg font-bold text-slate-900">Language settings</h2>
             <p className="mt-0.5 text-sm text-slate-500">
               Configure languages your clinic uses for voice conversations.
             </p>
@@ -132,7 +132,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Default language
                 </p>
-                <p className="mt-0.5 text-sm text-slate-400">
+                <p className="mt-0.5 text-sm text-slate-600">
                   Primary language used by Vaidhyaa when speaking with patients
                 </p>
               </div>
@@ -151,7 +151,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                 ))}
               </div>
               {settings.clinicLanguages.length === 0 && (
-                <p className="text-sm text-slate-400">No languages enabled.</p>
+                <p className="text-sm text-slate-600">No languages enabled.</p>
               )}
             </div>
 
@@ -184,7 +184,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                 <option value="ta_tanglish">Tanglish</option>
                 <option value="english">English</option>
               </select>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-600">
                 Vaidhyaa will use this language by default when initiating conversations.
               </p>
             </div>
@@ -218,7 +218,7 @@ export function LanguageSettings({ settings, onUpdateSettings }: LanguageSetting
                         <p className="text-xs text-slate-500">{getLanguageDescription(language)}</p>
                       </div>
                       {isAlwaysEnabled && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
                           Required
                         </span>
                       )}

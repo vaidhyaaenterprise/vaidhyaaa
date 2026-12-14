@@ -20,6 +20,7 @@ const TEST_DATABASE_URL =
   'postgresql://postgres:postgres@localhost:5433/vaidya_test';
 
 const SEED_CLINIC_ID = '00000000-0000-0000-0000-000000000001';
+const SEED_CLINIC_ADMIN_ID = '00000000-0000-0000-0000-000000000102';
 const SEED_DOCTOR_ID = '00000000-0000-0000-0000-000000000201';
 const SEED_SERVICE_ID = '00000000-0000-0000-0000-000000000301';
 
@@ -136,8 +137,10 @@ describe('@vaidya/db integration', () => {
     const otherDoctorId = '00000000-0000-0000-0000-000000000299';
 
     await sql`
-      INSERT INTO clinics (id, name, primary_phone, address_line1, city, state, country, timezone, default_language_code)
-      VALUES (${otherClinicId}::uuid, 'Other Clinic', '+914400000099', 'Test', 'Chennai', 'TN', 'India', 'Asia/Kolkata', 'english')
+      INSERT INTO clinics (id, name, primary_phone, address_line1, city, state, country,
+        timezone, default_language_code, unique_number)
+      VALUES (${otherClinicId}::uuid, 'Other Clinic', '+914400000099', 'Test', 'Chennai', 'TN',
+        'India', 'Asia/Kolkata', 'english', nextval('clinic_unique_number_seq'))
     `;
 
     await sql`
@@ -251,37 +254,82 @@ describe('@vaidya/db integration', () => {
     );
   });
 
-  it('9. patient phone/name uniqueness works with normalized fields', async () => {
+  it('9. patient uniqueness uses normalized phone, name, and age together', async () => {
     await sql`
-      INSERT INTO patients (clinic_id, name, normalized_name, phone, normalized_phone)
+      INSERT INTO patients (clinic_id, name, normalized_name, phone, normalized_phone, age_years)
       VALUES (
         ${SEED_CLINIC_ID}::uuid,
         'Ravi Kumar',
         'ravi kumar',
         '+919876543210',
-        '+919876543210'
+        '+919876543210',
+        35
       )
     `;
 
     await expectPostgresError(
       () =>
         sql`
-          INSERT INTO patients (clinic_id, name, normalized_name, phone, normalized_phone)
+          INSERT INTO patients (clinic_id, name, normalized_name, phone, normalized_phone, age_years)
           VALUES (
             ${SEED_CLINIC_ID}::uuid,
             'Ravi Kumar',
             'ravi kumar',
             '+919876543210',
-            '+919876543210'
+            '+919876543210',
+            35
           )
         `,
       '23505',
     );
+
+    await sql`
+      INSERT INTO patients (clinic_id, name, normalized_name, phone, normalized_phone, age_years)
+      VALUES (${SEED_CLINIC_ID}::uuid, 'Ravi Kumar', 'ravi kumar', '+919876543210', '+919876543210', 12)
+    `;
   });
 
   it('10. no table stores MP3 binary data', async () => {
     const binaryColumns = await dbService.assertNoBinaryAudioColumns();
     expect(binaryColumns).toEqual([]);
+  });
+
+  it('routes admin appointment messages and digests to the current verified account phone', async () => {
+    const rollback = new Error('rollback verified admin phone fixtures');
+    await expect(connection.db.transaction(async (tx) => {
+      const storedContact = '9840099991';
+      const verifiedPhone = '+919840012345';
+      await tx.execute(query`
+        UPDATE clinic_users SET notification_phone = ${storedContact}
+        WHERE clinic_id = ${SEED_CLINIC_ID} AND user_id = ${SEED_CLINIC_ADMIN_ID}
+      `);
+      const repository = createRepositories(tx as unknown as typeof connection.db).whatsappNotifications;
+      const adminPhones = () => repository.listActiveClinicAdmins(SEED_CLINIC_ID);
+      const staffPhones = () => repository.listAppointmentStaffRecipients(SEED_CLINIC_ID, null);
+      const digestAdmins = async () => (await repository.listDailyDigestCandidates('2026-12-12'))
+        .find((clinic) => clinic.clinicId === SEED_CLINIC_ID)?.admins;
+
+      const expectNoAdminRecipient = async () => {
+        await expect(adminPhones()).resolves.toEqual([]);
+        await expect(staffPhones()).resolves.toEqual([]);
+        await expect(digestAdmins()).resolves.toEqual([]);
+      };
+      await expectNoAdminRecipient();
+
+      await tx.execute(query`UPDATE users SET phone_verified_at = now() WHERE id = ${SEED_CLINIC_ADMIN_ID}`);
+      await expect(adminPhones()).resolves.toMatchObject([{ userId: SEED_CLINIC_ADMIN_ID, phone: verifiedPhone }]);
+      await expect(staffPhones()).resolves.toEqual([{ userId: SEED_CLINIC_ADMIN_ID, role: 'clinic_admin', phone: verifiedPhone }]);
+      await expect(digestAdmins()).resolves.toMatchObject([{ userId: SEED_CLINIC_ADMIN_ID, phone: verifiedPhone }]);
+
+      await tx.execute(query`UPDATE users SET phone = '+919840099992' WHERE id = ${SEED_CLINIC_ADMIN_ID}`);
+      await expectNoAdminRecipient();
+      const [membership] = await tx.execute(query`
+        SELECT notification_phone FROM clinic_users
+        WHERE clinic_id = ${SEED_CLINIC_ID} AND user_id = ${SEED_CLINIC_ADMIN_ID}
+      `);
+      expect(membership?.notification_phone).toBe(storedContact);
+      throw rollback;
+    })).rejects.toBe(rollback);
   });
 
   it('11. call retention deletes expired logs/transcripts while preserving linked operational records', async () => {
@@ -334,6 +382,66 @@ describe('@vaidya/db integration', () => {
     })).rejects.toBe(rollback);
   });
 
+  it('enforces each voice artifact expiry while preserving the booking source session', async () => {
+    const rollback = new Error('rollback voice artifact fixtures');
+    await expect(connection.db.transaction(async (tx) => {
+      const session = randomUUID();
+      const otherSession = randomUUID();
+      const call = randomUUID();
+      const liveCall = randomUUID();
+      const booking = randomUUID();
+      const now = new Date();
+      await tx.execute(query`INSERT INTO conversation_sessions (id, clinic_id, channel, patient_phone, collected_json)
+        VALUES (${session}, ${SEED_CLINIC_ID}, 'voice_call', '+919000000012', '{"reason":"private"}'),
+          (${otherSession}, ${SEED_CLINIC_ID}, 'voice_call', '+919000000013', '{"reason":"keep"}')`);
+      await tx.execute(query`INSERT INTO calls (id, clinic_id, session_id, summary, transcript_expires_at, recording_url, recording_expires_at)
+        VALUES (${call}, ${SEED_CLINIC_ID}, ${session}, 'Completed call', now() - interval '1 second', 'https://media.example.test/recording', now() - interval '1 second'),
+          (${liveCall}, ${SEED_CLINIC_ID}, ${otherSession}, 'Keep call', now() + interval '1 day', NULL, NULL)`);
+      await tx.execute(query`INSERT INTO call_transcripts (clinic_id, call_id, speaker, transcript_text)
+        VALUES (${SEED_CLINIC_ID}, ${call}, 'patient', 'Expired text'),
+          (${SEED_CLINIC_ID}, ${liveCall}, 'patient', 'Retained text')`);
+      await tx.execute(query`INSERT INTO conversation_messages (clinic_id, session_id, sender, message_text, debug_json)
+        VALUES (${SEED_CLINIC_ID}, ${session}, 'patient', 'Expired copy', '{"detail":"private"}'),
+          (${SEED_CLINIC_ID}, ${otherSession}, 'patient', 'Retained copy', NULL)`);
+      await tx.execute(query`INSERT INTO message_idempotency_keys (clinic_id, session_id, idempotency_key, response_json)
+        VALUES (${SEED_CLINIC_ID}, ${session}, ${session}, '{"message":"Expired copy"}')`);
+      await tx.execute(query`INSERT INTO nlu_review_items
+        (clinic_id, session_id, message_id, message_text_redacted, current_flow, current_state, failure_type, capture_reason, predicted_entities_json)
+        VALUES (${SEED_CLINIC_ID}, ${session}, ${randomUUID()}, 'Expired preview', 'booking', 'IDLE', 'classifier', 'unknown_intent', '{"reason":"private"}')`);
+      await tx.execute(query`INSERT INTO audit_logs (clinic_id, actor_type, event_type, source, entity_id, event_data_json)
+        VALUES (${SEED_CLINIC_ID}, 'agent', 'agent_tool_call', 'receptionist_agent', ${session}, ${JSON.stringify({ session_id: session, tool_name: 'test', args: { private: true } })}::jsonb)`);
+      await tx.execute(query`INSERT INTO appointment_requests
+        (id, clinic_id, doctor_id, clinic_service_id, patient_name, reason_for_visit, appointment_start, appointment_end, status, source_session_id)
+        VALUES (${booking}, ${SEED_CLINIC_ID}, ${SEED_DOCTOR_ID}, ${SEED_SERVICE_ID}, 'Retention patient', 'Review', '2026-11-01 09:00', '2026-11-01 09:15', 'confirmed', ${session})`);
+
+      const { callInbox, platformOps } = createRepositories(tx as unknown as typeof connection.db);
+      expect(await callInbox.isVoiceSessionTranscriptExpired(SEED_CLINIC_ID, session, now, 30)).toBe(true);
+      expect(await callInbox.isVoiceSessionTranscriptExpired(SEED_CLINIC_ID, otherSession, now, 30)).toBe(false);
+      const expiredTranscripts = await platformOps.listExpiredTranscripts(SEED_CLINIC_ID, 30, 100, now);
+      expect(expiredTranscripts).toHaveLength(1);
+      await platformOps.redactTranscript(SEED_CLINIC_ID, expiredTranscripts[0]!.id);
+      expect(await platformOps.listExpiredTranscripts(SEED_CLINIC_ID, 30, 100, now)).toHaveLength(0);
+      const recordings = await platformOps.listExpiredRecordings(SEED_CLINIC_ID, 100, now);
+      expect(recordings.map((row) => row.id)).toEqual([call]);
+      await platformOps.markRecordingDeleted(recordings[0]!);
+      expect(await platformOps.listExpiredRecordings(SEED_CLINIC_ID, 100, now)).toHaveLength(0);
+      expect(await callInbox.redactExpiredVoiceSessions(now, 30, 100, SEED_CLINIC_ID)).toBe(1);
+      expect(await callInbox.redactExpiredVoiceSessions(now, 30, 100, SEED_CLINIC_ID)).toBe(0);
+      expect(await tx.execute(query`SELECT message_text FROM conversation_messages WHERE session_id = ${session}`)).toHaveLength(0);
+      expect(await tx.execute(query`SELECT message_text FROM conversation_messages WHERE session_id = ${otherSession}`)).toHaveLength(1);
+      expect(await tx.execute(query`SELECT response_json FROM message_idempotency_keys WHERE session_id = ${session}`)).toHaveLength(0);
+      const [retained] = await tx.execute(query`SELECT status, patient_phone, collected_json FROM conversation_sessions WHERE id = ${session}`);
+      expect(retained).toMatchObject({ status: 'expired', patient_phone: null, collected_json: {} });
+      const [review] = await tx.execute(query`SELECT review_status, message_text_redacted, predicted_entities_json FROM nlu_review_items WHERE session_id = ${session}`);
+      expect(review).toMatchObject({ review_status: 'dismissed', message_text_redacted: '[redacted]', predicted_entities_json: {} });
+      const [audit] = await tx.execute(query`SELECT event_data_json FROM audit_logs WHERE entity_id = ${session}`);
+      expect(audit?.event_data_json).toEqual({ session_id: session, tool_name: 'test' });
+      expect(await tx.execute(query`SELECT summary FROM calls WHERE id = ${call} AND recording_url IS NULL`)).toHaveLength(1);
+      expect(await tx.execute(query`SELECT source_session_id FROM appointment_requests WHERE id = ${booking} AND source_session_id = ${session}`)).toHaveLength(1);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  });
+
   it('12. doctor analytics executes against PostgreSQL with bounded months and normalized top conditions', async () => {
     const rollback = new Error('rollback doctor-analytics test fixtures');
     await expect(
@@ -347,10 +455,10 @@ describe('@vaidya/db integration', () => {
         await tx.execute(query`
           INSERT INTO clinics (
             id, name, primary_phone, address_line1, city, state, country,
-            timezone, default_language_code, created_at
+            timezone, default_language_code, unique_number, created_at
           ) VALUES (
             ${clinicId}, 'Analytics integration clinic', '+914400009999', 'Test road',
-            'Chennai', 'Tamil Nadu', 'India', 'Pacific/Kiritimati', 'english',
+            'Chennai', 'Tamil Nadu', 'India', 'Pacific/Kiritimati', 'english', nextval('clinic_unique_number_seq'),
             now() - interval '5 months'
           )
         `);
@@ -380,37 +488,37 @@ describe('@vaidya/db integration', () => {
             clinic_id, patient_id, patient_name, doctor_id, clinic_service_id,
             reason_for_visit, appointment_start, appointment_end, status, is_followup
           )
-          SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientOneId}::uuid, 'Patient One', ${doctorId}::uuid, ${serviceId}::uuid,
             'Confirmed new', start + interval '1 day 9 hours',
             start + interval '1 day 9 hours 30 minutes', 'confirmed', false FROM month
           UNION ALL
-          SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientOneId}::uuid, 'Patient One', ${doctorId}::uuid, ${serviceId}::uuid,
             ' confirmed   NEW ', start + interval '2 days 9 hours',
             start + interval '2 days 9 hours 30 minutes', 'confirmed', true FROM month
           UNION ALL
-          SELECT ${clinicId}, ${patientTwoId}, 'Patient Two', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientTwoId}::uuid, 'Patient Two', ${doctorId}::uuid, ${serviceId}::uuid,
             'Completed visit', start + interval '3 days 9 hours',
             start + interval '3 days 9 hours 30 minutes', 'visited', false FROM month
           UNION ALL
-          SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientOneId}::uuid, 'Patient One', ${doctorId}::uuid, ${serviceId}::uuid,
             'Cancelled', start + interval '4 days 9 hours',
             start + interval '4 days 9 hours 30 minutes', 'cancelled', false FROM month
           UNION ALL
-          SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientOneId}::uuid, 'Patient One', ${doctorId}::uuid, ${serviceId}::uuid,
             'Oldest included month', start - interval '5 months' + interval '1 day 9 hours',
             start - interval '5 months' + interval '1 day 9 hours 30 minutes',
             'visited', false FROM month
           UNION ALL
-          SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientOneId}::uuid, 'Patient One', ${doctorId}::uuid, ${serviceId}::uuid,
             'Outside summary', start - interval '6 months' + interval '1 day 9 hours',
             start - interval '6 months' + interval '1 day 9 hours 30 minutes',
             'visited', false FROM month
           UNION ALL
-          SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientOneId}::uuid, 'Patient One', ${doctorId}::uuid, ${serviceId}::uuid,
             'Previous month boundary', start - interval '1 second', start + interval '29 minutes',
             'confirmed', false FROM month
           UNION ALL
-          SELECT ${clinicId}, ${patientOneId}, 'Patient One', ${doctorId}, ${serviceId},
+          SELECT ${clinicId}::uuid, ${patientOneId}::uuid, 'Patient One', ${doctorId}::uuid, ${serviceId}::uuid,
             'Next month boundary', start + interval '1 month',
             start + interval '1 month 30 minutes', 'confirmed', false FROM month
         `);
@@ -444,7 +552,7 @@ describe('@vaidya/db integration', () => {
           averageConfirmedPerDay: 1,
         });
         expect(analytics.monthlySummary).toHaveLength(6);
-        expect(analytics.monthlySummary[0]?.total).toBe(0);
+        expect(analytics.monthlySummary[0]).toMatchObject({ total: 1, newPatients: 1 });
         expect(analytics.monthlySummary.at(-1)).toMatchObject({
           total: 3,
           newPatients: 2,
@@ -496,10 +604,10 @@ describe('@vaidya/db integration', () => {
         await tx.execute(query`
           INSERT INTO clinics (
             id, name, primary_phone, address_line1, city, state, country,
-            timezone, default_language_code
+            timezone, default_language_code, unique_number
           ) VALUES (
             ${clinicId}, 'Daily analytics clinic', '+914400008888', 'Test road',
-            'Chennai', 'Tamil Nadu', 'India', 'Pacific/Kiritimati', 'english'
+            'Chennai', 'Tamil Nadu', 'India', 'Pacific/Kiritimati', 'english', nextval('clinic_unique_number_seq')
           )
         `);
         await tx.execute(query`

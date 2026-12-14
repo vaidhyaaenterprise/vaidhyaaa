@@ -102,7 +102,8 @@ describe('A23 receptionist agent tools', () => {
   });
 
   it('create_appointment_request creates an appointment row from a real slot', async () => {
-    const sessionId = await createConversation(app, `${phone}1`);
+    const patientPhone = '+919222229951';
+    const sessionId = await createConversation(app, patientPhone);
     const availability = await tools.execute(
       'check_slot_availability',
       {
@@ -115,7 +116,7 @@ describe('A23 receptionist agent tools', () => {
         clinicId: SEED.CLINIC_ID,
         sessionId,
         collected: {},
-        patientPhone: `${phone}1`,
+        patientPhone,
       },
     );
 
@@ -126,17 +127,20 @@ describe('A23 receptionist agent tools', () => {
       'create_appointment_request',
       {
         patientName: 'Priya',
-        phone: `${phone}1`,
+        phone: patientPhone,
         doctorName: 'Kumar',
         reasonForVisit: 'knee pain',
         date: bookingDate,
         slotId: slot!.slotId,
+        confirmedByPatient: true,
       },
       {
         clinicId: SEED.CLINIC_ID,
         sessionId,
         collected: {},
-        patientPhone: `${phone}1`,
+        patientPhone,
+        lastAssistantMessageText: 'Shall I confirm the booking?',
+        patientMessageText: 'Yes, please confirm.',
       },
     );
 

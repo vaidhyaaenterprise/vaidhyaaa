@@ -147,6 +147,8 @@ async function mockClinicSetupApi(page: Page) {
       };
     } else if (apiPath.endsWith('/doctor-services')) {
       data = { doctor_services: doctorServices };
+    } else if (apiPath.endsWith('/setup-guide') && request.method() === 'GET') {
+      data = { setup_guide: { completed_once: true } };
     } else if (apiPath.endsWith('/doctor-schedules')) {
       data = {
         schedules: [

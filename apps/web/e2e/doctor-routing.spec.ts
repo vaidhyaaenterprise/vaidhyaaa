@@ -72,6 +72,7 @@ async function mockApi(context: BrowserContext) {
       }
       if (path.endsWith('/me'))
         data = account(token === 'Bearer doctor-token' ? 'doctor' : 'clinic_admin');
+      else if (path.endsWith('/auth/logout') && request.method() === 'POST') data = { ok: true };
       else if (path.endsWith('/profile'))
         data = {
           clinic: {
@@ -107,6 +108,8 @@ async function mockApi(context: BrowserContext) {
       else if (path.endsWith('/doctor-services')) data = { doctor_services: [] };
       else if (path.endsWith('/services')) data = { services: [] };
       else if (path.endsWith('/booking-rules')) data = { booking_rules: [] };
+      else if (path.endsWith('/setup-guide')) data = { setup_guide: { completed_once: true } };
+      else if (path.endsWith('/callback-requests')) data = { callback_requests: [] };
       else if (path.endsWith('/slot-reconciliation/status'))
         data = { state: 'ready', remaining: 0, failed: 0 };
       else if (path.endsWith('/knowledge/entries')) data = { entries: [] };
@@ -240,6 +243,24 @@ test('mobile doctor navigation changes URL and keeps the selected section on rel
   await page.reload();
   await expectSection(page, '/doctor/settings', 'Settings');
   expect(api.protectedRequests.filter(({ path }) => path.endsWith('/events'))).toEqual([]);
+});
+
+test('doctor login, dashboard, and logout flow', async ({ context, page }) => {
+  const api = await mockApi(context);
+  await page.goto('/login');
+  await signIn(page, 'doctor');
+  await expectSection(page, '/doctor', "Today's Queue");
+  await expect(page.getByText('Doctor Portal', { exact: true }).first()).toBeVisible();
+  await page.getByRole('navigation', { name: 'Doctor navigation', exact: true })
+    .getByRole('link', { name: 'Analytics', exact: true }).click();
+  await expectSection(page, '/doctor/analytics', 'Patient Analytics');
+  await page.locator('aside').getByRole('button', { name: /Logout/ }).click();
+  await expect(page).toHaveURL(/\/login(?:\?|$)/);
+  await expect(page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible();
+  expect(api.logins).toEqual(['doctor']);
+  expect(api.protectedRequests.filter(({ path, token }) =>
+    path.endsWith('/auth/logout') && token === 'Bearer doctor-token',
+  )).toHaveLength(1);
 });
 
 test('signing in from a protected doctor deep link returns to that exact section', async ({

@@ -39,7 +39,9 @@ export class PlatformOnboardingService {
 
     return this.dbService.withTransaction(async (tx) => {
       const db = tx;
-      const [plan] = await this.repos.platform.findSubscriptionPlanByKey(input.plan_key);
+      const [plan] = await createRepositories(tx).platform.findSubscriptionPlanByKey(
+        input.plan_key,
+      );
       if (!plan) {
         throw new AppError('VALIDATION_ERROR', 'Subscription plan not found.', {
           plan_key: input.plan_key,

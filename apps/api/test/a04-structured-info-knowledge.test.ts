@@ -77,8 +77,8 @@ describe('A04 structured info and knowledge', () => {
     });
 
     await sql`
-      INSERT INTO clinics (id, name, primary_phone, address_line1, city, state, country, timezone, default_language_code, active, onboarding_status)
-      VALUES (${OTHER_CLINIC_ID}, 'Other Dental Clinic', '+914400000002', 'T Nagar', 'Chennai', 'Tamil Nadu', 'India', 'Asia/Kolkata', 'ta_tanglish', true, 'ready_for_agent')
+      INSERT INTO clinics (id, name, unique_number, primary_phone, address_line1, city, state, country, timezone, default_language_code, active, onboarding_status)
+      VALUES (${OTHER_CLINIC_ID}, 'Other Dental Clinic', nextval('clinic_unique_number_seq'), '+914400000002', 'T Nagar', 'Chennai', 'Tamil Nadu', 'India', 'Asia/Kolkata', 'ta_tanglish', true, 'ready_for_agent')
       ON CONFLICT (id) DO NOTHING
     `;
 

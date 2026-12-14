@@ -1,4 +1,4 @@
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 
 export function generateOtp(length = 6): string {
   let otp = '';
@@ -13,7 +13,41 @@ export function hashOtp(otp: string, pepper: string): string {
 }
 
 export function verifyOtp(otp: string, expectedHash: string, pepper: string): boolean {
-  const actual = Buffer.from(hashOtp(otp, pepper), 'hex');
+  return matchesOtpHash(hashOtp(otp, pepper), expectedHash);
+}
+
+export type AccountOtpState = {
+  id: string;
+  email?: string | null;
+  phone?: string | null;
+  sessionVersion?: number;
+  otpFactorVersion?: number;
+};
+
+export function hashAccountOtp(
+  otp: string,
+  pepper: string,
+  account: AccountOtpState,
+  factor: string,
+): string {
+  return createHmac('sha256', pepper)
+    .update(
+      JSON.stringify([
+        'account-otp',
+        account.id,
+        account.sessionVersion ?? 0,
+        account.otpFactorVersion ?? 0,
+        account.email ?? null,
+        account.phone ?? null,
+        factor,
+        otp,
+      ]),
+    )
+    .digest('hex');
+}
+
+export function matchesOtpHash(actualHash: string, expectedHash: string): boolean {
+  const actual = Buffer.from(actualHash, 'hex');
   const expected = Buffer.from(expectedHash, 'hex');
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }

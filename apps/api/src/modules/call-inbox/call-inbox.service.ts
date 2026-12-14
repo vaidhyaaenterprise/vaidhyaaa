@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
+import type { ApiEnv } from '@vaidya/config';
 import {
   createRepositories,
   formatClinicLocalTimestamp,
@@ -13,6 +14,8 @@ import {
   type CallInboxSource,
 } from '@vaidya/shared';
 
+import { canExposeCallRecording } from '../../common/call-recording-retention';
+import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../database/database.module';
 
 type RepositoryCall = Awaited<ReturnType<Repositories['callInbox']['listCalls']>>[number];
@@ -61,20 +64,21 @@ function iso(value: Date | null | undefined): string | null {
   return value?.toISOString() ?? null;
 }
 
-function callFields(call: RepositoryCall | undefined) {
+function callFields(call: RepositoryCall, now: Date, recordingRetentionDays: number) {
+  const recordingAvailable = canExposeCallRecording(call, now, recordingRetentionDays);
   return {
-    call_id: call?.id ?? null,
-    session_id: call?.sessionId ?? null,
-    provider: call?.provider ?? null,
-    provider_call_id: call?.providerCallId ?? null,
-    started_at: iso(call?.startedAt),
-    ended_at: iso(call?.endedAt),
-    duration_seconds: call?.durationSeconds ?? null,
-    recording_url: call?.recordingUrl ?? null,
-    recording_storage_key: call?.recordingStorageKey ?? null,
-    recording_expires_at: iso(call?.recordingExpiresAt),
-    recording_deleted_at: iso(call?.recordingDeletedAt),
-    transcript_expires_at: iso(call?.transcriptExpiresAt),
+    call_id: call.id,
+    session_id: call.sessionId,
+    provider: call.provider,
+    provider_call_id: call.providerCallId,
+    started_at: iso(call.startedAt),
+    ended_at: iso(call.endedAt),
+    duration_seconds: call.durationSeconds,
+    recording_url: recordingAvailable ? call.recordingUrl : null,
+    recording_storage_key: recordingAvailable ? call.recordingStorageKey : null,
+    recording_expires_at: iso(call.recordingExpiresAt),
+    recording_deleted_at: iso(call.recordingDeletedAt),
+    transcript_expires_at: iso(call.transcriptExpiresAt),
   };
 }
 
@@ -82,7 +86,10 @@ function callFields(call: RepositoryCall | undefined) {
 export class CallInboxService {
   private readonly repos: Repositories;
 
-  constructor(@Inject(DATABASE_CONNECTION) connection: DatabaseConnection) {
+  constructor(
+    @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
+    @Inject(API_ENV) private readonly env: ApiEnv,
+  ) {
     this.repos = createRepositories(connection.db);
   }
 
@@ -102,6 +109,11 @@ export class CallInboxService {
     if (range.to < range.from) return { items: [], next_cursor: null };
     const items: CallInboxItem[] = [];
     const calls = await this.repos.callInbox.listCalls(input.clinicId, range);
+    let recordingRetentionDays = this.env.DEFAULT_RECORDING_RETENTION_DAYS;
+    if (calls.some((call) => !call.recordingExpiresAt && (call.recordingUrl || call.recordingStorageKey))) {
+      const [settings] = await this.repos.clinics.findClinicSettings(input.clinicId);
+      recordingRetentionDays = settings?.recordingRetentionDays ?? recordingRetentionDays;
+    }
 
     // The call list is a post-call summary feed. Operational records created
     // during a call (appointments, callbacks, emergencies, and messages) have
@@ -123,7 +135,7 @@ export class CallInboxService {
         clinic_id: call.clinicId,
         source_type: 'call',
         source_id: call.id,
-        ...callFields(call),
+        ...callFields(call, now, recordingRetentionDays),
         patient_phone: call.patientPhone,
         patient_name: call.patientName,
         patient_id: call.patientId,

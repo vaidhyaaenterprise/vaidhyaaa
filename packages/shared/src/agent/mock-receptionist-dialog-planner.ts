@@ -59,6 +59,7 @@ function afterFinalMessage(input: ReceptionistDialogInput): boolean {
   return (
     Boolean(input.lastCompletedTask) ||
     terminalAck === 'booking_complete' ||
+    terminalAck === 'unsupported_service' ||
     isFinalAssistantTemplate(input.lastAssistantTemplateKey)
   );
 }

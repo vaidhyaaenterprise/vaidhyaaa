@@ -56,6 +56,21 @@ describe('personal notification number', () => {
     expect(verifyPhone).toHaveBeenCalledWith('challenge-1', '482913');
     expect(screen.queryByRole('textbox', { name: 'Verification code' })).not.toBeInTheDocument();
   });
+  it('prompts for verification and accepts the existing notification number', async () => {
+    fetchNumber.mockResolvedValueOnce({ ...defaults, whatsapp_phone_verified: false });
+    verifyPhone.mockResolvedValueOnce({ verified: true, phone: defaults.whatsapp_phone });
+    const prompt = 'Verify your WhatsApp number to receive appointment notifications.';
+    render(<PersonalNotificationPreferences embedded />);
+    expect(await screen.findByText(prompt)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update number' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }));
+    const code = await screen.findByRole('textbox', { name: 'Verification code' });
+    expect(requestPhone).toHaveBeenCalledWith(defaults.whatsapp_phone);
+    fireEvent.change(code, { target: { value: '482913' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
+    await waitFor(() => expect(screen.queryByText(prompt)).not.toBeInTheDocument());
+  });
   it('can be embedded in appointment settings without a separate card heading', async () => {
     render(<PersonalNotificationPreferences embedded />);
     await screen.findByText('9876543210');

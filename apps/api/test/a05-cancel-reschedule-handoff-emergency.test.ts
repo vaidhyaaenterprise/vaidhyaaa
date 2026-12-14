@@ -7,6 +7,7 @@ import { apiSuccessBodySchema } from '@vaidya/shared';
 
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
 import { SlotService } from '../src/modules/slots/slot.service';
+import { ConversationService } from '../src/modules/conversation/conversation.service';
 import { slotHour } from '../src/modules/booking/booking-field-extractor';
 
 import { prepareTestDatabase } from './db-setup';
@@ -28,19 +29,11 @@ function findBookableDate(timezone: string, minOffsetFromToday = 1): string {
 }
 
 async function createConversation(app: NestFastifyApplication, phone: string) {
-  const response = await app.inject({
-    headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
-    method: 'POST',
-    url: '/v1/conversations',
-    payload: {
-      clinic_id: SEED.CLINIC_ID,
-      channel: 'web_demo',
-      patient_phone: phone,
-    },
-  });
-  expect(response.statusCode).toBe(201);
-  const body = apiSuccessBodySchema.parse(response.json());
-  return (body.data as { session: { id: string } }).session.id;
+  const session = await app.get(ConversationService).createSession(
+    { clinic_id: SEED.CLINIC_ID, channel: 'voice_call', patient_phone: phone },
+    phone,
+  );
+  return session.id;
 }
 
 async function sendMessage(
@@ -150,6 +143,12 @@ describe('A05 cancel, reschedule, handoff, and emergency', () => {
     sql = postgres(process.env.DATABASE_URL, { max: 5 });
     slotGeneration = app.get(SlotGenerationService);
 
+    await sql`
+      UPDATE doctor_service_booking_rules SET capacity_per_slot = 10
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+        AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
+        AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
+    `;
     await slotGeneration.generateSlots({
       clinicId: SEED.CLINIC_ID,
       doctorId: SEED.DOCTOR_KUMAR_ID,
@@ -163,8 +162,8 @@ describe('A05 cancel, reschedule, handoff, and emergency', () => {
     }
 
     await sql`
-      UPDATE appointment_slots
-      SET capacity_total = 10
+      UPDATE clinic_settings
+      SET allow_patient_auto_cancel = true, pending_appointment_notification_channel = 'dashboard'
       WHERE clinic_id = ${SEED.CLINIC_ID}
     `;
   });
@@ -172,6 +171,81 @@ describe('A05 cancel, reschedule, handoff, and emergency', () => {
   afterAll(async () => {
     await app.close();
     await sql.end({ timeout: 5 });
+  });
+
+  it('reuses the same pending Sarvam reschedule when the target has one seat', async () => {
+    const phone = '+919222222599';
+    const sessionId = await createConversation(app, phone);
+    const [appointment] = await sql<{ id: string }[]>`
+      INSERT INTO appointment_requests (
+        clinic_id, patient_name, patient_phone, doctor_id, clinic_service_id,
+        reason_for_visit, appointment_start, appointment_end, status
+      ) VALUES (
+        ${SEED.CLINIC_ID}, 'Test Patient', ${phone}, ${SEED.DOCTOR_KUMAR_ID},
+        ${SEED.ORTHO_SERVICE_ID}, 'Routine appointment',
+        ${bookingDate}::date + time '09:00', ${bookingDate}::date + time '09:30', 'confirmed'
+      ) RETURNING id
+    `;
+    const slots = await app.get(SlotService).findAvailableSlots(
+      SEED.CLINIC_ID,
+      SEED.DOCTOR_KUMAR_ID,
+      SEED.ORTHO_SERVICE_ID,
+    );
+    const target = slots.find(
+      (slot) =>
+        slot.available_count === slot.capacity_total &&
+        slot.start_time.slice(0, 10) > bookingDate,
+    );
+    expect(target).toBeDefined();
+    const targetDate = target!.start_time.slice(0, 10);
+    await sql`
+      UPDATE doctor_service_booking_rules SET capacity_per_slot = 1
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+        AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
+        AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
+    `;
+    await sql`UPDATE appointment_slots SET capacity_total = 1 WHERE id = ${target!.slot_id}`;
+    try {
+      const submit = () =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/api/tools/reschedule-appointment',
+          headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
+          payload: {
+            clinic_id: SEED.CLINIC_ID,
+            session_id: sessionId,
+            appointment_id: appointment!.id,
+            phone,
+            new_date: targetDate,
+            new_time: eveningSlotTime(target!.start_time),
+          },
+        });
+      const [first, retry] = await Promise.all([submit(), submit()]);
+      expect(first.json()).toMatchObject({
+        submitted: true,
+        actionRequestId: expect.any(String),
+        holdId: expect.any(String),
+      });
+      expect(retry.json()).toEqual(first.json());
+      const [stored] = await sql`
+        SELECT
+          (SELECT count(*)::int FROM appointment_action_requests WHERE appointment_id = ${appointment!.id})
+            AS request_count,
+          (SELECT count(*)::int FROM slot_holds WHERE session_id = ${sessionId} AND status = 'active')
+            AS hold_count,
+          (SELECT appointment_start::date::text FROM appointment_requests WHERE id = ${appointment!.id})
+            AS original_date
+      `;
+      expect(stored).toEqual({ request_count: 1, hold_count: 1, original_date: bookingDate });
+    } finally {
+      await sql`UPDATE appointment_slots SET capacity_total = 10 WHERE id = ${target!.slot_id}`;
+      await sql`
+        UPDATE doctor_service_booking_rules SET capacity_per_slot = 10
+        WHERE clinic_id = ${SEED.CLINIC_ID}
+          AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
+          AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
+      `;
+    }
   });
 
   it('1. cancel confirm directly cancels appointment and notifies admin', async () => {
@@ -221,6 +295,33 @@ describe('A05 cancel, reschedule, handoff, and emergency', () => {
       WHERE source_session_id = ${sessionId}
     `;
     expect(actions[0]?.count).toBe(0);
+  });
+
+  it('routes a verified native cancellation to clinic approval when configured', async () => {
+    const phone = '+919222222598';
+    await bookAppointmentForPhone(app, phone, bookingDate);
+    const sessionId = await createConversation(app, phone);
+    await sql`
+      UPDATE clinic_settings SET allow_patient_auto_cancel = false
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+    `;
+    try {
+      const prompt = await sendMessage(app, sessionId, 'Appointment cancel pannunga', 'review_c_1');
+      expect(prompt.assistant_message.reply_template_key).toBe('cancel.confirm');
+      const result = await sendMessage(app, sessionId, 'Seri', 'review_c_2');
+      expect(result.assistant_message.reply_template_key).toBe('cancel.request_submitted');
+      const [stored] = await sql`
+        SELECT a.status, r.status AS request_status FROM appointment_requests a
+        JOIN appointment_action_requests r ON r.clinic_id = a.clinic_id AND r.appointment_id = a.id
+        WHERE a.patient_phone = ${phone} AND r.source_session_id = ${sessionId}
+      `;
+      expect(stored).toEqual({ status: 'pending_confirmation', request_status: 'pending' });
+    } finally {
+      await sql`
+        UPDATE clinic_settings SET allow_patient_auto_cancel = true
+        WHERE clinic_id = ${SEED.CLINIC_ID}
+      `;
+    }
   });
 
   it('3. reschedule creates pending action request and holds new slot', async () => {

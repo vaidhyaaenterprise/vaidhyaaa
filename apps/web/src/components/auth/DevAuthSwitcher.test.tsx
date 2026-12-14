@@ -1,20 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
+import { revokePortalSession } from '@/lib/api/auth';
 import { clearDevAuthProfile } from '@/lib/dev-auth/storage';
 import { DevAuthSwitcher } from './DevAuthSwitcher';
 
-const { auth, push, refresh, session } = vi.hoisted(() => ({
-  auth: { clinicRole: { clinic_id: 'clinic-1', role: 'clinic_admin', active: true } },
+const { push, refresh, session } = vi.hoisted(() => ({
   push: vi.fn(),
   refresh: vi.fn(),
   session: { version: 1 },
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
-vi.mock('@/components/auth/AuthProvider', () => ({ useAuth: () => ({ ...auth, refresh }) }));
-vi.mock('@/lib/api/clinic-activity', () => ({ recordAdminPortalEvent: vi.fn() }));
+vi.mock('@/components/auth/AuthProvider', () => ({ useAuth: () => ({ refresh }) }));
+vi.mock('@/lib/api/auth', () => ({ revokePortalSession: vi.fn() }));
 vi.mock('@/lib/dev-auth/storage', () => ({
   clearDevAuthProfile: vi.fn(),
   getAuthSessionVersion: () => session.version,
@@ -22,39 +21,37 @@ vi.mock('@/lib/dev-auth/storage', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  auth.clinicRole = { clinic_id: 'clinic-1', role: 'clinic_admin', active: true };
   session.version = 1;
   refresh.mockResolvedValue(undefined);
-  vi.mocked(recordAdminPortalEvent).mockReset().mockResolvedValue(undefined);
+  vi.mocked(revokePortalSession).mockReset().mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
-describe('DevAuthSwitcher activity and sign-out safety', () => {
-  it('records admin sign-out before clearing credentials, then refreshes and navigates', async () => {
-    let finishLog!: () => void;
-    vi.mocked(recordAdminPortalEvent).mockReturnValueOnce(
+describe('DevAuthSwitcher sign-out safety', () => {
+  it('revokes the session before clearing credentials, then refreshes and navigates', async () => {
+    let finishRevocation!: () => void;
+    vi.mocked(revokePortalSession).mockReturnValueOnce(
       new Promise((resolve) => {
-        finishLog = resolve;
+        finishRevocation = () => resolve({ ok: true });
       }),
     );
     render(<DevAuthSwitcher />);
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    expect(recordAdminPortalEvent).toHaveBeenCalledWith(
-      'clinic-1',
-      { event: 'portal_signed_out' },
+    expect(revokePortalSession).toHaveBeenCalledWith(
       expect.any(AbortSignal),
     );
     expect(clearDevAuthProfile).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
-    await act(async () => finishLog());
+    await act(async () => finishRevocation());
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
     expect(clearDevAuthProfile).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
-    expect(vi.mocked(recordAdminPortalEvent).mock.invocationCallOrder[0]!).toBeLessThan(
+    expect(vi.mocked(revokePortalSession).mock.invocationCallOrder[0]!).toBeLessThan(
       vi.mocked(clearDevAuthProfile).mock.invocationCallOrder[0]!,
     );
     expect(vi.mocked(clearDevAuthProfile).mock.invocationCallOrder[0]!).toBeLessThan(
@@ -62,48 +59,50 @@ describe('DevAuthSwitcher activity and sign-out safety', () => {
     );
   });
 
-  it('ignores duplicate clicks and preserves a new login established while logging sign-out', async () => {
-    let finishLog!: () => void;
-    vi.mocked(recordAdminPortalEvent).mockReturnValueOnce(
+  it('ignores duplicate clicks and preserves a new login established while signing out', async () => {
+    let finishRevocation!: () => void;
+    vi.mocked(revokePortalSession).mockReturnValueOnce(
       new Promise((resolve) => {
-        finishLog = resolve;
+        finishRevocation = () => resolve({ ok: true });
       }),
     );
     const view = render(<DevAuthSwitcher />);
     const signOut = screen.getByRole('button', { name: 'Sign out' });
     fireEvent.click(signOut);
     fireEvent.click(signOut);
-    expect(recordAdminPortalEvent).toHaveBeenCalledOnce();
+    expect(revokePortalSession).toHaveBeenCalledOnce();
     session.version = 2;
-    auth.clinicRole = { ...auth.clinicRole, clinic_id: 'clinic-2' };
     view.rerender(<DevAuthSwitcher />);
-    await act(async () => finishLog());
+    await act(async () => finishRevocation());
     expect(clearDevAuthProfile).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
     // The previous attempt must release its guard so the new account can sign out.
     fireEvent.click(signOut);
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
-    expect(recordAdminPortalEvent).toHaveBeenLastCalledWith(
-      'clinic-2',
-      { event: 'portal_signed_out' },
+    expect(revokePortalSession).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
     );
     expect(clearDevAuthProfile).toHaveBeenCalledOnce();
   });
 
-  it('still signs out if the tracking request fails', async () => {
-    vi.mocked(recordAdminPortalEvent).mockRejectedValueOnce(new Error('logging unavailable'));
+  it('still signs out if the revocation request fails', async () => {
+    vi.mocked(revokePortalSession).mockRejectedValueOnce(new Error('revocation unavailable'));
     render(<DevAuthSwitcher />);
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
     expect(clearDevAuthProfile).toHaveBeenCalledOnce();
   });
 
-  it('aborts a slow tracking request after 1.5 seconds so logout can complete', async () => {
+  it('aborts a slow revocation request after 1.5 seconds so logout can complete', async () => {
     vi.useFakeTimers();
-    vi.mocked(recordAdminPortalEvent).mockImplementationOnce(
-      (_clinicId, _input, signal) =>
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementationOnce((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    vi.mocked(revokePortalSession).mockImplementationOnce(
+      (signal) =>
         new Promise((_resolve, reject) => {
           signal?.addEventListener(
             'abort',
@@ -114,7 +113,8 @@ describe('DevAuthSwitcher activity and sign-out safety', () => {
     );
     render(<DevAuthSwitcher />);
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    const signal = vi.mocked(recordAdminPortalEvent).mock.calls[0]![2]!;
+    const signal = vi.mocked(revokePortalSession).mock.calls[0]![0];
+    expect(timeout).toHaveBeenCalledWith(1500);
     expect(signal.aborted).toBe(false);
     await act(async () => vi.advanceTimersByTimeAsync(1500));
     expect(signal.aborted).toBe(true);
@@ -122,16 +122,4 @@ describe('DevAuthSwitcher activity and sign-out safety', () => {
     expect(push).toHaveBeenCalledWith('/login');
   });
 
-  it.each(['doctor', 'inactive clinic admin'])(
-    'does not forge an admin sign-out event for %s',
-    async (scenario) => {
-      if (scenario === 'doctor') auth.clinicRole.role = 'doctor';
-      else auth.clinicRole.active = false;
-      render(<DevAuthSwitcher />);
-      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-      await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
-      expect(recordAdminPortalEvent).not.toHaveBeenCalled();
-      expect(clearDevAuthProfile).toHaveBeenCalledOnce();
-    },
-  );
 });

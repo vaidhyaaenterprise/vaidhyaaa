@@ -1,10 +1,11 @@
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { addDays } from '@vaidya/db';
 import { apiSuccessBodySchema, extractStateEntitiesMock } from '@vaidya/shared';
 
+import { ActiveStateInterpretationService } from '../src/modules/conversation/active-state-interpretation.service';
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp } from './test-app';
 import { SEED } from './test-constants';
@@ -313,10 +314,15 @@ describe('A12 active-state LLM interpreter enhancement', () => {
     it('17. medical advice during active booking bypasses interpreter', async () => {
       const sessionId = await createConversation(app, '+919222331203');
       await sendMessage(app, sessionId, 'Knee pain appointment venum', 'a12_book_3');
-      const step2 = await sendMessage(app, sessionId, 'Fever-ku enna tablet?', 'a12_medical');
-      expect(step2.assistant_message.reply_template_key).toBe(
-        'safety.medical_advice_refusal_resume',
-      );
+      const interpret = vi.spyOn(app.get(ActiveStateInterpretationService), 'interpret');
+      try {
+        const step2 = await sendMessage(app, sessionId, 'Fever-ku enna tablet?', 'a12_medical');
+        expect(step2.assistant_message.message_text.toLowerCase()).toContain('medical advice');
+        expect(step2.session.current_state).toBe('ASK_DATE');
+        expect(interpret).not.toHaveBeenCalled();
+      } finally {
+        interpret.mockRestore();
+      }
     });
   });
 });

@@ -45,9 +45,9 @@ export function MissedAppointments({
       aria-labelledby={headingId}
       className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
     >
-      <h3 id={headingId} className="mb-1 text-lg font-bold text-slate-900">
+      <h2 id={headingId} className="mb-1 text-lg font-bold text-slate-900">
         {isNoShow ? 'No show' : 'Missed actions'}
-      </h3>
+      </h2>
       <p className="mb-4 text-sm text-slate-500">
         {isNoShow
           ? dateLabel

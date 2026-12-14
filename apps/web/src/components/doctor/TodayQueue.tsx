@@ -720,7 +720,7 @@ export function TodayQueue() {
               ].map((stat) => (
                 <div
                   key={stat.label}
-                  className="min-w-0 rounded-2xl border border-white/15 bg-white/10 px-2 py-4 text-center"
+                  className="min-w-0 border-l border-white/20 px-2 py-4 text-center first:border-l-0"
                 >
                   <dd className="text-2xl font-black text-white">{stat.value}</dd>
                   <dt className="mt-1 text-xs font-semibold text-brand-100">{stat.label}</dt>
@@ -791,7 +791,7 @@ export function TodayQueue() {
               />
             )}
             {patients.length === 0 && (
-              <div className="rounded-[22px] border border-slate-200 bg-white p-12 text-center text-slate-400">
+              <div className="rounded-[22px] border border-slate-200 bg-white p-12 text-center text-slate-600">
                 No confirmed or visited appointments for{' '}
                 {isViewingToday ? 'today' : selectedDateLabelShort}.
               </div>
@@ -1049,7 +1049,7 @@ function PatientCard({
           <div className="mb-[3px] flex items-center gap-[7px]">
             <span className="text-[15px] font-extrabold text-slate-900">{patient.name}</span>
             {demographicLabel(patient) ? (
-              <span className="text-xs text-slate-400">{demographicLabel(patient)}</span>
+              <span className="text-xs text-slate-600">{demographicLabel(patient)}</span>
             ) : null}
           </div>
           <p className="mb-1.5 text-[13px] leading-snug text-slate-500">{patient.reason}</p>
@@ -1172,14 +1172,14 @@ function ConsultationPanel({
                   <p className="text-[13px] font-bold text-slate-900">{h.date}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{h.reason}</p>
                   <p className="mt-0.5 text-xs font-bold text-brand-700">Dx: {h.diagnosis}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">
+                  <p className="mt-0.5 text-xs text-slate-600">
                     by {formatDoctorName(h.doctor)}
                   </p>
                 </button>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-600">
               {patient.hasHistory
                 ? 'Clinical history is available in Patient History.'
                 : 'No clinical history recorded.'}
@@ -1201,7 +1201,7 @@ function ConsultationPanel({
             </label>
             <textarea
               id="noteField"
-              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-500 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               rows={3}
               placeholder="Enter examination findings, observations..."
               defaultValue={patient.visitNote ?? ''}
@@ -1217,7 +1217,7 @@ function ConsultationPanel({
             <input
               id="diagnosisField"
               type="text"
-              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-500 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               placeholder="e.g. Osteoarthritis Grade II – Left Knee"
               defaultValue={patient.diagnosis ?? ''}
             />
@@ -1231,7 +1231,7 @@ function ConsultationPanel({
             </label>
             <textarea
               id="adviceField"
-              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+              className="w-full rounded-[13px] border-[1.5px] border-slate-200 bg-white px-[13px] py-[10px] text-[13px] text-slate-900 placeholder:text-slate-500 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               rows={3}
               placeholder="Advice, medicines, dosage, follow-up instructions..."
               defaultValue={patient.advice ?? ''}

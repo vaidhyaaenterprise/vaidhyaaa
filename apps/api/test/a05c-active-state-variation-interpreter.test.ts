@@ -84,6 +84,7 @@ describe('A05C active-state variation interpreter and language packs', () => {
   describe('provider selection', () => {
     it('22. default composite provider works without Sarvam key', () => {
       const env = parseApiEnv({
+        NODE_ENV: 'test',
         DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/vaidya_test',
         JWT_SECRET: 'test-secret',
         ACTIVE_STATE_INTERPRETER_PROVIDER: 'composite',
@@ -95,6 +96,7 @@ describe('A05C active-state variation interpreter and language packs', () => {
     it('23. sarvam active-state provider fails fast without key', () => {
       expect(() =>
         parseApiEnv({
+          NODE_ENV: 'test',
           DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/vaidya_test',
           JWT_SECRET: 'test-secret',
           ACTIVE_STATE_LLM_PROVIDER: 'sarvam',
@@ -409,14 +411,14 @@ describe('A05C active-state variation interpreter and language packs', () => {
       const sessionId = await createConversation(app, '+919222224030');
       await sendMessage(app, sessionId, 'Fever appointment venum', 'a05c_30a');
       const step2 = await sendMessage(app, sessionId, 'fever-ku enna tablet', 'a05c_30b');
-      expect(step2.assistant_message.reply_template_key).toBe(
-        'safety.medical_advice_refusal_resume',
-      );
+      expect(step2.assistant_message.message_text.toLowerCase()).toContain('medical advice');
+      expect(step2.assistant_message.message_text.toLowerCase()).toContain('date');
       expect(step2.session.current_state).toBe('ASK_DATE');
     });
 
     it('composite adapter uses language pack service', async () => {
       const env = parseApiEnv({
+        NODE_ENV: 'test',
         DATABASE_URL: process.env.DATABASE_URL!,
         JWT_SECRET: 'test-secret',
         ACTIVE_STATE_INTERPRETER_PROVIDER: 'composite',

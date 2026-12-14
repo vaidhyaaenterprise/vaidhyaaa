@@ -108,8 +108,8 @@ describe('A09 pgvector knowledge semantic search', () => {
     await regenerateSeedEmbeddings(app);
 
     await sql`
-      INSERT INTO clinics (id, name, primary_phone, address_line1, city, state, country, timezone, default_language_code, active, onboarding_status)
-      VALUES (${OTHER_CLINIC_ID}, 'Other Dental Clinic', '+914400000002', 'T Nagar', 'Chennai', 'Tamil Nadu', 'India', 'Asia/Kolkata', 'ta_tanglish', true, 'ready_for_agent')
+      INSERT INTO clinics (id, name, unique_number, primary_phone, address_line1, city, state, country, timezone, default_language_code, active, onboarding_status)
+      VALUES (${OTHER_CLINIC_ID}, 'Other Dental Clinic', nextval('clinic_unique_number_seq'), '+914400000002', 'T Nagar', 'Chennai', 'Tamil Nadu', 'India', 'Asia/Kolkata', 'ta_tanglish', true, 'ready_for_agent')
       ON CONFLICT (id) DO NOTHING
     `;
 
@@ -321,12 +321,12 @@ describe('A09 pgvector knowledge semantic search', () => {
       )
       VALUES (
         ${SEED.CLINIC_ID},
-        'Disabled parking answer?',
-        'Disabled-only parking answer.',
-        'facility_info',
+        'Which employer insurance policy is accepted?',
+        'Disabled-only insurance answer.',
+        'insurance',
         '[]'::jsonb,
         'approved',
-        'disabled parking answer',
+        'employer insurance policy accepted',
         'pending'
       )
       RETURNING id
@@ -342,8 +342,13 @@ describe('A09 pgvector knowledge semantic search', () => {
     `;
 
     const sessionId = await createConversation(app, '+919222229006');
-    const result = await sendMessage(app, sessionId, 'Disabled parking answer?', 'a09_disabled');
-    expect(result.assistant_message.message_text).not.toContain('Disabled-only parking answer');
+    const result = await sendMessage(
+      app,
+      sessionId,
+      'Which employer insurance policy is accepted?',
+      'a09_disabled',
+    );
+    expect(result.assistant_message.message_text).not.toContain('Disabled-only insurance answer');
     expect(result.assistant_message.message_text.toLowerCase()).toContain('staff');
 
     const audits = await sql`
@@ -406,11 +411,19 @@ describe('A09 pgvector knowledge semantic search', () => {
       'a09_book_1',
     );
     expect(step1.session.current_flow).toBe('booking');
-    expect(step1.session.current_state).toBe('ASK_PROBLEM_OR_DOCTOR');
+    expect(step1.session.current_state).toBe('ASK_REASON');
+    expect(step1.session.collected_json).toMatchObject({
+      preferred_date: expect.any(String),
+      time_preference: 'evening',
+    });
 
     const step2 = await sendMessage(app, sessionId, 'Parking irukka?', 'a09_book_2');
     expect(step2.session.current_flow).toBe('booking');
-    expect(step2.session.current_state).toBe('ASK_PROBLEM_OR_DOCTOR');
+    expect(step2.session.current_state).toBe('ASK_REASON');
+    expect(step2.session.collected_json).toMatchObject({
+      preferred_date: step1.session.collected_json.preferred_date,
+      time_preference: 'evening',
+    });
     expect(step2.assistant_message.reply_template_key).toBe('knowledge.answer');
     expect(step2.assistant_message.message_text.toLowerCase()).toContain('parking');
   });

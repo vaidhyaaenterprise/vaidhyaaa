@@ -43,7 +43,7 @@ describe('WhatsApp scheduling queries', () => {
     );
     expect(query.sql).toContain('cu.doctor_id = "doctors"."id"');
     expect(query.sql).toContain('cu.notification_phone');
-    expect(query.sql).toContain('coalesce(nullif(btrim(cu.notification_phone)');
+    expect(query.sql).toContain('cu.notification_phone_verified_at IS NOT NULL');
     expect(query.sql).toContain("'appointment.created_manual', 'appointment.rescheduled'");
     expect(query.sql).toContain("AT TIME ZONE 'UTC'");
     expect(query.sql).not.toContain("'appointment.patient_name_updated'");
@@ -61,20 +61,20 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain('"clinics"."active" =');
   });
 
-  it('uses actual active administrator contacts scoped to the requested clinic', () => {
+  it('uses verified active administrator account phones scoped to the requested clinic', () => {
     const query = repository.listActiveClinicAdmins('clinic-a').toSQL();
     expect(query.params).toContain('clinic-a');
     expect(query.params).toContain('clinic_admin');
     expect(query.sql).toContain('"clinic_users"."deleted_at" is null');
     expect(query.sql).toContain('"users"."active" =');
     expect(query.sql).toContain('"phone"');
-    expect(query.sql).toContain('"clinic_users"."notification_phone"');
-    expect(query.sql).toContain('coalesce(');
+    expect(query.sql).toContain('"users"."phone_verified_at" IS NOT NULL');
+    expect(query.sql).not.toContain('"clinic_users"."notification_phone"');
     expect(query.sql).not.toContain('username');
     expect(query.sql).not.toContain('password');
   });
 
-  it('selects all active admins and only the assigned active doctor for appointment fan-out', () => {
+  it('selects only verified contacts for active admins and the assigned doctor', () => {
     const query = repository.listAppointmentStaffRecipients('clinic-a', 'doctor-user-a').toSQL();
     expect(query.params).toContain('clinic-a');
     expect(query.params).toContain('clinic_admin');
@@ -84,7 +84,8 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain('"users"."active" =');
     expect(query.sql).toContain('"clinic_users"."user_id" =');
     expect(query.sql).toContain('"clinic_users"."notification_phone"');
-    expect(query.sql).toMatch(/coalesce\(\s*nullif\(btrim\(/);
+    expect(query.sql).toContain('"clinic_users"."notification_phone_verified_at" IS NOT NULL');
+    expect(query.sql).toContain('"users"."phone_verified_at" IS NOT NULL');
   });
 
   it('reports calendar-day counts and explicitly unavailable revenue, never prices', async () => {
@@ -96,8 +97,9 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.sql).toContain("e.event_type = 'appointment.cancelled'");
     expect(query.sql).toContain('NULL AS "actualRevenue"');
     expect(query.sql).toContain("a.status = 'pending_confirmation'");
-    expect(query.sql).toContain('cu.notification_phone');
-    expect(query.sql).toContain('coalesce(nullif(btrim(cu.notification_phone)');
+    expect(query.sql).toContain('u.phone_verified_at IS NOT NULL');
+    expect(query.sql).toContain("'phone', btrim(u.phone)");
+    expect(query.sql).not.toContain('cu.notification_phone');
     expect(query.sql).not.toMatch(/consultation_fee|followup_fee|sum\(/);
     expect(query.params).toContain('2026-11-26');
   });

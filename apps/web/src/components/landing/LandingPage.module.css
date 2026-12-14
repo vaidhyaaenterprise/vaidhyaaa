@@ -157,6 +157,7 @@
   font-family: var(--font-figtree), sans-serif;
   line-height: 1.1;
   letter-spacing: -0.035em;
+  text-wrap: balance;
 }
 
 .hero h1 {
@@ -168,6 +169,13 @@
 .hero h1 span {
   display: block;
   color: var(--blue);
+  text-wrap: balance;
+}
+
+.heroDescription,
+.transcript p,
+.story p {
+  text-wrap: pretty;
 }
 
 .heroDescription {

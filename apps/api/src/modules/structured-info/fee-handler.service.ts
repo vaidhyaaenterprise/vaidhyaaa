@@ -57,7 +57,7 @@ export class FeeHandler {
     const rawCollected = (session.collectedJson ?? {}) as Record<string, unknown>;
     const visitType = resolveFeeVisitTypeFromClassification(classification);
 
-    if (isProcedureFeeFromClassification(classification)) {
+    if (isProcedureFeeFromClassification(classification, input.messageText)) {
       return this.noAnswerFallback(session, preserveBooking);
     }
 

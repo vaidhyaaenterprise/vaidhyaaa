@@ -7,6 +7,7 @@ const config: Config = {
       colors: {
         page: '#f4f6fa',
         sidebar: '#0a1220',
+        slate: { 500: '#5c6c82' },
         brand: {
           50: '#eff6ff',
           100: '#dbeafe',

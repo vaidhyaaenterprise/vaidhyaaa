@@ -30,6 +30,7 @@ const recipientEmailSchema = z.string().trim().email();
 const EVOLUTION_FAILURE_REASONS = new Set([
   'provider_disabled',
   'configuration_missing',
+  'insecure_transport',
   'authentication_failed',
   'instance_unavailable',
   'rate_limited',
@@ -63,6 +64,10 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
     'An appointment reschedule request is awaiting clinic review.',
   ],
   'cancel.completed': ['Appointment cancelled', 'An appointment has been cancelled.'],
+  'cancel.request_submitted': [
+    'Cancellation requested',
+    'A cancellation request is awaiting clinic review.',
+  ],
   'handoff.created': ['Callback requested', 'A caller has requested a callback from the clinic.'],
   'llm.callback_fallback': [
     'Callback requested',

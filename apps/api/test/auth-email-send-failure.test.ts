@@ -5,12 +5,21 @@ import type { ApiEnv } from '@vaidya/config';
 import type { DatabaseConnection, DatabaseService, OtpPurpose, Repositories } from '@vaidya/db';
 import { AppError, type EmailProviderFailureReason } from '@vaidya/shared';
 
-import { hashOtp } from '../src/common/crypto/otp';
+import { hashAccountOtp, hashOtp } from '../src/common/crypto/otp';
 import { AuthService } from '../src/modules/auth/auth.service';
 import type { EmailService } from '../src/modules/email/email.service';
 
 const EMAIL = 'patient@example.test';
 const SECRET = 'auth-email-test-secret';
+
+vi.mock('@vaidya/db', async (importOriginal) => {
+  const database = await importOriginal<typeof import('@vaidya/db')>();
+  return {
+    ...database,
+    createRepositories: (db: Parameters<typeof database.createRepositories>[0]) =>
+      (db as { repositories?: Repositories }).repositories ?? database.createRepositories(db),
+  };
+});
 type Flow = 'verification' | 'reset';
 type Token = {
   id: string;
@@ -30,17 +39,27 @@ function setup(flow: Flow) {
     findLatestForEmail: vi.fn(async (email: string, purpose: OtpPurpose) =>
       tokens.filter((token) => token.email === email && token.purpose === purpose).slice(-1),
     ),
-    invalidateAllForEmail: vi.fn(async (email: string, purpose: OtpPurpose) => {
-      tokens
-        .filter((token) => token.email === email && token.purpose === purpose)
-        .forEach((token) => {
-          token.usedAt = new Date();
-        });
-    }),
-    insert: vi.fn(
-      async (input: Omit<Token, 'id' | 'lastSentAt' | 'usedAt' | 'attempts' | 'verifiedAt'>) => {
+    issueWithCooldown: vi.fn(
+      async (
+        input: Pick<Token, 'email' | 'otpHash' | 'purpose'> & {
+          ttlMs: number;
+          cooldownMs: number;
+        },
+      ) => {
+        const matching = tokens.filter(
+          (token) => token.email === input.email && token.purpose === input.purpose,
+        );
+        const latest = matching.at(-1);
+        const retryAfterMs = latest
+          ? Math.max(0, latest.lastSentAt.getTime() + input.cooldownMs - Date.now())
+          : 0;
+        if (retryAfterMs > 0) return { token: null, retryAfterMs };
+        for (const token of matching) token.usedAt ??= new Date();
         const token: Token = {
-          ...input,
+          email: input.email,
+          purpose: input.purpose,
+          otpHash: input.otpHash,
+          expiresAt: new Date(Date.now() + input.ttlMs),
           id: `token-${tokens.length + 1}`,
           lastSentAt: new Date(),
           usedAt: null,
@@ -48,13 +67,21 @@ function setup(flow: Flow) {
           verifiedAt: null,
         };
         tokens.push(token);
-        return [token];
+        return { token, retryAfterMs: 0 };
       },
     ),
-    markUsed: vi.fn(async (id: string) => {
+    markDeliveryRejected: vi.fn(async (id: string) => {
       const token = tokens.find((row) => row.id === id);
-      if (token) token.usedAt = new Date();
-      return token ? [token] : [];
+      if (token && !token.usedAt) {
+        token.usedAt = new Date();
+        token.lastSentAt = new Date(0);
+      }
+    }),
+    consumePasswordReset: vi.fn(async (id: string, otpHash: string) => {
+      const token = tokens.find((row) => row.id === id && row.otpHash === otpHash && !row.usedAt);
+      if (!token) return [];
+      token.usedAt = new Date();
+      return [{ id: token.id }];
     }),
     markVerified: vi.fn(async (id: string) => {
       const token = tokens.find((row) => row.id === id)!;
@@ -68,6 +95,8 @@ function setup(flow: Flow) {
     }),
   };
   const auth = {
+    clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
+    lockOtpAccount: vi.fn().mockResolvedValue([{ id: 'known-user' }]),
     findUserByEmail: vi
       .fn()
       .mockResolvedValue(flow === 'reset' ? [{ id: 'known-user', active: true }] : []),
@@ -76,15 +105,18 @@ function setup(flow: Flow) {
     sendVerificationCode: vi.fn().mockResolvedValue({ messageId: 'provider-id' }),
     sendPasswordResetCode: vi.fn().mockResolvedValue({ messageId: 'provider-id' }),
   };
-  const users = { updatePasswordHash: vi.fn().mockResolvedValue([]) };
+  const users = { updatePasswordHash: vi.fn().mockResolvedValue([{ id: 'known-user' }]) };
+  const repositories = { auth, otp, users } as unknown as Repositories;
+  const database = { repositories };
   const service = new AuthService(
-    { db: {} } as DatabaseConnection,
-    {} as DatabaseService,
+    { db: database } as unknown as DatabaseConnection,
+    {
+      withTransaction: (work: (tx: typeof database) => Promise<unknown>) => work(database),
+    } as unknown as DatabaseService,
     { JWT_SECRET: SECRET } as ApiEnv,
     email as unknown as EmailService,
     {} as MessagingProvider,
   );
-  Reflect.set(service, 'repos', { auth, otp, users } as unknown as Repositories);
   return {
     service,
     tokens,
@@ -135,12 +167,12 @@ describe.each<Flow>(['verification', 'reset'])('%s email send failure cleanup', 
     const failure = providerFailure(reason);
     h.mail.mockRejectedValueOnce(failure);
     await expect(h.send()).rejects.toBe(failure);
-    expect(h.otp.markUsed).toHaveBeenCalledWith('token-1');
+    expect(h.otp.markDeliveryRejected).toHaveBeenCalledWith('token-1');
     expect(h.tokens[0]!.usedAt).toBeInstanceOf(Date);
     await expect(h.resend()).resolves.toEqual({ ok: true });
     expect(h.mail).toHaveBeenCalledTimes(2);
     expect(h.tokens[1]!.usedAt).toBeNull();
-    expect(h.otp.invalidateAllForEmail).toHaveBeenCalledTimes(2);
+    expect(h.otp.issueWithCooldown).toHaveBeenCalledTimes(2);
   });
 
   it.each<EmailProviderFailureReason>([
@@ -158,7 +190,7 @@ describe.each<Flow>(['verification', 'reset'])('%s email send failure cleanup', 
       h.mail.mockRejectedValueOnce(failure);
       await expect(h.send()).rejects.toBe(failure);
       expect(h.tokens[0]!.usedAt).toBeNull();
-      expect(h.otp.markUsed).not.toHaveBeenCalled();
+      expect(h.otp.markDeliveryRejected).not.toHaveBeenCalled();
       await expect(h.resend()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
       expect(h.mail).toHaveBeenCalledOnce();
     },
@@ -169,7 +201,7 @@ describe.each<Flow>(['verification', 'reset'])('%s email send failure cleanup', 
     const h = setup(flow);
     const failure = providerFailure('authentication_failed');
     h.mail.mockRejectedValueOnce(failure);
-    h.otp.markUsed.mockRejectedValueOnce(new Error('Private database error'));
+    h.otp.markDeliveryRejected.mockRejectedValueOnce(new Error('Private database error'));
     await expect(h.send()).rejects.toBe(failure);
     expect(h.tokens[0]!.usedAt).toBeNull();
     await expect(h.resend()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
@@ -191,7 +223,7 @@ describe.each<Flow>(['verification', 'reset'])('%s email send failure cleanup', 
     const h = setup(flow);
     h.mail.mockRejectedValueOnce(failure);
     await expect(h.send()).rejects.toBe(failure);
-    expect(h.otp.markUsed).not.toHaveBeenCalled();
+    expect(h.otp.markDeliveryRejected).not.toHaveBeenCalled();
     expect(h.tokens[0]!.usedAt).toBeNull();
   });
 
@@ -200,10 +232,14 @@ describe.each<Flow>(['verification', 'reset'])('%s email send failure cleanup', 
     await expect(h.send()).resolves.toEqual({ ok: true });
     const code = h.mail.mock.calls[0]![1] as string;
     expect(code).toMatch(/^\d{6}$/);
-    expect(h.tokens[0]!.otpHash).toBe(hashOtp(code, SECRET));
+    expect(h.tokens[0]!.otpHash).toBe(
+      flow === 'reset'
+        ? hashAccountOtp(code, SECRET, { id: 'known-user' }, 'password-reset')
+        : hashOtp(code, SECRET),
+    );
     expect(h.tokens[0]!.usedAt).toBeNull();
     await expect(h.resend()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
-    expect(h.otp.markUsed).not.toHaveBeenCalled();
+    expect(h.otp.markDeliveryRejected).not.toHaveBeenCalled();
     if (flow === 'verification') {
       await expect(h.service.verifyEmail({ email: EMAIL, otp: code })).resolves.toEqual({
         ok: true,
@@ -233,9 +269,9 @@ describe.each<Flow>(['verification', 'reset'])('%s email send failure cleanup', 
     const failure = providerFailure('sender_rejected');
     rejectSend(failure);
     await expect(pending).rejects.toBe(failure);
-    expect(h.otp.markUsed).toHaveBeenCalledWith('token-1');
+    expect(h.otp.markDeliveryRejected).toHaveBeenCalledWith('token-1');
     expect(h.tokens[1]!.usedAt).toBeNull();
-    expect(h.otp.invalidateAllForEmail).toHaveBeenCalledOnce();
+    expect(h.otp.issueWithCooldown).toHaveBeenCalledOnce();
     await expect(h.resend()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
   });
 });
@@ -246,7 +282,7 @@ describe('password-reset cooldown isolation', () => {
     h.auth.findUserByEmail.mockResolvedValue([]);
     await expect(h.send()).resolves.toEqual({ ok: true });
     expect(h.mail).not.toHaveBeenCalled();
-    expect(h.otp.insert).not.toHaveBeenCalled();
+    expect(h.otp.issueWithCooldown).not.toHaveBeenCalled();
     await expect(h.resend()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
   });
 

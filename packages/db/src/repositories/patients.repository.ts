@@ -119,11 +119,18 @@ export class PatientsRepository {
       .limit(1);
   }
 
-  findByPhone(clinicId: string, normalizedPhone: string, db: Database = this.db) {
+  findByPhone(clinicId: string, normalizedPhone: string | string[], db: Database = this.db) {
     return db
       .select()
       .from(patients)
-      .where(and(eq(patients.clinicId, clinicId), eq(patients.normalizedPhone, normalizedPhone)))
+      .where(
+        and(
+          eq(patients.clinicId, clinicId),
+          typeof normalizedPhone === 'string'
+            ? eq(patients.normalizedPhone, normalizedPhone)
+            : inArray(patients.normalizedPhone, normalizedPhone),
+        ),
+      )
       .orderBy(desc(patients.updatedAt));
   }
 

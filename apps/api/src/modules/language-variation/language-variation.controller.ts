@@ -7,11 +7,12 @@ import {
   createReviewedExampleSchema,
 } from '@vaidya/shared';
 
-import { Roles } from '../../common/decorators/roles.decorator';
+import { PlatformAdmin } from '../../common/decorators/platform-admin.decorator';
 
 import { LanguageVariationAdminService } from './language-variation-admin.service';
 
 @Controller('internal/language-variation')
+@PlatformAdmin()
 export class LanguageVariationController {
   constructor(
     @Inject(LanguageVariationAdminService)
@@ -19,14 +20,12 @@ export class LanguageVariationController {
   ) {}
 
   @Get('language-packs/:languageCode')
-  @Roles('platform_admin')
   async getLanguagePack(@Param('languageCode') languageCode: string) {
     const pack = await this.languageVariationAdmin.getLanguagePack(languageCode);
     return { pack };
   }
 
   @Patch('language-packs/:languageCode/words')
-  @Roles('platform_admin')
   async addLanguagePackWords(@Param('languageCode') languageCode: string, @Body() body: unknown) {
     const parsed = addLanguagePackWordsSchema.safeParse(body);
     if (!parsed.success) {
@@ -37,7 +36,6 @@ export class LanguageVariationController {
   }
 
   @Post('language-packs')
-  @Roles('platform_admin')
   async createLanguagePack(@Body() body: unknown) {
     const parsed = createLanguagePackSchema.safeParse(body);
     if (!parsed.success) {
@@ -57,7 +55,6 @@ export class LanguageVariationController {
   }
 
   @Post('reviewed-examples')
-  @Roles('platform_admin')
   async createReviewedExample(@Body() body: unknown) {
     const parsed = createReviewedExampleSchema.safeParse(body);
     if (!parsed.success) {
@@ -68,13 +65,11 @@ export class LanguageVariationController {
   }
 
   @Post('reviewed-examples/export')
-  @Roles('platform_admin')
   async exportReviewedExamples() {
     return this.languageVariationAdmin.exportReviewedExamples();
   }
 
   @Post('language-packs/propose-from-reviewed-examples')
-  @Roles('platform_admin')
   async proposeLanguagePackAdditions(@Query('dry_run') dryRun?: string) {
     return this.languageVariationAdmin.applyProposedLanguagePackAdditions(dryRun !== 'false');
   }

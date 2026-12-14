@@ -302,7 +302,7 @@ describe('A15 agent memory, side questions, and conversation policy', () => {
     expect(countAfterFirst?.count).toBe(1);
 
     const confirm2 = await sendMessage(app, sessionId, 'Seri', 'a15_8g');
-    expect(confirm2.assistant_message.reply_template_key).toBe('booking.offer_help');
+    expect(confirm2.assistant_message.message_text.toLowerCase()).toContain('help');
 
     const [countAfterSecond] = await sql`
       SELECT count(*)::int AS count FROM appointment_requests

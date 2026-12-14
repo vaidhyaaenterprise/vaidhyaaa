@@ -163,7 +163,11 @@ export class AuthController {
   }
 
   @Post('logout')
-  logout() {
+  async logout(@Req() request: FastifyRequest) {
+    const authorization = request.headers.authorization;
+    if (authorization?.startsWith('Bearer ')) {
+      await this.authService.revokeAccessToken(authorization.slice('Bearer '.length), request.id);
+    }
     return { ok: true };
   }
 }

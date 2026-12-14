@@ -8,11 +8,17 @@ import type { DatabaseConnection, Repositories } from '@vaidya/db';
 import { JOB_TYPES, type JobRegistry, type ObjectStorageProvider } from '@vaidya/shared';
 import { CallRetentionService } from '../src/modules/call-inbox/call-retention.service';
 import { CallRetentionController } from '../src/modules/call-inbox/call-retention.controller';
+import type { RecordingCleanupService } from '../src/modules/notification/recording-cleanup.service';
+import type { TranscriptCleanupService } from '../src/modules/notification/transcript-cleanup.service';
 
 const clinicId = '00000000-0000-0000-0000-000000000001';
 function setup() {
   const storage = { delete: vi.fn().mockResolvedValue(undefined) };
   const registry = { register: vi.fn() };
+  const recordings = { cleanupExpiredRecordings: vi.fn().mockResolvedValue({ deleted: 0 }) };
+  const transcripts = {
+    cleanupExpiredTranscripts: vi.fn().mockResolvedValue({ redacted: 0, redactedSessions: 0 }),
+  };
   const repo = {
     listExpiredCalls: vi.fn().mockResolvedValue([]),
     deleteExpiredCall: vi.fn().mockResolvedValue(true),
@@ -21,11 +27,13 @@ function setup() {
     { db: {} } as DatabaseConnection,
     storage as unknown as ObjectStorageProvider,
     registry as unknown as JobRegistry,
+    recordings as unknown as RecordingCleanupService,
+    transcripts as unknown as TranscriptCleanupService,
   );
   (service as unknown as { repos: Repositories }).repos = {
     callInbox: repo,
   } as unknown as Repositories;
-  return { service, repo, storage, registry };
+  return { service, repo, storage, registry, recordings, transcripts };
 }
 afterEach(() => {
   vi.useRealTimers();
@@ -33,13 +41,25 @@ afterEach(() => {
 });
 
 describe('Call history retention', () => {
+  it('runs the artifact cleanup on the scheduled path and preserves calls until session cleanup drains', async () => {
+    const { service, repo, recordings, transcripts } = setup();
+    transcripts.cleanupExpiredTranscripts.mockResolvedValueOnce({ redacted: 0, redactedSessions: 100 });
+    recordings.cleanupExpiredRecordings.mockResolvedValueOnce({ deleted: 3 });
+    await expect(service.cleanup(clinicId)).resolves.toEqual({ deleted: 0, retention_days: 45 });
+    expect(recordings.cleanupExpiredRecordings).toHaveBeenCalledWith({ clinicId, batchLimit: 100, now: expect.any(Date) });
+    expect(transcripts.cleanupExpiredTranscripts).toHaveBeenCalledTimes(2);
+    expect(repo.listExpiredCalls).toHaveBeenCalledOnce();
+    expect(transcripts.cleanupExpiredTranscripts.mock.invocationCallOrder[1]!).toBeLessThan(
+      repo.listExpiredCalls.mock.invocationCallOrder[0]!,
+    );
+  });
   it('uses the fixed 45-day cutoff, removes managed media first, and drains multiple batches', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-24T12:00:00Z'));
     const { service, repo, storage } = setup();
     repo.listExpiredCalls
       .mockResolvedValueOnce([
-        { id: 'call-1', clinicId, recordingStorageKey: 'recordings/1', recordingDeletedAt: null },
+        { id: 'call-1', clinicId, recordingStorageKey: `recordings/${clinicId}/call-1/audio.mp3`, recordingDeletedAt: null },
       ])
       .mockResolvedValueOnce([{ id: 'call-2', clinicId, recordingStorageKey: null }]);
     await expect(service.cleanup(clinicId)).resolves.toEqual({ deleted: 2, retention_days: 45 });
@@ -53,7 +73,7 @@ describe('Call history retention', () => {
       'call-1',
       new Date('2026-09-09T12:00:00Z'),
     );
-    expect(storage.delete).toHaveBeenCalledWith('recordings/1');
+    expect(storage.delete).toHaveBeenCalledWith(`recordings/${clinicId}/call-1/audio.mp3`);
     expect(storage.delete.mock.invocationCallOrder[0]).toBeLessThan(
       repo.deleteExpiredCall.mock.invocationCallOrder[0]!,
     );
@@ -63,13 +83,23 @@ describe('Call history retention', () => {
   it('does not orphan failed recordings, still processes other calls, and reports failure for retry', async () => {
     const { service, repo, storage } = setup();
     repo.listExpiredCalls.mockResolvedValueOnce([
-      { id: 'call-1', clinicId, recordingStorageKey: 'recordings/failed' },
+      { id: 'call-1', clinicId, recordingStorageKey: `recordings/${clinicId}/call-1/audio.mp3` },
       { id: 'call-2', clinicId, recordingStorageKey: null },
     ]);
     storage.delete.mockRejectedValueOnce(new Error('Storage unavailable'));
     await expect(service.cleanup()).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
     expect(repo.deleteExpiredCall).toHaveBeenCalledTimes(1);
     expect(repo.deleteExpiredCall).toHaveBeenCalledWith(clinicId, 'call-2', expect.any(Date));
+  });
+
+  it('removes expired metadata for legacy unscoped recordings without touching storage', async () => {
+    const { service, repo, storage } = setup();
+    repo.listExpiredCalls.mockResolvedValueOnce([
+      { id: 'call-1', clinicId, recordingStorageKey: 'recordings/unscoped-audio.mp3' },
+    ]);
+    await expect(service.cleanup()).resolves.toEqual({ deleted: 1, retention_days: 45 });
+    expect(repo.deleteExpiredCall).toHaveBeenCalledWith(clinicId, 'call-1', expect.any(Date));
+    expect(storage.delete).not.toHaveBeenCalled();
   });
 
   it('retries DB failures and safely handles a call already removed by another worker', async () => {

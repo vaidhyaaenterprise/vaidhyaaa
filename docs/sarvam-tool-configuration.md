@@ -2,7 +2,7 @@
 
 Use [sarvam-system-instructions.txt](sarvam-system-instructions.txt) as the full replacement prompt. It maps the problem using the user's fixed symptom table, validates `service_key` with `recommend_service`, and reads saved scalar variables only. Do not enable or call the separate `list_clinic_services` tool for this prompt. The existing endpoint remains available to other clients.
 
-Deploy the local API changes before configuring the new companion text fields. Local files do not update the hosted Sarvam agent. No migration is required. The table's keys must exactly match the clinic's configured service keys; the prompt's candidate mapping is not proof that the clinic offers a service.
+Apply [migration 038](../packages/db/migrations/038_bind_integration_caller.sql) if it is pending, then deploy the API changes. Configure the request and reply mappings in the hosted Sarvam agent. Match the symptom table's keys to the clinic's configured service keys and use `recommend_service` to verify availability.
 
 Base URL for the endpoint suffixes below: `https://vaidhyaa.vercel.app/api/backend/v1/api/tools`. GET inputs are query parameters; POST inputs are JSON bodies.
 
@@ -11,7 +11,7 @@ Base URL for the endpoint suffixes below: `https://vaidhyaa.vercel.app/api/backe
 All `/v1/api/tools/*` endpoints now require a server integration token, including clinic resolution, available slots, booking, cancellation, rescheduling, patient lookups, knowledge and post-call `record-call` requests. Unauthenticated or invalid-token requests return HTTP **401** before any lookup or write.
 
 1. Generate a token in Terminal: `openssl rand -hex 32`.
-2. Save it as the secret environment variable **`INTEGRATION_API_TOKEN`** in the **API project's** Vercel environments, then redeploy. It is separate from `SARVAM_API_KEY` and `sarvam_api_key`. No database migration is required.
+2. Save it as the secret environment variable **`INTEGRATION_API_TOKEN`** in the **API project's** Vercel environments, then redeploy. It is separate from `SARVAM_API_KEY` and `sarvam_api_key`. Set `INTEGRATION_API_CLINIC_IDS` to the comma-separated clinic UUIDs assigned to this integration. The hosted scope defaults to `tools:read,tools:write,health`.
 3. In Sarvam, configure a fixed secret header **`X-API-Key: <that token>`** on **every API tool and the post-call webhook**. `Authorization: Bearer <that token>` is also supported; choose one. Keep `Content-Type: application/json` for JSON POSTs. Never ask the caller for the token or put it in prompt text, response mappings, request bodies or query strings.
 4. The existing web proxy forwards the caller's header; it does not supply or substitute a server token. No token is added to the public portal browser bundle or a `NEXT_PUBLIC_*` variable. Portal users continue using their own login tokens and clinic/doctor permissions.
 
@@ -33,11 +33,11 @@ The tool schema lists supported fields; they are not all required in every reque
 
 **Omit means the key is absent**, not `null`, `""`, `"null"`, `"any"`, a guessed value, or a stale value. For GET tools, omit the query parameter and do not send a JSON body. For POST tools, omit the JSON property. Do not duplicate case-dependent inputs in request headers: the API accepts header fallbacks, so a stale doctor header can accidentally restrict a search even when the query omits doctor_id. Keep genuine authentication headers as configured.
 
-Required information must be collected/resolved first. `session_id` is included only where listed and available; a saved value existing does not make it relevant to every tool. Never copy response status/error fields into requests.
+Collect the required information first. Send `session_id` for appointment status, patient history lookups, cancellation and rescheduling. For other tools, send it only where listed. Keep response status and error fields out of requests.
 
 | Tool / case | Send | Omit |
 | --- | --- | --- |
-| `resolve_clinic` | Dialed clinic's `clinic_phone` only | Caller phone and all booking fields |
+| `resolve_clinic` | Dialed `clinic_phone`; add `caller_phone` only from provider caller ID metadata | Spoken phone numbers and booking fields |
 | `recommend_service`, no requested doctor | `clinic_id`, mapped `service_key`, current `reason_for_visit` | `doctor_id`, `doctor_name`, `clinic_service_id`, date/time, session/patient/search fields |
 | `recommend_service`, unresolved requested name | Same base plus `doctor_name` | `doctor_id`, `clinic_service_id` and unrelated fields |
 | `recommend_service`, uniquely identified doctor | Same base plus `doctor_id` | `doctor_name`, `clinic_service_id` and unrelated fields |
@@ -52,11 +52,11 @@ Required information must be collected/resolved first. `session_id` is included 
 | Any overview for all eligible doctors | Optionally add genuine non-empty same-service `exclude_doctor_ids` | Both doctor fields |
 | Exact-time recheck after overview | Date lookup base plus exact `time`; add chosen doctor ID only if specified, otherwise optional genuine exclusions | `mode`, range dates, `time_preference`, `after_time`, `before_time`, `doctor_name` |
 | `create_appointment` / `create_appointment_fast` | `clinic_id`, `patient_name`, `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`, caller's `is_followup`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
-| `get_appointment_status` | `clinic_id`, `phone` only | Session, appointment ID, doctor/service/date/time/search fields |
-| `get_patient_names` | `clinic_id`, `phone`, `service_key` only | Patient name, doctor fields, dates, session and booking fields |
-| `get_patient_doctor` | `clinic_id`, `phone`, `service_key`, selected `patient_name` only | Doctor fields, dates, session and booking fields |
-| `cancel_appointment` | `clinic_id`, `phone`, `appointment_id`; known `session_id` | Doctor/service/date/time/search fields, patient name, slot ID |
-| `reschedule_appointment` write | `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time`; known `session_id` | Doctor/service fields, `date`, `time`, both slot-ID fields and all search/overview fields |
+| `get_appointment_status` | `clinic_id`, provider caller `phone`, `session_id` | Appointment ID, doctor/service/date/time/search fields |
+| `get_patient_names` | `clinic_id`, provider caller `phone`, `service_key`, `session_id` | Patient name, doctor fields, dates and booking fields |
+| `get_patient_doctor` | `clinic_id`, provider caller `phone`, `service_key`, selected `patient_name`, `session_id` | Doctor fields, dates and booking fields |
+| `cancel_appointment` | `clinic_id`, `phone`, `appointment_id`, `session_id` | Doctor/service/date/time/search fields, patient name, slot ID |
+| `reschedule_appointment` write | `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time`, `session_id` | Doctor/service fields, `date`, `time`, both slot-ID fields and all search/overview fields |
 | `clinic_info`, services or location | `clinic_id`, relevant `topic` only | `doctor_id`, `day` and unrelated fields |
 | `clinic_info`, fee | `clinic_id`, `topic=fee`, resolved `doctor_id` | `day` and unrelated fields |
 | `clinic_info`, clinic timing | `clinic_id`, `topic=timing`; `day` only if requested | `doctor_id`; omit `day` for weekly summary |
@@ -77,7 +77,7 @@ Do not configure or send `time_preference` in this default flow. The endpoint ma
 
 ## 1. resolve_clinic
 
-GET `/clinic-by-phone`, input `clinic_phone`; runs at call start.
+GET `/clinic-by-phone` at call start. Send `clinic_phone` from the inbound line and `caller_phone` from the provider’s caller ID metadata. Map `caller_phone` directly from telephony. The agent must never fill it from spoken input. Caller ID is required for appointment status, patient history, cancellations and reschedules. General inquiries and new bookings remain available without caller ID. Offer staff assistance for restricted actions when caller ID is unavailable.
 
 | Response field path | Save into variable |
 | --- | --- |
@@ -86,6 +86,7 @@ GET `/clinic-by-phone`, input `clinic_phone`; runs at call start.
 | `clinicId` | `clinic_id` |
 | `clinicName` | `clinic_name` |
 | `sessionId` | `session_id` |
+| `callerPhoneVerified` | `caller_phone_verified` |
 | `currentDate` | `clinic_current_date` |
 | `timezone` | `clinic_timezone` |
 | `timing.hoursSummary` | `clinic_hours_summary` |
@@ -204,7 +205,7 @@ Call this only after the latest exact-time recheck returned the same `requestedT
 
 ## 5. get_appointment_status
 
-GET `/appointment-status`, inputs `clinic_id`, `phone`.
+GET `/appointment-status`. Send `clinic_id`, the provider’s caller ID as `phone`, and `session_id` from resolve_clinic. For `verified_call_required`, offer staff assistance.
 
 | Response field | Save into variable |
 | --- | --- |
@@ -225,18 +226,20 @@ Only use details when this call succeeded, `status_error` is empty and `status_f
 
 ## 6. cancel_appointment
 
-POST `/cancel-appointment`, after confirmation: only `clinic_id`, `phone`, `appointment_id` from status; include `session_id` when available. Omit doctor/service/date/time and search fields.
+POST `/cancel-appointment` after explicit confirmation. Send `clinic_id`, the provider’s caller ID as `phone`, the exact `appointment_id` UUID from status, and the `session_id` returned by resolve_clinic. The phone must match the verified call and the appointment.
 
 | Response field | Save into variable |
 | --- | --- |
 | `error` | `cancel_error` |
 | `cancelled` | `cancelled` |
+| `submitted` | `cancel_submitted` |
+| `actionRequestId` | `cancel_request_id` |
 
-Check error before the flag. Success clears the error; only `cancelled=true` confirms cancellation.
+Check `cancel_error` first. `cancelled=true` means the appointment was cancelled. `cancel_submitted=true` means the clinic must approve the request. For `verified_call_required`, offer staff assistance.
 
 ## 7. reschedule_appointment
 
-POST `/reschedule-appointment`, after confirmation: only `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time` in HH:mm; include `session_id` when available. Omit `date`, `time`, both slot IDs and doctor/service/search fields. Check availability separately for the existing appointment's doctor/service.
+POST `/reschedule-appointment`, after confirmation: only `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time` in HH:mm, and the `session_id` from resolve_clinic. The phone must match the verified call and the appointment. For `verified_call_required`, offer staff assistance. Omit `date`, `time`, both slot IDs and doctor/service/search fields. Check availability separately for the existing appointment's doctor/service.
 
 | Response field | Save into variable |
 | --- | --- |
@@ -244,7 +247,7 @@ POST `/reschedule-appointment`, after confirmation: only `clinic_id`, `phone`, `
 | `submitted` | `reschedule_submitted` |
 | `actionRequestId` | `reschedule_request_id` |
 
-No error plus submitted=true means a request awaiting clinic confirmation, not an already moved appointment.
+An empty error and `submitted=true` mean the clinic still needs to review the request. Retrying the same pending request in the same call returns its existing ID. For `reschedule_already_pending`, explain that a request is already awaiting review and offer staff assistance.
 
 ## 8. clinic_info
 
@@ -312,7 +315,7 @@ Use actual outcomes and timings, never invented values. Do not describe a pendin
 
 **Tool description:** Get the unique patient names recorded for this phone number and service in this clinic, using appointments dated strictly before today in the clinic's timezone. Returns names as one comma-separated text field.
 
-GET `/patient-names`. Required query parameters: `clinic_id`, `phone`, `service_key`. Omit all other fields. All of today's appointments and future appointments are excluded, even if today's appointment time has already passed. Previous appointments in any status are eligible. Indian local, `+91`, `0091`, and common spacing/punctuation formats match the same phone; unrelated international numbers do not match by their last ten digits. Repeated names are deduplicated ignoring case and extra spaces. Historical appointments with no patient ID are supported.
+GET `/patient-names`. Send `clinic_id`, the provider’s caller ID as `phone`, `service_key`, and `session_id` from resolve_clinic. For `verified_call_required`, offer staff assistance. All of today's appointments and future appointments are excluded, even if today's appointment time has already passed. Previous appointments in any status are eligible. Indian local, `+91`, `0091`, and common spacing/punctuation formats match the same phone; unrelated international numbers do not match by their last ten digits. Repeated names are deduplicated ignoring case and extra spaces. Historical appointments with no patient ID are supported.
 
 Example response (no `data` wrapper):
 
@@ -340,7 +343,7 @@ Require `success=true` and an empty error before using the result. When `found=t
 
 **Tool description:** Get the doctor recorded on the most recent past appointment for the selected patient, phone number, service key and clinic. Use this to look up that patient's previous doctor.
 
-GET `/patient-doctor`. Required query parameters: `clinic_id`, `phone`, `service_key`, `patient_name`. Omit all other fields. Patient name matches the full name, ignoring case and repeated spaces; it is not a partial-name search. The database chooses the latest appointment date/time strictly before today in the clinic's timezone, with creation time and appointment ID as deterministic tie-breakers. All of today's and future appointments are excluded. Doctor joins are restricted to the same clinic. The result comes from the patient's appointment record, not the order of the clinic's doctor list.
+GET `/patient-doctor`. Send `clinic_id`, the provider’s caller ID as `phone`, `service_key`, `patient_name`, and `session_id` from resolve_clinic. For `verified_call_required`, offer staff assistance. Patient name matches the full name, ignoring case and repeated spaces; it is not a partial-name search. The database chooses the latest appointment date/time strictly before today in the clinic's timezone, with creation time and appointment ID as deterministic tie-breakers. All of today's and future appointments are excluded. Doctor joins are restricted to the same clinic. The result comes from the patient's appointment record, not the order of the clinic's doctor list.
 
 Example response:
 
@@ -366,7 +369,7 @@ Example response:
 
 Use the returned doctor only when `success=true`, `found=true`, and `error=""`. No matching past appointment returns `success=true`, `found=false`, `error=""`, and blank patient/doctor fields. If the latest appointment's doctor record cannot be resolved, the response is `success=false`, `found=false`, `error="doctor_not_found"`, with blank patient/doctor fields. Other validation errors also clear all name/ID fields. On HTTP failure, ignore previous values and follow the tool's failure message. Doctor names are returned as saved; no prefix is stored or added by this lookup.
 
-These are read-only history lookups. A previous doctor may no longer be active or offer that service. Validate routing/current availability before making a new booking, preserve any explicit doctor preference from the caller, and keep the existing appointment-status flow for cancellation/rescheduling. Neither lookup changes appointments, patient records, or the default doctor-selection flow. No migration is required.
+These are read-only history lookups. A previous doctor may no longer be active or offer that service. Validate routing/current availability before making a new booking, preserve any explicit doctor preference from the caller, and keep the existing appointment-status flow for cancellation/rescheduling. These lookups use the existing caller-session binding migration `038_bind_integration_caller.sql`.
 
 ## Final validation
 

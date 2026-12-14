@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseConnection, Repositories } from '@vaidya/db';
+import type { ApiEnv } from '@vaidya/config';
 
 import { CallInboxService } from '../src/modules/call-inbox/call-inbox.service';
 
@@ -51,7 +52,10 @@ function call(
 }
 
 function makeService(calls: unknown[] = []) {
-  const service = new CallInboxService({ db: {} } as DatabaseConnection);
+  const service = new CallInboxService(
+    { db: {} } as DatabaseConnection,
+    { DEFAULT_RECORDING_RETENTION_DAYS: 10 } as ApiEnv,
+  );
   const callInbox = {
     listCalls: vi.fn().mockResolvedValue(calls),
     listVoiceAppointmentBookings: vi.fn(),
@@ -62,11 +66,31 @@ function makeService(calls: unknown[] = []) {
   } as unknown as Repositories['callInbox'];
   (service as unknown as { repos: Repositories }).repos = {
     callInbox,
-  } as Repositories;
+    clinics: { findClinicSettings: vi.fn().mockResolvedValue([{ recordingRetentionDays: 1 }]) },
+  } as unknown as Repositories;
   return { service, callInbox };
 }
 
 describe('CallInboxService', () => {
+  it('hides expired recording links and keys before scheduled cleanup while keeping summaries', async () => {
+    const recordingUrl = 'https://media.example.test/recording';
+    const activeKey = `recordings/${CLINIC_ID}/active/audio.mp3`;
+    const { service } = makeService([
+      { ...call('active', 'general_inquiry', 16), recordingUrl, recordingStorageKey: activeKey, recordingExpiresAt: new Date('2026-09-23T12:00:01Z') },
+      { ...call('expired', 'general_inquiry', 15), recordingUrl, recordingStorageKey: `recordings/${CLINIC_ID}/expired/audio.mp3`, recordingExpiresAt: new Date() },
+      { ...call('unscoped', 'general_inquiry', 14), recordingUrl, recordingStorageKey: 'recordings/unscoped-audio.mp3' },
+      { ...call('external', 'general_inquiry', 13), recordingUrl },
+      { ...call('legacy', 'general_inquiry', 11), recordingUrl, recordingStorageKey: `recordings/${CLINIC_ID}/legacy/audio.mp3` },
+    ]);
+    const result = await service.list({ clinicId: CLINIC_ID, limit: 100 });
+    expect(result.items).toMatchObject([
+      { id: 'active', recording_url: recordingUrl, recording_storage_key: activeKey },
+      { id: 'expired', summary: 'general_inquiry summary', recording_url: null, recording_storage_key: null },
+      { id: 'unscoped', recording_url: null, recording_storage_key: null },
+      { id: 'external', recording_url: recordingUrl, recording_storage_key: null },
+      { id: 'legacy', recording_url: null, recording_storage_key: null },
+    ]);
+  });
   it('reads only post-call records within the fixed 30-day window', async () => {
     const { service, callInbox } = makeService();
 

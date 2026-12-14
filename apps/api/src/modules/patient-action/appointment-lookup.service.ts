@@ -19,7 +19,7 @@ export class AppointmentLookupService {
 
   async listAppointmentCandidates(
     clinicId: string,
-    patientPhone: string | null | undefined,
+    patientPhone: string | string[] | null | undefined,
   ): Promise<AppointmentCandidate[]> {
     if (!patientPhone) {
       return [];

@@ -34,7 +34,7 @@ export function RescheduleCancelRequests({
   if (!isAdmin) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h3>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
         <p className="text-sm text-slate-500">Only admins can view reschedule/cancel requests.</p>
       </div>
     );
@@ -57,7 +57,7 @@ export function RescheduleCancelRequests({
   if (requests.length === 0 && latestActivities.length === 0) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h3>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
         <p className="text-sm text-slate-500">
           {dateLabel
             ? `No pending requests or recent changes for appointments on ${dateLabel}.`
@@ -69,18 +69,18 @@ export function RescheduleCancelRequests({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h3>
+      <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
       {requests.length > 0 ? (
         <section aria-labelledby="pending-appointment-requests-heading" className="mb-5">
-          <h4
+          <h3
             id="pending-appointment-requests-heading"
             className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-700"
           >
             Pending requests
-          </h4>
+          </h3>
           <div className="space-y-4">
             {Object.entries(groupedRequests).map(([doctorId, group]) => (
-              <div key={doctorId} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div key={doctorId} className="border-t border-slate-200 pt-4">
                 <h5 className="mb-3 text-sm font-bold text-slate-700">
                   {formatDoctorName(group.doctorName)}
                 </h5>
@@ -109,12 +109,12 @@ export function RescheduleCancelRequests({
       )}
 
       <section aria-labelledby="appointment-activity-heading">
-        <h4
+        <h3
           id="appointment-activity-heading"
           className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-700"
         >
           Recent changes
-        </h4>
+        </h3>
         {latestActivities.length === 0 ? (
           <p className="text-sm text-slate-500">
             {dateLabel
@@ -164,7 +164,7 @@ function ActivityCard({
     : '';
 
   return (
-    <li className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+    <li className="border-t border-slate-200 pt-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <EditablePatientName
@@ -288,7 +288,7 @@ function RequestCard({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="border-t border-slate-200 py-3 first:border-t-0">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="flex-1">
           <EditablePatientName

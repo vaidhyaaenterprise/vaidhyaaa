@@ -9,7 +9,7 @@ function dependency(target: object, name: string, value: unknown) {
 function createHarness(status = 'confirmed') {
   const tx = { transaction: true };
   const state = { active: false, committed: false, appointmentCount: 0 };
-  const appointment = { id: 'appointment-1', status };
+  const appointment = { id: 'appointment-1', clinicId: 'clinic-1', status };
   const slot = {
     id: 'slot-1',
     doctorId: 'doctor-1',

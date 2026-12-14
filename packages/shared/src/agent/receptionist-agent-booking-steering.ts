@@ -36,7 +36,15 @@ export function extractAgentBookingFieldPatch(input: {
   const doctor = extractActiveDoctorName(text);
   const date = extractActivePreferredDate(text, input.referenceDate);
   const timePreference = extractActiveTimePreference(text);
-  const patientName = extractActivePatientName(text);
+  const patientPhone =
+    text.match(/\b(?:phone|mobile|contact)\s*(?:number)?\s*(?:is\s+|:\s*)?(\+?\d{10,15})(?!\d)/i)?.[1] ??
+    text.match(/(?:^|,)\s*(\+?\d{10,15})\s*(?=,|$)/)?.[1] ??
+    null;
+  const firstField = patientPhone ? text.split(',')[0]?.trim() : undefined;
+  const patientName =
+    text.match(/\b(?:naan|i am|i'm|my name is)\s+([\p{L}][\p{L} .'’-]{1,49})(?=,|$)/iu)?.[1]?.trim() ??
+    (firstField ? extractActivePatientName(firstField) : null) ??
+    extractActivePatientName(text);
 
   if (reason && !input.collected.reason_for_visit) {
     patch.reason_for_visit = reason;
@@ -52,6 +60,9 @@ export function extractAgentBookingFieldPatch(input: {
   }
   if (patientName && !input.collected.patient_name) {
     patch.patient_name = patientName;
+  }
+  if (patientPhone && !input.collected.patient_phone) {
+    patch.patient_phone = patientPhone;
   }
 
   return patch;

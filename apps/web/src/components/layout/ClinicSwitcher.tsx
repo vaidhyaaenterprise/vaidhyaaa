@@ -47,12 +47,18 @@ export function ClinicSwitcher({ readOnly = false }: { readOnly?: boolean }) {
 
   return (
     <>
-      <div className="rounded-[18px] border border-white/10 bg-white/[0.06] p-3.5">
+      <div
+        className={
+          readOnly
+            ? 'border-t border-white/15 pt-3'
+            : 'rounded-[18px] border border-white/10 bg-white/[0.06] p-3.5'
+        }
+      >
         <div className="flex items-start justify-between gap-2">
           <p className="min-w-0 flex-1 text-sm font-bold text-white">{label}</p>
           <div className="flex shrink-0 items-center gap-1.5">
             {profile ? (
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-300">
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-brand-300">
                 #{profile.clinic_unique_number}
               </span>
             ) : null}
