@@ -27,7 +27,7 @@ Sarvam variables set by tool responses (used across later tools in the same call
 # Part 2 — API tool definitions
 
 Base URL placeholder: `{{BASE_URL}}` → replace with your real host.
-All tools: `POST`, header `Content-Type: application/json`.
+Use the GET or POST method shown for each tool. Send POST tool inputs as JSON.
 
 Add an auth header to every tool (see "Security" at the end).
 
@@ -39,14 +39,15 @@ Add an auth header to every tool (see "Security" at the end).
 
 **What does this tool do?**
 ```
-Identifies which clinic the patient has called, using the phone number they dialed. Returns the clinic's internal ID, name, address, city, and overall working hours. This runs automatically at the start of every call and must succeed before any other tool can be used, because every other tool requires the clinic ID it returns.
+Identifies the clinic using the dialed number. Map caller_phone to trusted provider caller ID metadata and save sessionId as session_id. Returns the clinic's internal ID, name, address, city, and overall working hours. This runs automatically at the start of every call and must succeed before any other tool can be used, because every other tool requires the clinic ID it returns.
 ```
 
 **cURL:**
 ```bash
-curl -X POST {{BASE_URL}}/v1/api/tools/clinic-by-phone \
+curl -G {{BASE_URL}}/v1/api/tools/clinic-by-phone \
   -H 'Content-Type: application/json' \
-  -d '{"clinic_phone": "{{sarvam_variables.called_number}}"}'
+  --data-urlencode 'clinic_phone={{sarvam_variables.called_number}}' \
+  --data-urlencode 'caller_phone={{provider_caller_number}}'
 ```
 
 **Send fields from the API response to the agent:**
@@ -59,6 +60,8 @@ Clinic identified: @clinicName (internal ID @clinicId), located at @location.add
 |---|---|
 | `clinicId` | `clinic_id` |
 | `clinicName` | `clinic_name` |
+| `sessionId` | `session_id` |
+| `callerPhoneVerified` | `caller_phone_verified` |
 | `timing.hoursSummary` | `clinic_hours_summary` |
 | `location.address` | `clinic_address` |
 
@@ -224,17 +227,15 @@ Status: @status. Appointment ID: @appointmentId. Doctor: @doctorName (@doctorId)
 
 **What does this tool do?**
 ```
-Looks up the patient's existing appointment using their phone number. Call this when the patient asks about, wants to check, cancel, or reschedule an appointment. Returns the appointment ID, status, doctor, patient name, reason for visit, and start time. The appointment ID it returns is required before any cancellation or reschedule.
+Looks up the patient's existing appointment for the provider’s caller number and the matching call session. Call this when the patient asks about, wants to check, cancel, or reschedule an appointment. Returns the appointment ID, status, doctor, patient name, reason for visit, and start time. The appointment ID it returns is required before any cancellation or reschedule.
 ```
 
 **cURL:**
 ```bash
-curl -X POST {{BASE_URL}}/v1/api/tools/appointment-status \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "clinic_id": "{{clinic_id}}",
-    "phone": "{{sarvam_variables.caller_number}}"
-  }'
+curl -G {{BASE_URL}}/v1/api/tools/appointment-status \
+  --data-urlencode 'clinic_id={{clinic_id}}' \
+  --data-urlencode 'phone={{provider_caller_number}}' \
+  --data-urlencode 'session_id={{session_id}}'
 ```
 
 **Send fields from the API response to the agent:**
@@ -254,7 +255,7 @@ Found: @found. Appointment ID: @appointmentId. Status: @status. Doctor: @doctorI
 
 **What does this tool do?**
 ```
-Cancels a confirmed appointment. Call this only after looking up the appointment with get_appointment_status and receiving an explicit yes from the patient confirming they want it cancelled. Requires the appointment ID from that lookup. Never tell the patient the appointment is cancelled unless this call returns cancelled true.
+Cancels an appointment if the clinic allows automatic cancellation. Otherwise it submits a request for clinic approval. Look up the appointment and get explicit confirmation before calling. Use the appointment ID from that lookup, the caller phone, and the verified session_id from resolve_clinic.
 ```
 
 **cURL:**
@@ -263,13 +264,15 @@ curl -X POST {{BASE_URL}}/v1/api/tools/cancel-appointment \
   -H 'Content-Type: application/json' \
   -d '{
     "clinic_id": "{{clinic_id}}",
-    "appointment_id": "{{appointment_id}}"
+    "appointment_id": "{{appointment_id}}",
+    "phone": "{{provider_caller_number}}",
+    "session_id": "{{session_id}}"
   }'
 ```
 
 **Send fields from the API response to the agent:**
 ```
-Cancelled: @cancelled. Appointment ID: @appointmentId. Status: @status. Error if any: @error.
+Cancelled: @cancelled. Submitted for clinic approval: @submitted. Appointment ID: @appointmentId. Request ID: @actionRequestId. Error if any: @error.
 ```
 
 **Error handling:**
@@ -284,7 +287,7 @@ Cancelled: @cancelled. Appointment ID: @appointmentId. Status: @status. Error if
 
 **What does this tool do?**
 ```
-Requests a reschedule of an existing appointment. Call this only after looking up the appointment with get_appointment_status, fetching date-only availability windows and frequency for the same doctor/service, rechecking the patient's chosen exact time until requestedTimeAvailable is true, and getting explicit confirmation. Pass the appointment ID, new_date and new_time as that exact 24-hour HH:mm requestedTime. A submitted true response means the request was accepted for processing, not that the appointment has already moved.
+Requests a reschedule of an existing appointment. Call this only after looking up the appointment with get_appointment_status, fetching date-only availability windows and frequency for the same doctor/service, rechecking the patient's chosen exact time until requestedTimeAvailable is true, and getting explicit confirmation. Pass the appointment ID, caller phone, the verified session_id, new_date, and new_time in 24-hour HH:mm. A submitted true response means the request was accepted for processing, not that the appointment has already moved.
 ```
 
 **cURL:**
@@ -294,6 +297,8 @@ curl -X POST {{BASE_URL}}/v1/api/tools/reschedule-appointment \
   -d '{
     "clinic_id": "{{clinic_id}}",
     "appointment_id": "{{appointment_id}}",
+    "phone": "{{provider_caller_number}}",
+    "session_id": "{{session_id}}",
     "new_time": "{{selected_time}}",
     "new_date": "{{new_date}}"
   }'
@@ -527,23 +532,23 @@ Never state an appointment is booked unless this tool returned `confirmed`.
 
 ## Status flow
 
-1. Call `get_appointment_status` with the caller's number.
+1. Call `get_appointment_status` with `clinic_id`, the provider’s caller number as `phone`, and the saved `session_id`. For `verified_call_required`, offer staff assistance.
 2. `found: true` → state the status in plain words with doctor, date, and time. "Your appointment with Dr. Murugan on Friday the thirty-first at ten in the morning is confirmed."
-3. `found: false` → tell them no appointment was found on this number. Offer to book one, or to check a different number.
-4. If the caller says they have more than one appointment, ask which date and time they mean, and confirm the details of the one that matches.
+3. `found: false` → tell them no appointment was found on this number. Offer to book an appointment or ask clinic staff to assist.
+4. If the caller means a different appointment, offer staff assistance.
 
 ---
 
 ## Cancel flow
 
-1. Call `get_appointment_status` with the caller's number.
+1. Call `get_appointment_status` with `clinic_id`, the provider’s caller number as `phone`, and the saved `session_id`. For `verified_call_required`, offer staff assistance.
 2. `found: false` → tell them there is nothing to cancel on this number, and close politely.
 3. `found: true` → read the appointment back and ask for explicit confirmation: "That's with Dr. Murugan on Friday the thirty-first at ten in the morning. Shall I cancel it?"
 4. Only on an explicit yes, call `cancel_appointment`.
-5. `cancelled: true` → confirm it is cancelled, and offer to book a new appointment.
+5. `cancelled: true` → confirm cancellation. `submitted: true` → say the clinic will review the request. For `verified_call_required`, offer staff assistance.
 6. `appointment_not_active` → tell them it is already in that state; do not attempt again.
 7. Any other error → apologise, do not claim it was cancelled, call `request_callback`.
-8. If the caller has more than one appointment, ask which date and time before cancelling anything.
+8. If the caller means a different appointment, offer staff assistance.
 
 Never claim an appointment is cancelled without `cancelled: true`.
 
@@ -551,7 +556,7 @@ Never claim an appointment is cancelled without `cancelled: true`.
 
 ## Reschedule flow
 
-1. Call `get_appointment_status` with the caller's number.
+1. Call `get_appointment_status` with `clinic_id`, the provider’s caller number as `phone`, and the saved `session_id`. For `verified_call_required`, offer staff assistance.
 2. `found: false` → tell them no appointment was found; offer to book instead.
 3. `found: true` → read back the current appointment and confirm it is the one they want to move.
 4. Ask for the new date. Resolve the date and read it back.

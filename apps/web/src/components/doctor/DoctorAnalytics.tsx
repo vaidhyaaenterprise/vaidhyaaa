@@ -269,19 +269,19 @@ export function AnalyticsDashboard({
           <table className="w-full border-collapse">
             <thead>
               <tr>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Month
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Confirmed Appointments
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Newly Confirmed
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Follow-up Appointments
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Avg Confirmed / Day
                 </th>
               </tr>
@@ -293,12 +293,12 @@ export function AnalyticsDashboard({
                     <td className="px-3 py-3 text-sm font-bold text-slate-900">{row.label}</td>
                     <td className="px-3 py-3 text-sm text-slate-700">{row.total}</td>
                     <td className="px-3 py-3">
-                      <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-[10px] py-0.5 text-[11px] font-extrabold text-blue-700">
+                      <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-[10px] py-0.5 text-xs font-extrabold text-blue-700">
                         {row.new_patients}
                       </span>
                     </td>
                     <td className="px-3 py-3">
-                      <span className="inline-block rounded-full border border-green-200 bg-green-50 px-[10px] py-0.5 text-[11px] font-extrabold text-green-700">
+                      <span className="inline-block rounded-full border border-green-200 bg-green-50 px-[10px] py-0.5 text-xs font-extrabold text-green-700">
                         {row.follow_ups}
                       </span>
                     </td>
@@ -352,7 +352,6 @@ function TrendCard({
   const hasData = data.some((point) => visibleSeries.some((item) => point[item.key] > 0));
   const statusSlug = statusLabel.toLowerCase();
   const totalColor = series[0]?.color ?? TREND_COLORS.confirmed;
-  const accentColor = visibleSeries[0]?.color ?? totalColor;
 
   function toggleSeries(key: TrendValueKey) {
     setVisibleSeriesKeys((current) => {
@@ -368,16 +367,15 @@ function TrendCard({
   return (
     <section
       data-testid={`${statusSlug}-trend-card`}
-      className="rounded-[22px] border border-t-4 border-slate-200 bg-white p-5 shadow-sm"
-      style={{ borderTopColor: totalColor }}
+      className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm"
     >
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-extrabold text-slate-900">{title}</h2>
             <span
-              className="rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide"
-              style={{ color: accentColor, backgroundColor: `${accentColor}14` }}
+              className="rounded-full px-2.5 py-1 text-xs font-black uppercase tracking-wide"
+              style={{ color: totalColor, backgroundColor: `${totalColor}14` }}
             >
               {statusLabel === 'Confirmed' ? 'Confirmed total' : 'Visited only'}
             </span>
@@ -427,7 +425,7 @@ function TrendCard({
         aria-label={`${statusLabel} trend series`}
         className="mt-3 flex flex-wrap items-center justify-center gap-2"
       >
-        <span className="mr-1 text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+        <span className="mr-1 text-xs font-extrabold uppercase tracking-wide text-slate-600">
           Display
         </span>
         {series.map((item) => {
@@ -444,7 +442,7 @@ function TrendCard({
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors disabled:cursor-not-allowed ${
                 selected
                   ? 'border-slate-300 bg-white text-slate-700 shadow-sm'
-                  : 'border-slate-200 bg-slate-50 text-slate-400 hover:bg-white hover:text-slate-600'
+                  : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-white hover:text-slate-700'
               }`}
             >
               <span
@@ -562,7 +560,7 @@ function CountChartFrame({
       }`}
     >
       <div className="relative" aria-label="Count axis">
-        <span className="absolute -top-5 right-0 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">
+        <span className="absolute -top-5 right-0 text-xs font-extrabold uppercase tracking-wide text-slate-600">
           Count
         </span>
         {scale.ticks.map((tick) => {
@@ -572,7 +570,7 @@ function CountChartFrame({
             <span
               key={tick}
               data-axis-value={tick}
-              className="absolute right-0 text-[11px] tabular-nums text-slate-500"
+              className="absolute right-0 text-xs tabular-nums text-slate-500"
               style={{
                 top: `${100 - (tick / scale.max) * 100}%`,
                 transform: isMinimum
@@ -603,7 +601,7 @@ function CountChartFrame({
           <span
             key={`${label}-${index}`}
             title={label}
-            className="min-w-0 flex-1 truncate text-center text-[11px] text-slate-500"
+            className="min-w-0 flex-1 truncate text-center text-xs text-slate-500"
           >
             {label}
           </span>
@@ -933,13 +931,15 @@ function AgeDistribution({ data }: { data: Array<{ label: string; count: number 
             >
               <span className="pointer-events-none absolute inset-y-0 left-1/2 border-l-2 border-brand-700 opacity-0 group-focus-visible:opacity-40" />
               <span
-                className="pointer-events-none relative w-full max-w-[34px] rounded-t-[5px] bg-brand-700"
+                className="pointer-events-none relative w-full max-w-[34px]"
                 style={{
                   height: count > 0 ? `${Math.max(3, (count / scale.max) * 100)}%` : '2px',
-                  opacity: count > 0 ? 1 : 0.35,
                 }}
                 title={`${label}: ${count}`}
               >
+                <span
+                  className={`absolute inset-0 rounded-t-[5px] bg-brand-700 ${count === 0 ? 'opacity-[0.35]' : ''}`}
+                />
                 <span className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 text-xs font-extrabold tabular-nums text-slate-700">
                   {count}
                 </span>

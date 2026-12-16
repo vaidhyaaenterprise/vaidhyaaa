@@ -167,9 +167,9 @@ export function NotificationSettings({ children }: { children?: ReactNode }) {
       className="notification-settings rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
       aria-labelledby="notification-policy-heading"
     >
-      <h3 id="notification-policy-heading" className="text-lg font-bold text-slate-900">
+      <h2 id="notification-policy-heading" className="text-lg font-bold text-slate-900">
         Appointment WhatsApp notifications
-      </h3>
+      </h2>
       <p className="mt-2 text-sm text-slate-500">
         Choose which appointment updates are sent to clinic administrators and doctors. Changes
         apply to every active user in that role.
@@ -181,7 +181,7 @@ export function NotificationSettings({ children }: { children?: ReactNode }) {
         </p>
       ) : null}
       {draft ? (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+        <div className="mt-4 overflow-x-auto border-y border-slate-200">
           <table className="notification-table w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">

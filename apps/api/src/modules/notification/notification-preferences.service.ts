@@ -37,21 +37,21 @@ export class NotificationPreferencesService {
     ) {
       throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
     }
-    return user;
+    return { user, membership };
   }
 
   async get(clinicId: string, auth: AuthContext) {
-    const user = await this.assertMember(clinicId, auth);
+    const { user, membership } = await this.assertMember(clinicId, auth);
     const preferences = await this.repos.whatsappNotifications.getUserPreferences(
       clinicId,
       auth.userId,
     );
     if (!preferences) throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
-    return { major_updates_opt_in: false, whatsapp_phone: user.phone };
+    return this.contactPreferences(user, membership);
   }
 
   async update(clinicId: string, auth: AuthContext, optIn: boolean) {
-    const user = await this.assertMember(clinicId, auth);
+    const { user, membership } = await this.assertMember(clinicId, auth);
     if (optIn) {
       throw new AppError('VALIDATION_ERROR', 'WhatsApp app updates are currently disabled.');
     }
@@ -61,7 +61,21 @@ export class NotificationPreferencesService {
       optIn,
     );
     if (!preferences) throw new AppError('FORBIDDEN', 'An active clinic membership is required.');
-    return { major_updates_opt_in: false, whatsapp_phone: user.phone };
+    return this.contactPreferences(user, membership);
+  }
+
+  private contactPreferences(
+    user: { phone: string | null; phoneVerifiedAt: Date | null },
+    membership: { role: string; notificationPhone: string | null; notificationPhoneVerifiedAt: Date | null },
+  ) {
+    const doctor = membership.role === 'doctor';
+    return {
+      major_updates_opt_in: false,
+      whatsapp_phone: doctor ? (membership.notificationPhone ?? user.phone) : user.phone,
+      whatsapp_phone_verified: doctor
+        ? Boolean(membership.notificationPhone?.trim() && membership.notificationPhoneVerifiedAt)
+        : Boolean(user.phone?.trim() && user.phoneVerifiedAt),
+    };
   }
 
   private async assertAppointmentPolicyAdmin(clinicId: string, auth: AuthContext) {

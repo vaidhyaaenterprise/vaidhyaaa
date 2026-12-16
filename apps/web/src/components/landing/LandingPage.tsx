@@ -74,7 +74,7 @@ export function LandingPage() {
           </p>
           <div className={`${styles.actions} ${styles.heroActions}`}>
             <a href="#voice-agent-demo" className={styles.primary}>
-              See Vaidhyaa in action <span aria-hidden="true">▷</span>
+              See Vaidhyaa in action <span aria-hidden="true">↓</span>
             </a>
             <Link href={registerHref} className={styles.secondary}>
               Register your clinic

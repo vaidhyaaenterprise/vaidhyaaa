@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, gt, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, getTableColumns, gt, inArray, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -104,7 +104,7 @@ function mapAnalyticsPoint(row: AnalyticsPeriodRow): DoctorAnalyticsPoint {
 export class AppointmentLifecycleRepository {
   constructor(private readonly db: Database) {}
 
-  async markPastConfirmedNoShows(clinicId?: string): Promise<number> {
+  async markPastConfirmedNoShows(clinicId?: string, doctorId?: string): Promise<number> {
     // Appointment timestamps are clinic-local wall clocks, not UTC instants.
     // Only dates before clinic-today qualify; an elapsed slot today stays confirmed.
     // One statement makes the status change, audit event and stale request closure
@@ -132,6 +132,7 @@ export class AppointmentLifecycleRepository {
               )
           )
           ${clinicId ? sql`AND a.clinic_id = ${clinicId}` : sql``}
+          ${doctorId ? sql`AND a.doctor_id = ${doctorId}` : sql``}
         RETURNING a.id, a.clinic_id
       ), recorded AS (
         INSERT INTO appointment_events (
@@ -155,14 +156,19 @@ export class AppointmentLifecycleRepository {
     return rows[0]?.updated_count ?? 0;
   }
 
-  listUpcomingAppointmentsByPhone(clinicId: string, patientPhone: string) {
+  listUpcomingAppointmentsByPhone(clinicId: string, patientPhone: string | string[]) {
     return this.db
       .select()
       .from(appointmentRequests)
       .where(
         and(
           eq(appointmentRequests.clinicId, clinicId),
-          eq(appointmentRequests.patientPhone, patientPhone),
+          typeof patientPhone === 'string'
+            ? eq(appointmentRequests.patientPhone, patientPhone)
+            : inArray(
+                sql`regexp_replace(${appointmentRequests.patientPhone}, '[^0-9]', '', 'g')`,
+                patientPhone,
+              ),
           inArray(appointmentRequests.status, [...ACTIVE_APPOINTMENT_STATUSES]),
           gt(appointmentRequests.appointmentStart, clinicLocalNow(clinicId)),
         ),
@@ -248,20 +254,22 @@ export class AppointmentLifecycleRepository {
 
   findPendingActionRequest(input: {
     clinicId: string;
-    sessionId: string;
-    appointmentId: string;
     requestType: 'cancel' | 'reschedule';
-  }) {
+  } & ({ appointmentId: string; sessionId?: string } | { appointmentId?: never; sessionId: string })) {
     return this.db
       .select()
       .from(appointmentActionRequests)
       .where(
         and(
           eq(appointmentActionRequests.clinicId, input.clinicId),
-          eq(appointmentActionRequests.appointmentId, input.appointmentId),
+          input.appointmentId
+            ? eq(appointmentActionRequests.appointmentId, input.appointmentId)
+            : undefined,
           eq(appointmentActionRequests.requestType, input.requestType),
           eq(appointmentActionRequests.status, 'pending'),
-          eq(appointmentActionRequests.sourceSessionId, input.sessionId),
+          input.sessionId
+            ? eq(appointmentActionRequests.sourceSessionId, input.sessionId)
+            : undefined,
         ),
       )
       .limit(1);
@@ -1129,7 +1137,30 @@ export class AppointmentLifecycleRepository {
       .limit(100);
   }
 
-  listPendingActionRequests(clinicId: string) {
+  listPendingActionRequests(clinicId: string, includeMissedReschedules = false) {
+    // No-show reconciliation rejects pending requests in the same statement
+    // that records the no-show event. Both timestamps use that transaction's now().
+    const autoClosedReschedule = includeMissedReschedules
+      ? and(
+          eq(appointmentActionRequests.requestType, 'reschedule'),
+          eq(appointmentActionRequests.status, 'rejected'),
+          sql`coalesce(${appointmentSlots.startTime}::date, ${appointmentActionRequests.requestedNewDate}) >= ${clinicActivityRetentionStartDate(clinicId)}`,
+          exists(
+            this.db
+              .select({ id: appointmentEvents.id })
+              .from(appointmentEvents)
+              .where(
+                and(
+                  eq(appointmentEvents.clinicId, appointmentActionRequests.clinicId),
+                  eq(appointmentEvents.appointmentRequestId, appointmentActionRequests.appointmentId),
+                  eq(appointmentEvents.actorType, 'system'),
+                  eq(appointmentEvents.eventType, 'appointment.no_show'),
+                  eq(appointmentEvents.createdAt, appointmentActionRequests.updatedAt),
+                ),
+              ),
+          ),
+        )
+      : undefined;
     return this.db
       .select({
         ...getTableColumns(appointmentActionRequests),
@@ -1150,7 +1181,7 @@ export class AppointmentLifecycleRepository {
       .where(
         and(
           eq(appointmentActionRequests.clinicId, clinicId),
-          eq(appointmentActionRequests.status, 'pending'),
+          or(eq(appointmentActionRequests.status, 'pending'), autoClosedReschedule),
         ),
       )
       .orderBy(desc(appointmentActionRequests.createdAt));
@@ -1173,14 +1204,16 @@ export class AppointmentLifecycleRepository {
     clinicId: string,
     actionRequestId: string,
     values: Partial<typeof appointmentActionRequests.$inferInsert>,
+    options: { db?: Database; pendingOnly?: boolean } = {},
   ) {
-    return this.db
+    return (options.db ?? this.db)
       .update(appointmentActionRequests)
       .set({ ...values, updatedAt: new Date() })
       .where(
         and(
           eq(appointmentActionRequests.clinicId, clinicId),
           eq(appointmentActionRequests.id, actionRequestId),
+          options.pendingOnly ? eq(appointmentActionRequests.status, 'pending') : undefined,
         ),
       )
       .returning();

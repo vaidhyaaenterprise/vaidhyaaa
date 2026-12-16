@@ -32,6 +32,7 @@ export class ClinicalSetupRepository {
       name?: string;
       age?: number;
       date?: string;
+      doctorId?: string;
       limit: number;
     },
   ) {
@@ -61,10 +62,8 @@ export class ClinicalSetupRepository {
       )`);
     }
 
-    if (input.date) {
-      // Stored appointment times are clinic-local wall clocks. Use the entire
-      // selected calendar day, independent of server/browser timezone or status.
-      filters.push(sql`EXISTS (
+    if (input.date || input.doctorId) {
+      const appointmentMatch = sql`EXISTS (
         SELECT 1 FROM appointment_requests AS history_appointment
         WHERE history_appointment.clinic_id = ${patients.clinicId}
           AND (
@@ -76,9 +75,26 @@ export class ClinicalSetupRepository {
                 AND history_visit.appointment_request_id = history_appointment.id
             )
           )
-          AND history_appointment.appointment_start >= ${input.date}::date
-          AND history_appointment.appointment_start < ${input.date}::date + interval '1 day'
-      )`);
+          ${input.doctorId ? sql`AND history_appointment.doctor_id = ${input.doctorId}` : sql``}
+          ${
+            input.date
+              ? sql`AND history_appointment.appointment_start >= ${input.date}::date
+            AND history_appointment.appointment_start < ${input.date}::date + interval '1 day'`
+              : sql``
+          }
+      )`;
+      // The date filter is for appointments. A visit without an appointment can
+      // establish a doctor's access for the name, age and phone searches.
+      filters.push(
+        input.date
+          ? appointmentMatch
+          : sql`(${appointmentMatch} OR EXISTS (
+        SELECT 1 FROM patient_visits AS history_visit
+        WHERE history_visit.clinic_id = ${patients.clinicId}
+          AND history_visit.patient_id = ${patients.id}
+          AND history_visit.doctor_id = ${input.doctorId}
+      ))`,
+      );
     }
 
     const query = this.db
@@ -104,7 +120,7 @@ export class ClinicalSetupRepository {
     return input.date ? query : query.limit(input.limit);
   }
 
-  listVisitsForPatientHistory(clinicId: string, patientIds: string[]) {
+  listVisitsForPatientHistory(clinicId: string, patientIds: string[], doctorId?: string) {
     if (patientIds.length === 0) {
       return Promise.resolve([]);
     }
@@ -145,12 +161,16 @@ export class ClinicalSetupRepository {
         ),
       )
       .where(
-        and(eq(patientVisits.clinicId, clinicId), inArray(patientVisits.patientId, patientIds)),
+        and(
+          eq(patientVisits.clinicId, clinicId),
+          inArray(patientVisits.patientId, patientIds),
+          doctorId ? eq(patientVisits.doctorId, doctorId) : undefined,
+        ),
       )
       .orderBy(desc(patientVisits.visitedAt));
   }
 
-  listAppointmentsForPatientHistory(clinicId: string, patientIds: string[]) {
+  listAppointmentsForPatientHistory(clinicId: string, patientIds: string[], doctorId?: string) {
     if (patientIds.length === 0) {
       return Promise.resolve([]);
     }
@@ -187,6 +207,7 @@ export class ClinicalSetupRepository {
         and(
           eq(appointmentRequests.clinicId, clinicId),
           inArray(appointmentRequests.patientId, patientIds),
+          doctorId ? eq(appointmentRequests.doctorId, doctorId) : undefined,
         ),
       )
       .orderBy(desc(appointmentRequests.appointmentStart));

@@ -141,23 +141,8 @@ vi.mock('@/components/pages/appointments/VisitedPatients', () => ({
   ),
 }));
 
-vi.mock('@/components/pages/appointments/MissedAppointments', () => ({
-  MissedAppointments: ({
-    appointments,
-    kind,
-  }: {
-    appointments: Array<{ id: string; patientName: string }>;
-    kind?: 'missed_action' | 'no_show';
-  }) => (
-    <section aria-label={kind === 'no_show' ? 'No show' : 'Missed actions'}>
-      {appointments.map((appointment) => (
-        <p key={appointment.id}>{appointment.patientName}</p>
-      ))}
-    </section>
-  ),
-}));
-
-vi.mock('@/components/pages/appointments/RescheduleCancelRequests', () => ({
+vi.mock('@/components/pages/appointments/RescheduleCancelRequests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/pages/appointments/RescheduleCancelRequests')>()),
   RescheduleCancelRequests: ({
     activities,
     requests,
@@ -453,9 +438,9 @@ describe('AppointmentsPageContent', () => {
     },
   );
 
-  it('keeps a pending reschedule out of missed actions when the original date has passed', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-08T08:00:00Z'));
+  it('moves a reschedule to missed actions when its requested slot starts in clinic time', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-08T04:59:00Z'));
     mockedFetchAppointments.mockResolvedValue([
       appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'pending_confirmation'),
       appointmentRow('other-booking', 'Other patient', '2026-12-07', 'pending_confirmation'),
@@ -465,8 +450,56 @@ describe('AppointmentsPageContent', () => {
     const requests = await screen.findByRole('region', { name: 'Appointment requests' });
     expect(within(requests).getByText('Latha')).toBeInTheDocument();
     const missed = screen.getByRole('region', { name: 'Missed actions' });
+    expect(
+      within(missed).getByText(
+        'Missed actions stay here for 3 days after the appointment date, or after the requested date for reschedules.',
+      ),
+    ).toBeInTheDocument();
     expect(within(missed).queryByText('Latha')).not.toBeInTheDocument();
     expect(within(missed).getByText('Other patient')).toBeInTheDocument();
+
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(within(requests).queryByText('Latha')).not.toBeInTheDocument();
+    expect(within(missed).getByText('Latha')).toBeInTheDocument();
+    expect(within(missed).getByText('10:30 AM')).toBeInTheDocument();
+    expect(within(missed).getByText('Missed reschedule')).toBeInTheDocument();
+    expect(within(missed).queryByRole('button', { name: 'Approve requested slot' })).toBeNull();
+    expect(within(missed).getByRole('button', { name: 'Reject request' })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
+      target: { value: '2026-12-07' },
+    });
+    expect(
+      within(missed).getByText('Unconfirmed appointments and missed reschedules for 07/12/2026.'),
+    ).toBeInTheDocument();
+    expect(within(missed).queryByText('Latha')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
+      target: { value: '2026-12-08' },
+    });
+    fireEvent.click(within(missed).getByRole('button', { name: 'Choose another slot' }));
+    expect(within(missed).getByLabelText('New date')).toHaveValue('');
+    expect(within(missed).getByRole('button', { name: 'Save reschedule' })).toBeDisabled();
+  });
+
+  it('shows reschedules closed by no-show reconciliation through the third day after the requested slot', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-11T18:29:00Z'));
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('reschedule-booking', 'Latha', '2026-12-07', 'no_show'),
+    ]);
+    mockedFetchAppointmentActionRequests.mockResolvedValue([
+      { ...pendingReschedule, status: 'rejected' },
+    ]);
+    render(<AppointmentsPageContent />);
+    const missed = await screen.findByRole('region', { name: 'Missed actions' });
+    expect(within(missed).getByText('Latha')).toBeInTheDocument();
+    expect(within(missed).queryByRole('button', { name: 'Choose another slot' })).toBeNull();
+    expect(within(missed).queryByRole('button', { name: 'Reject request' })).toBeNull();
+    const noShows = within(screen.getByRole('region', { name: 'No show' }));
+    expect(noShows.queryByText('Latha')).not.toBeInTheDocument();
+
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(within(missed).queryByText('Latha')).not.toBeInTheDocument();
   });
 
   it('refreshes bookings and requests on focus after Sarvam submits a reschedule', async () => {
@@ -591,24 +624,50 @@ describe('AppointmentsPageContent', () => {
     expect(within(confirmedSection).queryByText('End of day patient')).not.toBeInTheDocument();
   });
 
-  it('filters no-show appointments by the selected appointment date', async () => {
-    const today = getClinicDate(new Date(), 'Asia/Kolkata');
-    const yesterday = shiftDate(today, -1);
+  it('limits visits and no-shows to three clinic days after the appointment, even with a date filter', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-16T18:29:00Z')); // 23:59 in the clinic.
     mockedFetchAppointments.mockResolvedValue([
-      appointmentRow('no-show-1', 'Yesterday no show', yesterday, 'no_show'),
-      appointmentRow('no-show-2', 'Older no show', shiftDate(today, -2), 'no_show'),
-      appointmentRow('confirmed-today', 'Confirmed today', today, 'confirmed'),
+      appointmentRow('no-show-recent', 'Yesterday no show', '2026-12-15', 'no_show'),
+      appointmentRow('no-show-boundary', 'Third day no show', '2026-12-13', 'no_show'),
+      appointmentRow('no-show-expired', 'Expired no show', '2026-12-12', 'no_show'),
+      appointmentRow('visited-today', 'Visit today', '2026-12-16', 'visited'),
+      appointmentRow('visited-boundary', 'Third day visit', '2026-12-13', 'visited'),
+      appointmentRow('visited-expired', 'Expired visit', '2026-12-12', 'visited'),
     ]);
-    const { container } = render(<AppointmentsPageContent />);
+    render(<AppointmentsPageContent />);
     await screen.findByText('Yesterday no show');
-    const noShows = screen.getByRole('region', { name: 'No show' });
-    expect(within(noShows).getByText('Older no show')).toBeInTheDocument();
-    expect(within(noShows).queryByText('Confirmed today')).not.toBeInTheDocument();
-    fireEvent.change(container.querySelector('input[type="date"]')!, {
-      target: { value: yesterday },
-    });
-    expect(within(noShows).getByText('Yesterday no show')).toBeInTheDocument();
-    expect(within(noShows).queryByText('Older no show')).not.toBeInTheDocument();
+    const noShows = within(screen.getByRole('region', { name: 'No show' }));
+    const visited = within(screen.getByRole('region', { name: 'Visited appointments' }));
+    const dateFilter = screen.getByLabelText('Filter appointments by date');
+    expect(noShows.getByText('Third day no show')).toBeInTheDocument();
+    expect(noShows.queryByText('Expired no show')).not.toBeInTheDocument();
+    expect(visited.getByText('Visit today')).toBeInTheDocument();
+    expect(visited.getByText('Third day visit')).toBeInTheDocument();
+    expect(visited.queryByText('Expired visit')).not.toBeInTheDocument();
+
+    fireEvent.change(dateFilter, { target: { value: '2026-12-13' } });
+    expect(noShows.getByText('Third day no show')).toBeInTheDocument();
+    expect(noShows.queryByText('Yesterday no show')).not.toBeInTheDocument();
+    expect(visited.getByText('Third day visit')).toBeInTheDocument();
+    expect(visited.queryByText('Visit today')).not.toBeInTheDocument();
+
+    fireEvent.change(dateFilter, { target: { value: '2026-12-12' } });
+    expect(noShows.getByText('No no-show appointments for 12/12/2026.')).toBeInTheDocument();
+    expect(noShows.queryByText('Expired no show')).not.toBeInTheDocument();
+    expect(visited.queryByText('Expired visit')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All dates' }));
+    expect(
+      noShows.getByText('No-shows stay in this list for 3 days after the appointment date.'),
+    ).toBeInTheDocument();
+    expect(noShows.getByText('Third day no show')).toBeInTheDocument();
+    expect(visited.getByText('Third day visit')).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(noShows.queryByText('Third day no show')).not.toBeInTheDocument();
+    expect(visited.queryByText('Third day visit')).not.toBeInTheDocument();
+    expect(noShows.getByText('Yesterday no show')).toBeInTheDocument();
+    expect(visited.getByText('Visit today')).toBeInTheDocument();
   });
 
   it('persists a patient name and reloads every appointment-related block', async () => {
@@ -827,8 +886,8 @@ describe('AppointmentsPageContent', () => {
 
     render(<AppointmentsPageContent />);
 
-    const todayCard = (await screen.findByText('Today action patient')).closest('.rounded-2xl');
-    const futureCard = screen.getByText('Future action patient').closest('.rounded-2xl');
+    const todayCard = (await screen.findByText('Today action patient')).closest('article');
+    const futureCard = screen.getByText('Future action patient').closest('article');
     expect(todayCard).not.toBeNull();
     expect(futureCard).not.toBeNull();
 

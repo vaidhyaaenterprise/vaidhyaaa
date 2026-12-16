@@ -1,4 +1,4 @@
-import { apiPost } from '@/lib/api/client';
+import { apiPost, apiRequest } from '@/lib/api/client';
 import type { MeResponse } from '@/lib/api/types';
 import type { ClinicRole } from '@vaidya/shared';
 
@@ -22,6 +22,10 @@ export async function loginWithUsernamePassword(
     { username, password, role },
     { retryTransient: true },
   );
+}
+
+export function revokePortalSession(signal: AbortSignal) {
+  return apiRequest<{ ok: true }>('/v1/auth/logout', { method: 'POST', signal });
 }
 
 export type RegisterClinicAdminPayload = {

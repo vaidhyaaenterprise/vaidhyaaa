@@ -3,13 +3,58 @@ import { and, asc, desc, eq, exists, gt, isNull, lt, or, sql } from 'drizzle-orm
 import type { ClinicRole } from '@vaidya/shared';
 
 import type { Database } from '../client';
-import { clinicUsers, doctors, otpChallenges, users } from '../schema';
+import { clinics, clinicUsers, doctors, otpChallenges, users } from '../schema';
 
 export class AuthRepository {
   constructor(private readonly db: Database) {}
 
-  findUserById(userId: string) {
-    return this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+  findUserById(userId: string, tokenHash?: string) {
+    return this.db
+      .select()
+      .from(users)
+      .where(
+        and(
+          eq(users.id, userId),
+          tokenHash
+            ? sql`NOT EXISTS (
+          SELECT 1 FROM auth_revoked_sessions WHERE token_hash = ${tokenHash}
+            AND expires_at > now()
+        )`
+            : undefined,
+        ),
+      )
+      .limit(1);
+  }
+
+  async revokeSession(tokenHash: string, expiresAt: Date, db: Database = this.db): Promise<boolean> {
+    const inserted = await db.execute<{ token_hash: string }>(sql`
+      WITH expired AS (DELETE FROM auth_revoked_sessions WHERE expires_at <= now())
+      INSERT INTO auth_revoked_sessions (token_hash, expires_at)
+      SELECT ${tokenHash}, ${expiresAt.toISOString()}::timestamptz
+      WHERE ${expiresAt.toISOString()}::timestamptz > now()
+      ON CONFLICT (token_hash) DO NOTHING
+      RETURNING token_hash
+    `);
+    return inserted.length === 1;
+  }
+
+  async takePasswordAttempt(userId: string): Promise<boolean> {
+    const rows = await this.db.execute<{ user_id: string }>(sql`
+      INSERT INTO auth_login_limits (user_id, attempts, expires_at)
+      VALUES (${userId}, 1, now() + interval '10 minutes')
+      ON CONFLICT (user_id) DO UPDATE SET
+        attempts = CASE WHEN auth_login_limits.expires_at <= now()
+          THEN 1 ELSE auth_login_limits.attempts + 1 END,
+        expires_at = CASE WHEN auth_login_limits.expires_at <= now()
+          THEN EXCLUDED.expires_at ELSE auth_login_limits.expires_at END
+      WHERE auth_login_limits.expires_at <= now() OR auth_login_limits.attempts < 10
+      RETURNING user_id
+    `);
+    return rows.length === 1;
+  }
+
+  async clearPasswordAttempts(userId: string): Promise<void> {
+    await this.db.execute(sql`DELETE FROM auth_login_limits WHERE user_id = ${userId}`);
   }
 
   findUserByIdentifier(identifier: string) {
@@ -26,6 +71,22 @@ export class AuthRepository {
 
   findUserByEmail(email: string) {
     return this.db.select().from(users).where(eq(users.email, email)).limit(1);
+  }
+
+  lockOtpAccount(userId: string, email: string, sessionVersion: number, otpFactorVersion: number) {
+    return this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.email, email),
+          eq(users.active, true),
+          eq(users.sessionVersion, sessionVersion),
+          eq(users.otpFactorVersion, otpFactorVersion),
+        ),
+      )
+      .for('update');
   }
 
   findUserByUsername(username: string) {
@@ -78,6 +139,12 @@ export class AuthRepository {
           eq(clinicUsers.userId, userId),
           eq(clinicUsers.active, true),
           isNull(clinicUsers.deletedAt),
+          exists(
+            this.db
+              .select({ id: clinics.id })
+              .from(clinics)
+              .where(and(eq(clinics.id, clinicUsers.clinicId), eq(clinics.active, true))),
+          ),
         ),
       );
   }
@@ -97,7 +164,22 @@ export class AuthRepository {
   }
 
   updateUserActive(userId: string, active: boolean) {
-    return this.db.update(users).set({ active }).where(eq(users.id, userId)).returning();
+    return this.db
+      .update(users)
+      .set({ active })
+      .where(eq(users.id, userId))
+      .returning({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        phone: users.phone,
+        username: users.username,
+        platformRole: users.platformRole,
+        active: users.active,
+        lastLoginAt: users.lastLoginAt,
+        createdAt: users.createdAt,
+        updatedAt: users.updatedAt,
+      });
   }
 
   updateClinicMembershipActive(clinicId: string, membershipId: string, active: boolean) {
@@ -236,6 +318,55 @@ export class AuthRepository {
       .returning();
   }
 
+  async consumeLoginChallenge(input: {
+    challengeId: string;
+    userId: string;
+    otpHash: string;
+    sessionVersion: number;
+    otpFactorVersion: number;
+    localStub: boolean;
+  }) {
+    const rows = await this.db.execute<{ id: string; session_version: number }>(sql`
+      WITH account AS MATERIALIZED (
+        SELECT u.id, u.session_version, u.phone_verified_at
+        FROM users u
+        WHERE u.id = ${input.userId}::uuid AND u.active
+          AND u.session_version = ${input.sessionVersion}
+          AND u.otp_factor_version = ${input.otpFactorVersion}
+          AND (${input.localStub} OR (
+            u.phone IS NOT NULL AND (
+              u.phone_verified_at IS NOT NULL OR (
+                u.phone_invite_redeemed_at IS NULL AND u.email IS NULL
+                AND u.password_hash IS NULL AND u.password_salt IS NULL
+                AND COALESCE(u.platform_role, 'none') = 'none'
+                AND EXISTS (
+                  SELECT 1 FROM clinic_users cu JOIN clinics c ON c.id = cu.clinic_id
+                  WHERE cu.user_id = u.id AND cu.active AND cu.deleted_at IS NULL
+                    AND cu.invited_by_user_id IS NOT NULL AND c.active
+                )
+              )
+            )
+          ))
+        FOR UPDATE
+      ), claimed AS (
+        UPDATE otp_challenges oc SET consumed_at = now()
+        FROM account
+        WHERE oc.id = ${input.challengeId}::uuid
+          AND oc.purpose = 'login:' || account.id::text
+          AND oc.identifier = account.id::text AND oc.otp_hash = ${input.otpHash}
+          AND oc.consumed_at IS NULL AND oc.expires_at > now() AND oc.attempt_count < 5
+        RETURNING account.id, account.session_version, account.phone_verified_at
+      ), verified AS (
+        UPDATE users u SET phone_verified_at = now(), phone_invite_redeemed_at = now(), updated_at = now()
+        FROM claimed
+        WHERE u.id = claimed.id AND claimed.phone_verified_at IS NULL
+          AND NOT ${input.localStub}
+      )
+      SELECT id, session_version FROM claimed
+    `);
+    return rows[0] ?? null;
+  }
+
   rejectOtpChallengeAttempt(challengeId: string, purpose: string) {
     return this.db
       .update(otpChallenges)
@@ -274,19 +405,44 @@ export class AuthRepository {
     purpose: string;
     phone: string;
     otpHash: string;
+    sessionVersion: number;
+    otpFactorVersion: number;
+    doctorClinicId?: string;
   }) {
     const rows = await this.db.execute<{ phone: string }>(sql`
-      WITH claimed AS (
-        UPDATE otp_challenges SET consumed_at = now()
-        WHERE id = ${input.challengeId}::uuid AND purpose = ${input.purpose}
-          AND purpose = 'phone_verify:' || ${input.userId}
-          AND identifier = ${input.phone} AND otp_hash = ${input.otpHash}
-          AND consumed_at IS NULL AND expires_at > now() AND attempt_count < 5
-        RETURNING identifier
+      WITH account AS MATERIALIZED (
+        SELECT id FROM users WHERE id = ${input.userId}::uuid AND active
+          AND session_version = ${input.sessionVersion}
+          AND otp_factor_version = ${input.otpFactorVersion}
+        FOR UPDATE
+      ), claimed AS (
+        UPDATE otp_challenges oc SET consumed_at = now()
+        FROM account
+        WHERE oc.id = ${input.challengeId}::uuid AND oc.purpose = ${input.purpose}
+          AND oc.purpose = 'phone_verify:' || account.id::text
+          AND oc.identifier = ${input.phone} AND oc.otp_hash = ${input.otpHash}
+          AND oc.consumed_at IS NULL AND oc.expires_at > now() AND oc.attempt_count < 5
+        RETURNING oc.identifier
+      ), updated_user AS (
+        UPDATE users SET phone = claimed.identifier, phone_verified_at = now(),
+          phone_invite_redeemed_at = coalesce(phone_invite_redeemed_at, now()), updated_at = now()
+        FROM claimed WHERE users.id = ${input.userId}::uuid AND users.active = true
+        RETURNING users.phone
       )
-      UPDATE users SET phone = claimed.identifier, updated_at = now()
-      FROM claimed WHERE users.id = ${input.userId}::uuid AND users.active = true
-      RETURNING users.phone
+      ${
+        input.doctorClinicId
+          ? sql`, verified_membership AS (
+        UPDATE clinic_users SET notification_phone = updated_user.phone,
+          notification_phone_verified_at = now(), updated_at = now()
+        FROM updated_user
+        WHERE clinic_users.clinic_id = ${input.doctorClinicId}::uuid
+          AND clinic_users.user_id = ${input.userId}::uuid
+          AND clinic_users.role = 'doctor' AND clinic_users.active
+          AND clinic_users.deleted_at IS NULL
+      )`
+          : sql``
+      }
+      SELECT phone FROM updated_user
     `);
     return rows[0] ?? null;
   }

@@ -242,7 +242,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         <h1 className="mb-2 font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
           Register your clinic
         </h1>
-        <p className="text-xs text-slate-500">
+        <p className="text-pretty text-xs text-slate-500">
           Create the first admin login for your clinic. You will receive your clinic&apos;s
           unique number after registration.
         </p>

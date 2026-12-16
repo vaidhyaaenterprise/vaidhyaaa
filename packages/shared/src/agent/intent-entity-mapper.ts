@@ -146,6 +146,12 @@ export function resolveFeeVisitTypeFromClassification(
   return classification.entities.visitType === 'followup' ? 'followup' : 'consultation';
 }
 
-export function isProcedureFeeFromClassification(classification: IntentClassifierResult): boolean {
-  return classification.entities.feeCategory === 'procedure';
+export function isProcedureFeeFromClassification(
+  classification: IntentClassifierResult,
+  messageText = '',
+): boolean {
+  return (
+    classification.entities.feeCategory === 'procedure' ||
+    /\b(?:mri|scan fee|procedure fee|x[- ]?ray fee)\b/i.test(messageText)
+  );
 }

@@ -4,7 +4,11 @@ import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { latestAppointmentActivities } from '@/lib/appointment-filters';
+import {
+  exactTimeInputValue,
+  getRequestedRescheduleSlot,
+  latestAppointmentActivities,
+} from '@/lib/appointment-filters';
 import { EditablePatientName } from './EditablePatientName';
 import type { AppointmentActionRequest, AppointmentActivity } from './types';
 
@@ -34,7 +38,7 @@ export function RescheduleCancelRequests({
   if (!isAdmin) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h3>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
         <p className="text-sm text-slate-500">Only admins can view reschedule/cancel requests.</p>
       </div>
     );
@@ -57,7 +61,7 @@ export function RescheduleCancelRequests({
   if (requests.length === 0 && latestActivities.length === 0) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h3>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
         <p className="text-sm text-slate-500">
           {dateLabel
             ? `No pending requests or recent changes for appointments on ${dateLabel}.`
@@ -69,24 +73,24 @@ export function RescheduleCancelRequests({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h3>
+      <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
       {requests.length > 0 ? (
         <section aria-labelledby="pending-appointment-requests-heading" className="mb-5">
-          <h4
+          <h3
             id="pending-appointment-requests-heading"
             className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-700"
           >
             Pending requests
-          </h4>
+          </h3>
           <div className="space-y-4">
             {Object.entries(groupedRequests).map(([doctorId, group]) => (
-              <div key={doctorId} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div key={doctorId} className="border-t border-slate-200 pt-4">
                 <h5 className="mb-3 text-sm font-bold text-slate-700">
                   {formatDoctorName(group.doctorName)}
                 </h5>
                 <div className="space-y-3">
                   {group.requests.map((request) => (
-                    <RequestCard
+                    <AppointmentRequestCard
                       key={request.id}
                       request={request}
                       onApproveReschedule={onApproveReschedule}
@@ -109,12 +113,12 @@ export function RescheduleCancelRequests({
       )}
 
       <section aria-labelledby="appointment-activity-heading">
-        <h4
+        <h3
           id="appointment-activity-heading"
           className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-700"
         >
           Recent changes
-        </h4>
+        </h3>
         {latestActivities.length === 0 ? (
           <p className="text-sm text-slate-500">
             {dateLabel
@@ -164,7 +168,7 @@ function ActivityCard({
     : '';
 
   return (
-    <li className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+    <li className="border-t border-slate-200 pt-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <EditablePatientName
@@ -209,34 +213,31 @@ function ActivityCard({
   );
 }
 
-interface RequestCardProps {
+interface AppointmentRequestCardProps {
   request: AppointmentActionRequest;
+  missed?: boolean;
   onApproveReschedule: (requestId: string, newDate: string, newTime: string) => Promise<void>;
   onRejectRequest: (requestId: string) => Promise<void>;
-  onCancelAppointment: (requestId: string) => Promise<void>;
+  onCancelAppointment?: (requestId: string) => Promise<void>;
   onEditPatientName: (appointmentId: string, patientName: string) => Promise<void>;
 }
 
-function exactTimeInputValue(value: string): string {
-  const match = value.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
-  return match ? `${match[1]}:${match[2]}` : '';
-}
-
-function RequestCard({
+export function AppointmentRequestCard({
   request,
+  missed = false,
   onApproveReschedule,
   onRejectRequest,
   onCancelAppointment,
   onEditPatientName,
-}: RequestCardProps) {
-  const requestedDate = request.requestedSlotDate || request.requestedDate;
-  const requestedTime =
-    exactTimeInputValue(request.requestedSlotTime ?? '') ||
-    exactTimeInputValue(request.requestedTime);
+}: AppointmentRequestCardProps) {
+  const { date: requestedDate, time: requestedTime } = getRequestedRescheduleSlot(request);
   const originalTime = exactTimeInputValue(request.originalTime ?? '');
+  const canResolve = request.status === 'pending';
+  const initialDate = missed ? '' : requestedDate;
+  const initialTime = missed ? '' : requestedTime;
   const [isRescheduling, setIsRescheduling] = useState(false);
-  const [newDate, setNewDate] = useState(requestedDate);
-  const [newTime, setNewTime] = useState(requestedTime);
+  const [newDate, setNewDate] = useState(initialDate);
+  const [newTime, setNewTime] = useState(initialTime);
   const [isSaving, setIsSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -271,7 +272,7 @@ function RequestCard({
   };
 
   const handleApproveCancellation = async () => {
-    await runAction(() => onCancelAppointment(request.id));
+    if (onCancelAppointment) await runAction(() => onCancelAppointment(request.id));
   };
 
   const handleRejectRequest = async () => {
@@ -281,14 +282,14 @@ function RequestCard({
   const closeRescheduleEditor = () => {
     if (!isSaving) {
       setIsRescheduling(false);
-      setNewDate(requestedDate);
-      setNewTime(requestedTime);
+      setNewDate(initialDate);
+      setNewTime(initialTime);
       setActionError(null);
     }
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="border-t border-slate-200 py-3 first:border-t-0">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="flex-1">
           <EditablePatientName
@@ -302,12 +303,12 @@ function RequestCard({
         </div>
         <span
           className={`rounded-full border-2 px-3 py-1 text-xs font-bold uppercase tracking-wider ${
-            request.actionType === 'reschedule'
+            request.actionType === 'reschedule' && !missed
               ? 'border-amber-300 bg-amber-50 text-amber-700'
               : 'border-red-300 bg-red-50 text-red-700'
           }`}
         >
-          {request.actionType}
+          {missed ? 'Missed reschedule' : request.actionType}
         </span>
       </div>
 
@@ -346,11 +347,11 @@ function RequestCard({
         </dl>
       )}
 
-      {!isRescheduling ? (
+      {canResolve && !isRescheduling && (
         <div className="flex flex-wrap gap-2">
           {request.actionType === 'reschedule' && (
             <>
-              {request.requestedNewSlotId ? (
+              {!missed && request.requestedNewSlotId ? (
                 <button
                   onClick={() => void handleApproveRequestedSlot()}
                   disabled={isSaving}
@@ -385,7 +386,8 @@ function RequestCard({
             Reject request
           </button>
         </div>
-      ) : (
+      )}
+      {canResolve && isRescheduling && (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="mb-2 grid gap-2 sm:grid-cols-2">
             <div>

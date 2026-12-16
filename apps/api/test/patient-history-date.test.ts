@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ClinicClinicalController } from '../src/modules/clinic-setup/clinic-clinical.controller';
 import { DoctorHistoryService } from '../src/modules/clinic-setup/doctor-history.service';
+import { AUTH_CONTEXT_KEY } from '../src/common/guards/auth.guard';
 
 function setup() {
   const clinicalSetup = {
@@ -145,9 +146,19 @@ describe('patient history controller date forwarding', () => {
     Object.defineProperty(controller, 'doctorHistoryService', {
       value: { searchPatientHistory },
     });
+    const request = {
+      [AUTH_CONTEXT_KEY]: { userId: 'admin-1', clinicId: 'clinic-1', clinicRole: 'clinic_admin' },
+    } as unknown as Parameters<ClinicClinicalController['searchPatientHistory']>[1];
 
     await expect(
-      controller.searchPatientHistory('clinic-1', '9876543210', 'Aarti', '38', '2026-11-14'),
+      controller.searchPatientHistory(
+        'clinic-1',
+        request,
+        '9876543210',
+        'Aarti',
+        '38',
+        '2026-11-14',
+      ),
     ).resolves.toEqual({ patients: [{ id: 'patient-1' }] });
     expect(searchPatientHistory).toHaveBeenLastCalledWith('clinic-1', {
       phone: '9876543210',
@@ -158,13 +169,28 @@ describe('patient history controller date forwarding', () => {
 
     await controller.searchPatientHistory(
       'clinic-1',
+      request,
       undefined,
       undefined,
       undefined,
       '2026-11-14',
     );
     expect(searchPatientHistory).toHaveBeenLastCalledWith('clinic-1', { date: '2026-11-14' });
-    await controller.searchPatientHistory('clinic-1', undefined, 'Aarti');
+    await controller.searchPatientHistory('clinic-1', request, undefined, 'Aarti');
     expect(searchPatientHistory).toHaveBeenLastCalledWith('clinic-1', { name: 'Aarti' });
+
+    const doctorRequest = {
+      [AUTH_CONTEXT_KEY]: {
+        userId: 'user-2',
+        clinicId: 'clinic-1',
+        clinicRole: 'doctor',
+        doctorId: 'doctor-2',
+      },
+    } as unknown as Parameters<ClinicClinicalController['searchPatientHistory']>[1];
+    await controller.searchPatientHistory('clinic-1', doctorRequest, undefined, 'Aarti');
+    expect(searchPatientHistory).toHaveBeenLastCalledWith('clinic-1', {
+      name: 'Aarti',
+      doctorId: 'doctor-2',
+    });
   });
 });

@@ -4,7 +4,7 @@ import { ADAPTER_TOKENS, AppError, type AuthContext, type MessagingProvider } fr
 import type { ApiEnv } from '@vaidya/config';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { API_ENV } from '../../config/api-config.module';
-import { generateOtp, hashOtp, verifyOtp } from '../../common/crypto/otp';
+import { generateOtp, hashAccountOtp, matchesOtpHash } from '../../common/crypto/otp';
 import { normalizeWhatsAppRecipient } from '../../common/adapters/whatsapp-message-templates';
 import { isDefiniteOtpDeliveryFailure, sendWhatsAppOtp } from './otp-delivery';
 
@@ -36,7 +36,7 @@ export class PhoneVerificationService {
     const result = await this.repos.auth.issueBoundOtpChallenge({
       identifier: phone,
       purpose,
-      otpHash: hashOtp(otp, this.env.JWT_SECRET),
+      otpHash: hashAccountOtp(otp, this.env.JWT_SECRET, user, `phone-verification:${phone}`),
       expiresAt,
     });
     if (result.retryAfterMs > 0)
@@ -63,7 +63,16 @@ export class PhoneVerificationService {
     const [challenge] = await this.repos.auth.findActiveOtpChallenge(input.challenge_id);
     if (!challenge || challenge.purpose !== purpose)
       throw new AppError('VALIDATION_ERROR', 'Invalid or expired phone verification code.');
-    if (!verifyOtp(input.otp, challenge.otpHash, this.env.JWT_SECRET)) {
+    const [user] = await this.repos.auth.findUserById(auth.userId);
+    if (!user?.active)
+      throw new AppError('VALIDATION_ERROR', 'Invalid or expired phone verification code.');
+    const otpHash = hashAccountOtp(
+      input.otp,
+      this.env.JWT_SECRET,
+      user,
+      `phone-verification:${challenge.identifier}`,
+    );
+    if (!matchesOtpHash(otpHash, challenge.otpHash)) {
       await this.repos.auth.rejectOtpChallengeAttempt(challenge.id, purpose);
       throw new AppError('VALIDATION_ERROR', 'Invalid phone verification code. Please try again.');
     }
@@ -72,7 +81,10 @@ export class PhoneVerificationService {
       userId: auth.userId,
       purpose,
       phone: challenge.identifier,
-      otpHash: challenge.otpHash,
+      otpHash,
+      sessionVersion: user.sessionVersion ?? 0,
+      otpFactorVersion: user.otpFactorVersion ?? 0,
+      ...(auth.clinicRole === 'doctor' && auth.clinicId ? { doctorClinicId: auth.clinicId } : {}),
     });
     if (!updated)
       throw new AppError('VALIDATION_ERROR', 'Invalid or expired phone verification code.');

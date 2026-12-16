@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { createRepositories, type ConversationSessionRow, type Repositories } from '@vaidya/db';
-import { ACTIVE_APPOINTMENT_STATUSES } from '@vaidya/db';
+import type { ConversationSessionRow } from '@vaidya/db';
 import {
   BOOKING_FLOW,
   CANCEL_FLOW,
@@ -13,9 +12,7 @@ import {
   parseCancelCollected,
 } from '@vaidya/shared';
 
-import type { DatabaseConnection } from '@vaidya/db';
-
-import { DATABASE_CONNECTION } from '../database/database.module';
+import { verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { ActiveStateInterpretationService } from '../conversation/active-state-interpretation.service';
 import { TemplateRenderer } from '../conversation/template-renderer.service';
 import { SlotHoldService } from '../slots/slot-hold.service';
@@ -51,23 +48,30 @@ export type CancelMachineResult = {
 
 @Injectable()
 export class CancelMachineService {
-  private readonly repos: Repositories;
-
   constructor(
-    @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(AppointmentLookupService) private readonly appointmentLookup: AppointmentLookupService,
     @Inject(StaffNotificationService) private readonly staffNotification: StaffNotificationService,
     @Inject(SlotHoldService) private readonly slotHoldService: SlotHoldService,
     @Inject(TemplateRenderer) private readonly templateRenderer: TemplateRenderer,
     @Inject(ActiveStateInterpretationService)
     private readonly activeStateService: ActiveStateInterpretationService,
-  ) {
-    this.repos = createRepositories(connection.db);
-  }
+  ) {}
 
   async handle(input: CancelMachineInput): Promise<CancelMachineResult> {
     const flowBefore = input.session.currentFlow;
     const stateBefore = input.session.currentState;
+    if (!verifiedCallerPhoneVariants(input.session)) {
+      return this.result({
+        input,
+        flowBefore,
+        stateBefore,
+        flowAfter: flowBefore,
+        stateAfter: stateBefore,
+        collectedJson: (input.session.collectedJson ?? {}) as Record<string, unknown>,
+        templateKey: 'scope.staff_confirm_offer_callback',
+        intent: 'cancel_appointment',
+      });
+    }
     const rawCollected = (input.session.collectedJson ?? {}) as Record<string, unknown>;
     let collected = parseCancelCollected(rawCollected);
     let bookingInterrupt = parseBookingInterrupt(rawCollected);
@@ -247,7 +251,7 @@ export class CancelMachineService {
     if (!appointmentCandidates || appointmentCandidates.length === 0) {
       appointmentCandidates = await this.appointmentLookup.listAppointmentCandidates(
         input.session.clinicId,
-        input.session.patientPhone,
+        verifiedCallerPhoneVariants(input.session),
       );
       collected = { ...collected, appointment_candidates: appointmentCandidates };
     }
@@ -356,79 +360,36 @@ export class CancelMachineService {
       });
     }
 
-    const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
-      input.session.clinicId,
-      appointmentId,
-    );
-    if (!appointment) {
-      return this.result({
-        input,
-        flowBefore,
-        stateBefore,
-        flowAfter: 'none',
-        stateAfter: 'IDLE',
-        collectedJson: {},
-        templateKey: 'cancel.no_appointment_found',
-        intent: 'cancel_appointment',
-      });
-    }
-
-    if (appointment.status === 'cancelled') {
-      return this.result({
-        input,
-        flowBefore,
-        stateBefore,
-        flowAfter: 'none',
-        stateAfter: 'DONE',
-        collectedJson: {
-          ...collected,
-          cancelled_appointment_id: appointmentId,
-        },
-        templateKey: 'cancel.completed',
-        intent: 'cancel_appointment',
-      });
-    }
-
-    if (!ACTIVE_APPOINTMENT_STATUSES.includes(appointment.status as 'pending_confirmation' | 'confirmed')) {
-      return this.result({
-        input,
-        flowBefore,
-        stateBefore,
-        flowAfter: 'none',
-        stateAfter: 'IDLE',
-        collectedJson: {},
-        templateKey: 'cancel.no_appointment_found',
-        intent: 'cancel_appointment',
-      });
-    }
-
-    await this.slotHoldService.cancelAppointment(input.session.clinicId, appointmentId);
-
-    await this.repos.appointmentLifecycle.rejectPendingActionRequestsForAppointment(
-      input.session.clinicId,
-      appointmentId,
-    );
-
-    await this.repos.appointmentLifecycle.insertActionRequest({
+    const result = await this.slotHoldService.submitVerifiedCancellation({
       clinicId: input.session.clinicId,
       appointmentId,
-      requestType: 'cancel',
-      requestedBy: 'patient_call',
-      status: 'completed',
-      reason: 'Patient confirmed cancellation during the call.',
-      sourceSessionId: input.session.id,
+      sessionId: input.session.id,
+      phoneVariants: verifiedCallerPhoneVariants(input.session) ?? [],
     });
+    if (result.error) {
+      return this.result({
+        input,
+        flowBefore,
+        stateBefore,
+        flowAfter: 'none',
+        stateAfter: 'IDLE',
+        collectedJson: {},
+        templateKey: 'cancel.no_appointment_found',
+        intent: 'cancel_appointment',
+      });
+    }
 
+    const templateKey = result.cancelled ? 'cancel.completed' : 'cancel.request_submitted';
     await this.staffNotification.notifyStaffActionRequest({
       clinicId: input.session.clinicId,
-      eventType: 'appointment.cancelled',
-      templateKey: 'cancel.completed',
-      deduplicationKey: `cancel:${input.session.id}:${appointmentId}`,
+      eventType: result.cancelled ? 'appointment.cancelled' : 'staff.action_request',
+      templateKey,
+      deduplicationKey: `call-cancel:${result.actionRequestId}`,
       payload: {
+        action_request_id: result.actionRequestId,
         appointment_id: appointmentId,
+        request_type: 'cancel',
         session_id: input.session.id,
-        cancelled_by: 'patient_call',
-        patient_phone: input.session.patientPhone,
       },
     });
 
@@ -440,9 +401,9 @@ export class CancelMachineService {
       stateAfter: 'DONE',
       collectedJson: {
         ...collected,
-        cancelled_appointment_id: appointmentId,
+        ...(result.cancelled ? { cancelled_appointment_id: appointmentId } : {}),
       },
-      templateKey: 'cancel.completed',
+      templateKey,
       intent: 'cancel_appointment',
       sessionStatus: 'active',
     });

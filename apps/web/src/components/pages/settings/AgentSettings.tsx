@@ -57,12 +57,12 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
   if (!isAdmin) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-lg font-bold text-slate-900">Agent settings</h3>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Agent settings</h2>
         <div className="space-y-3">
           <div className="flex justify-between rounded-lg bg-slate-50 p-3">
             <span className="text-sm font-semibold text-slate-600">Status</span>
             <span
-              className={`text-sm font-bold ${settings.agentEnabled ? 'text-green-600' : 'text-slate-500'}`}
+              className={`text-sm font-bold ${settings.agentEnabled ? 'text-green-700' : 'text-slate-500'}`}
             >
               {settings.agentEnabled ? 'Active' : 'Inactive'}
             </span>
@@ -89,11 +89,11 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="mb-4 flex items-center justify-between">
-        <h3 className="text-lg font-bold text-slate-900">Agent settings</h3>
+        <h2 className="text-lg font-bold text-slate-900">Agent settings</h2>
         {!isEditing && (
           <button
             onClick={handleEdit}
-            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
           >
             Edit
           </button>
@@ -105,7 +105,7 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
           <div className="flex justify-between rounded-lg bg-slate-50 p-3">
             <span className="text-sm font-semibold text-slate-600">Status</span>
             <span
-              className={`text-sm font-bold ${settings.agentEnabled ? 'text-green-600' : 'text-slate-500'}`}
+              className={`text-sm font-bold ${settings.agentEnabled ? 'text-green-700' : 'text-slate-500'}`}
             >
               {settings.agentEnabled ? 'Active' : 'Inactive'}
             </span>

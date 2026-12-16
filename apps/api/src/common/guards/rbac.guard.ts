@@ -74,9 +74,13 @@ export class RbacGuard implements CanActivate {
     ]);
 
     if (requiredRoles?.length) {
+      // Support can inspect clinic data. Mutations require an explicitly assigned role.
+      const clinicRead =
+        ['GET', 'HEAD'].includes(request.method) &&
+        (requiredRoles.includes('clinic_admin') || requiredRoles.includes('doctor'));
       const hasRole =
         (auth.platformRole === 'platform_admin' && requiredRoles.includes('platform_admin')) ||
-        auth.platformRole === 'support' ||
+        (auth.platformRole === 'support' && (requiredRoles.includes('support') || clinicRead)) ||
         (auth.clinicRole !== undefined && requiredRoles.includes(auth.clinicRole));
 
       if (!hasRole) {

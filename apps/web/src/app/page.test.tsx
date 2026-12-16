@@ -318,6 +318,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe('HomePage dashboard', () => {
@@ -361,13 +362,9 @@ describe('HomePage dashboard', () => {
   });
 
   it('opens the shared manual-booking modal and creates a slot-backed appointment', async () => {
-    const today = new Date();
-    const todayDate = [
-      today.getFullYear(),
-      String(today.getMonth() + 1).padStart(2, '0'),
-      String(today.getDate()).padStart(2, '0'),
-    ].join('-');
-    const appointmentDate = shiftDate(todayDate, 1);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T04:00:00Z'));
+    const appointmentDate = '2026-12-11';
     const appointmentStart = `${appointmentDate}T09:00:00Z`;
     const appointmentEnd = `${appointmentDate}T09:30:00Z`;
     let resolveCreateAppointment: (value: unknown) => void = () => {};

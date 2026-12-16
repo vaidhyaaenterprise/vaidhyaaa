@@ -118,6 +118,16 @@ describe('A03 expanded slot generation and hold jobs', () => {
     return row!.count;
   }
 
+  async function setCapacityFixture(slotId: string, capacity: number) {
+    await sql.begin(async (tx) => {
+      await tx`
+        UPDATE doctor_service_booking_rules SET capacity_per_slot = ${capacity}
+        WHERE id = ${muruganRuleId}
+      `;
+      await tx`UPDATE appointment_slots SET capacity_total = ${capacity} WHERE id = ${slotId}`;
+    });
+  }
+
   async function firstFutureMuruganSlot(): Promise<SlotRow> {
     const [slot] = await sql<SlotRow[]>`
       SELECT id, start_time, end_time, capacity_total, generated_from_rule_id,
@@ -291,7 +301,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
     `;
   }
 
-  async function futureMuruganSlotAt(offset: number): Promise<SlotRow> {
+  async function futureMuruganSlotAt(offset: number, ruleId: string | null = null): Promise<SlotRow> {
     const [slot] = await sql<SlotRow[]>`
       SELECT id, start_time, end_time, capacity_total, generated_from_rule_id,
              generation_batch_id, config_version, status
@@ -301,6 +311,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
         AND clinic_service_id = ${SEED.GENERAL_SERVICE_ID}
         AND status = 'open'
         AND start_time > (now() AT TIME ZONE ${TIMEZONE})::timestamp
+        AND (${ruleId}::uuid IS NULL OR generated_from_rule_id = ${ruleId}::uuid)
       ORDER BY start_time
       OFFSET ${offset}
       LIMIT 1
@@ -323,7 +334,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
   it('5. slot proposal returns only slots with capacity available', async () => {
     await releaseMuruganHolds();
     const slot = await futureMuruganSlotAt(0);
-    await sql`UPDATE appointment_slots SET capacity_total = 1 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 1);
 
     await slotHold.holdSlot({
       clinicId: SEED.CLINIC_ID,
@@ -338,7 +349,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
     );
     expect(proposed.some((entry) => entry.slot_id === slot.id)).toBe(false);
 
-    await sql`UPDATE appointment_slots SET capacity_total = 3 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 3);
     await sql`
       UPDATE slot_holds SET status = 'released'
       WHERE clinic_id = ${SEED.CLINIC_ID} AND slot_id = ${slot.id}
@@ -377,7 +388,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
   it('7. two concurrent hold attempts on capacity=1 allow only one', async () => {
     await releaseMuruganHolds();
     const slot = await futureMuruganSlotAt(2);
-    await sql`UPDATE appointment_slots SET capacity_total = 1 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 1);
     await sql`
       UPDATE slot_holds SET status = 'released'
       WHERE clinic_id = ${SEED.CLINIC_ID} AND slot_id = ${slot.id} AND status = 'active'
@@ -410,13 +421,13 @@ describe('A03 expanded slot generation and hold jobs', () => {
     );
     expect(activeHolds.count).toBe(1);
 
-    await sql`UPDATE appointment_slots SET capacity_total = 3 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 3);
   });
 
   it('8. capacity=3 allows three concurrent holds but rejects fourth', async () => {
     await releaseMuruganHolds();
     const slot = await futureMuruganSlotAt(3);
-    await sql`UPDATE appointment_slots SET capacity_total = 3 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 3);
     await sql`
       UPDATE slot_holds SET status = 'released'
       WHERE clinic_id = ${SEED.CLINIC_ID} AND slot_id = ${slot.id} AND status = 'active'
@@ -449,7 +460,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
 
   it('9. expired hold no longer consumes capacity', async () => {
     const slot = await firstFutureMuruganSlot();
-    await sql`UPDATE appointment_slots SET capacity_total = 1 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 1);
     await sql`
       UPDATE slot_holds SET status = 'released'
       WHERE clinic_id = ${SEED.CLINIC_ID} AND slot_id = ${slot.id}
@@ -475,7 +486,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
     expect(availability?.available_count).toBe(1);
 
     await sql`UPDATE slot_holds SET status = 'expired' WHERE id = ${hold.id}`;
-    await sql`UPDATE appointment_slots SET capacity_total = 3 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 3);
   });
 
   it('10. SlotHoldExpiryJob marks expired holds', async () => {
@@ -548,7 +559,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
   it('11. confirm after expired hold rechecks capacity', async () => {
     await releaseMuruganHolds();
     const slot = await futureMuruganSlotAt(4);
-    await sql`UPDATE appointment_slots SET capacity_total = 1 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 1);
     await sql`
       UPDATE slot_holds SET status = 'released'
       WHERE clinic_id = ${SEED.CLINIC_ID} AND slot_id = ${slot.id}
@@ -601,13 +612,13 @@ describe('A03 expanded slot generation and hold jobs', () => {
       }),
     ).rejects.toMatchObject({ code: 'SLOT_NOT_AVAILABLE' });
 
-    await sql`UPDATE appointment_slots SET capacity_total = 3 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 3);
   });
 
   it('12. cancelled appointment releases capacity', async () => {
     await releaseMuruganHolds();
     const slot = await futureMuruganSlotAt(5);
-    await sql`UPDATE appointment_slots SET capacity_total = 1 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 1);
     await sql`
       UPDATE slot_holds SET status = 'released'
       WHERE clinic_id = ${SEED.CLINIC_ID} AND slot_id = ${slot.id}
@@ -649,7 +660,7 @@ describe('A03 expanded slot generation and hold jobs', () => {
     );
     expect(staleHoldCount.count).toBe(0);
 
-    await sql`UPDATE appointment_slots SET capacity_total = 3 WHERE id = ${slot.id}`;
+    await setCapacityFixture(slot.id, 3);
   });
 
   it('13. capacity increase updates future open slots', async () => {
@@ -1006,7 +1017,9 @@ describe('A03 expanded slot generation and hold jobs', () => {
 
   it('18. no auto-cancel occurs on schedule or rule changes', async () => {
     await releaseMuruganHolds();
-    const slot = await futureMuruganSlotAt(8);
+    // The preceding test scheduled a new effective window. Occupancy in the
+    // earlier rule's slots must not block edits to the later configuration.
+    const slot = await futureMuruganSlotAt(0, muruganRuleId);
     await sql`UPDATE appointment_slots SET capacity_total = 3 WHERE id = ${slot.id}`;
 
     const holdOne = await slotHold.holdSlot({

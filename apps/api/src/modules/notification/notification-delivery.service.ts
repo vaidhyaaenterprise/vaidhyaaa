@@ -27,9 +27,11 @@ import {
 } from '../../common/adapters/whatsapp-message-templates';
 
 const recipientEmailSchema = z.string().trim().email();
+const actionRequestIdSchema = z.string().uuid();
 const EVOLUTION_FAILURE_REASONS = new Set([
   'provider_disabled',
   'configuration_missing',
+  'insecure_transport',
   'authentication_failed',
   'instance_unavailable',
   'rate_limited',
@@ -63,6 +65,10 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
     'An appointment reschedule request is awaiting clinic review.',
   ],
   'cancel.completed': ['Appointment cancelled', 'An appointment has been cancelled.'],
+  'cancel.request_submitted': [
+    'Cancellation requested',
+    'A cancellation request is awaiting clinic review.',
+  ],
   'handoff.created': ['Callback requested', 'A caller has requested a callback from the clinic.'],
   'llm.callback_fallback': [
     'Callback requested',
@@ -415,7 +421,7 @@ export class NotificationDeliveryService {
     if (!recipient) return null;
     // OTPs are transient direct sends and must never be accepted by the outbox.
     const appointmentTemplate =
-      /^whatsapp\.(booking|pending|confirmed|reschedule|cancel|visited|missed_action|action_request)\.(patient|doctor|admin)$/.exec(
+      /^whatsapp\.(booking|pending|confirmed|reschedule|reschedule_rejected|cancel|visited|missed_action|action_request)\.(patient|doctor|admin)$/.exec(
         templateKey,
       );
     const reminder = templateKey === 'whatsapp.reminder.patient';
@@ -458,6 +464,7 @@ export class NotificationDeliveryService {
         pending: 'appointment.pending_confirmation',
         confirmed: 'appointment.confirmed',
         reschedule: 'appointment.rescheduled',
+        reschedule_rejected: 'appointment.reschedule_rejected',
         cancel: 'appointment.cancelled',
         visited: 'appointment.visited',
         missed_action: 'appointment.missed_action',
@@ -479,6 +486,20 @@ export class NotificationDeliveryService {
       payload.appointment_id,
     );
     if (!current || current.clinicId !== event.clinicId) return null;
+    if (action === 'reschedule_rejected') {
+      const requestId = actionRequestIdSchema.safeParse(payload.action_request_id);
+      if (role !== 'patient' || !requestId.success) return null;
+      const [request] = await this.repos.appointmentLifecycle.findActionRequestById(
+        event.clinicId,
+        requestId.data,
+      );
+      if (
+        request?.appointmentId !== current.appointmentId ||
+        request.requestType !== 'reschedule' ||
+        request.status !== 'rejected'
+      )
+        return null;
+    }
     if (role === 'patient' && this.phone(current.patientPhone) !== recipient) return null;
     if (
       role === 'patient' &&
@@ -561,7 +582,8 @@ export class NotificationDeliveryService {
         clinic_address: current.clinicAddress,
         clinic_timezone: current.clinicTimezone,
         appointment_id: current.appointmentId,
-        appointment_start: current.appointmentStart,
+        appointment_start:
+          action === 'reschedule_rejected' ? payload.appointment_start : current.appointmentStart,
         appointment_end: current.appointmentEnd,
         patient_name: current.patientName,
         doctor_id: current.doctorId,

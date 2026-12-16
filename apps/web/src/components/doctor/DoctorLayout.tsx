@@ -21,7 +21,7 @@ import {
   type DoctorApiRow,
 } from '@/lib/api/clinic-clinical';
 import { clearDevAuthProfile, getAuthSessionVersion } from '@/lib/dev-auth/storage';
-import { recordDoctorPortalEvent } from '@/lib/api/doctor-activity';
+import { revokePortalSession } from '@/lib/api/auth';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import {
@@ -148,21 +148,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
     loggingOut.current = true;
     const sessionVersion = getAuthSessionVersion();
     try {
-      if (clinicId && doctorId) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 1500);
-        try {
-          await recordDoctorPortalEvent(
-            clinicId,
-            { event: 'portal_signed_out' },
-            controller.signal,
-          );
-        } catch {
-          // Sign-out must remain available even if the logging service is down.
-        } finally {
-          clearTimeout(timeout);
-        }
-      }
+      await revokePortalSession(AbortSignal.timeout(1500)).catch(() => undefined);
       if (getAuthSessionVersion() !== sessionVersion) return;
       clearDevAuthProfile();
       await refresh();
@@ -211,7 +197,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
                       : 'Loading doctor details…')}
                 </p>
                 <p
-                  className={`mt-1 break-words text-[11px] font-semibold leading-4 ${serviceNames.length ? 'text-brand-300' : 'text-slate-500'}`}
+                  className={`mt-1 break-words text-xs font-semibold leading-4 ${serviceNames.length ? 'text-brand-300' : 'text-slate-400'}`}
                   title={serviceText || undefined}
                 >
                   {serviceLabel}: {serviceDisplay}
@@ -264,7 +250,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
               <p className="font-bold text-white">{formatDoctorName(doctorName)}</p>
               {qualification ? <p className="text-xs text-slate-400">{qualification}</p> : null}
               <p
-                className={`mb-3 mt-1 break-words text-xs font-semibold ${serviceNames.length ? 'text-brand-300' : 'text-slate-500'}`}
+                className={`mb-3 mt-1 break-words text-xs font-semibold ${serviceNames.length ? 'text-brand-300' : 'text-slate-400'}`}
                 title={serviceText || undefined}
               >
                 {serviceLabel}: {serviceDisplay}
@@ -285,7 +271,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="rounded-xl px-3 py-2 text-sm font-bold text-red-600"
+                className="rounded-xl px-3 py-2 text-sm font-bold text-red-700"
               >
                 Logout
               </button>

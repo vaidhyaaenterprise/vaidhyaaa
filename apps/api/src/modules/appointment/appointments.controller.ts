@@ -119,8 +119,14 @@ export class AppointmentsController {
 
   @Get('action-requests')
   @Roles('clinic_admin')
-  async listActionRequests(@Param('clinicId') clinicId: string) {
-    const action_requests = await this.appointmentsService.listActionRequests(clinicId);
+  async listActionRequests(
+    @Param('clinicId') clinicId: string,
+    @Query('include_missed') includeMissed?: string,
+  ) {
+    const action_requests = await this.appointmentsService.listActionRequests(
+      clinicId,
+      includeMissed === 'true',
+    );
     return { action_requests };
   }
 

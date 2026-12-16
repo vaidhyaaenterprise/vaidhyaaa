@@ -56,6 +56,8 @@ describe('AuthService password login', () => {
       portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) },
       auth: {
         findUserByUsernameOrEmail,
+        takePasswordAttempt: vi.fn().mockResolvedValue(true),
+        clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
         touchUserLastLogin,
         listActiveClinicMemberships,
       },
@@ -135,6 +137,7 @@ describe('role-specific password sessions', () => {
   const user = {
     id: '00000000-0000-4000-8000-000000000101',
     name: 'Shared Login',
+    sessionVersion: 0,
     email: 'shared@example.test',
     phone: null,
     platformRole: null,
@@ -158,6 +161,8 @@ describe('role-specific password sessions', () => {
   function setup(memberships = [admin, doctor]) {
     const auth = {
       findUserByUsernameOrEmail: vi.fn().mockResolvedValue([user]),
+      takePasswordAttempt: vi.fn().mockResolvedValue(true),
+      clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
       findUserById: vi.fn().mockResolvedValue([user]),
       listActiveClinicMemberships: vi.fn().mockResolvedValue(memberships),
       touchUserLastLogin: vi.fn().mockResolvedValue([]),
@@ -175,6 +180,30 @@ describe('role-specific password sessions', () => {
     } as unknown as Repositories;
     return { service, auth };
   }
+
+  it('enforces the shared password attempt limit before accepting a login', async () => {
+    const { service, auth } = setup();
+    auth.takePasswordAttempt.mockResolvedValueOnce(false);
+    await expect(
+      service.loginWithUsernamePassword('shared@example.test', password),
+    ).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+    });
+    expect(auth.touchUserLastLogin).not.toHaveBeenCalled();
+  });
+
+  it('rejects an older session after the account session version changes', async () => {
+    const { service, auth } = setup();
+    const session = await service.loginWithUsernamePassword(
+      'shared@example.test',
+      password,
+      'doctor',
+    );
+    auth.findUserById.mockResolvedValueOnce([{ ...user, sessionVersion: 1 }]);
+    await expect(service.authenticateBearerToken(session.access_token)).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+    });
+  });
 
   it.each(['doctor', 'clinic_admin'] as const)(
     'preserves the selected %s role in the login response, bearer authentication and /me',

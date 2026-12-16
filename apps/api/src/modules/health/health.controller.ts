@@ -19,7 +19,7 @@ export class HealthController {
     };
   }
 
-  @IntegrationClient()
+  @IntegrationClient('health')
   @Get('infra')
   async getInfraHealth(@Res({ passthrough: true }) response: FastifyReply) {
     const status = await this.healthService.getInfraStatus();

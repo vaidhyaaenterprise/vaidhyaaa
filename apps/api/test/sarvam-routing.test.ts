@@ -388,38 +388,48 @@ describe('Sarvam service and doctor routing', () => {
   it.each(['00:00', '12:00', '21:00'])(
     'reschedules by the advertised 24-hour time %s without confusing its period',
     async (time) => {
-      const { controller, repos, findAvailableSlots } = setup();
-      const holdSlot = vi.fn().mockResolvedValue({ id: 'hold-1' });
+      const { controller, repos } = setup();
+      const submitVerifiedReschedule = vi.fn().mockResolvedValue({
+        actionRequestId: 'request-1',
+        holdId: 'hold-1',
+      });
+      const findSlotByExactTime = vi.fn().mockResolvedValue([{ id: `slot-${time}` }]);
+      const sessionId = '00000000-0000-4000-8000-000000000091';
+      const appointmentId = '00000000-0000-4000-8000-000000000092';
       dependency(controller, 'repos', {
         ...repos,
+        conversationSessions: {
+          findById: vi.fn().mockResolvedValue([
+            {
+              id: sessionId,
+              channel: 'voice_call',
+              status: 'active',
+              verifiedCallerPhone: '9876543210',
+              createdAt: new Date(),
+            },
+          ]),
+        },
         appointmentLifecycle: {
           findAppointmentById: vi.fn().mockResolvedValue([
             {
-              id: 'appointment-1',
+              id: appointmentId,
+              patientPhone: '+919876543210',
               status: 'confirmed',
               doctorId: 'zed',
               clinicServiceId: 'general',
             },
           ]),
-          insertActionRequest: vi.fn().mockResolvedValue([{ id: 'request-1' }]),
         },
+        slots: { findSlotByExactTime },
       });
-      dependency(controller, 'slotHoldService', { holdSlot });
+      dependency(controller, 'slotHoldService', { submitVerifiedReschedule });
       dependency(controller, 'staffNotification', { notifyStaffActionRequest: vi.fn() });
-      findAvailableSlots.mockResolvedValue(
-        ['00:00', '09:00', '12:00', '21:00'].map((value) => ({
-          slot_id: `slot-${value}`,
-          start_time: `${date} ${value}:00`,
-          end_time: `${date} ${value}:00`,
-          available_count: 1,
-        })),
-      );
       expect(
         await controller.rescheduleAppointment(
           {
             clinic_id: clinicId,
-            session_id: 'session-1',
-            appointment_id: 'appointment-1',
+            session_id: sessionId,
+            appointment_id: appointmentId,
             phone: '9876543210',
             new_date: date,
             new_time: time,
@@ -427,7 +437,12 @@ describe('Sarvam service and doctor routing', () => {
           req,
         ),
       ).toMatchObject({ submitted: true, newDate: date, newTime: time });
-      expect(holdSlot).toHaveBeenCalledWith(expect.objectContaining({ slotId: `slot-${time}` }));
+      expect(findSlotByExactTime).toHaveBeenCalledWith(
+        clinicId, 'zed', 'general', date, time, true,
+      );
+      expect(submitVerifiedReschedule).toHaveBeenCalledWith(
+        expect.objectContaining({ slotId: `slot-${time}`, appointmentId, sessionId }),
+      );
     },
   );
 });

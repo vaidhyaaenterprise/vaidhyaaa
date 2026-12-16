@@ -1,5 +1,4 @@
 import {
-  isActiveAffirmative,
   isActiveDeclining,
   hasBookingProgress,
   parseBookingCollected,
@@ -132,7 +131,7 @@ export function evaluateAgentFastPath(input: {
   const lastAssistant = input.lastAssistantMessageText;
   const parsedCollected = parseBookingCollected(input.collected);
   if (parsedCollected.selected_slot_id && assistantAskedForConfirmation(lastAssistant)) {
-    if (isAffirmativePatientReply(text) || isActiveAffirmative(text)) {
+    if (isAffirmativePatientReply(text)) {
       return { kind: 'confirmation_yes' };
     }
     const displayTime = resolveSelectedSlotDisplayTime(input.collected);
@@ -161,7 +160,7 @@ export function evaluateAgentFastPath(input: {
     if (isAmbiguousShortReply(text)) {
       return null;
     }
-    if (isAffirmativePatientReply(text) || isActiveAffirmative(text)) {
+    if (isAffirmativePatientReply(text)) {
       return { kind: 'confirmation_yes' };
     }
     if (isActiveDeclining(text) || /^(no|vendam|venam|venda)\.?$/i.test(normalize(text))) {

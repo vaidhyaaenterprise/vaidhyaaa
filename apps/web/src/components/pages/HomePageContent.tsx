@@ -120,7 +120,7 @@ function AppointmentActionCard({
   onCancel,
 }: AppointmentActionCardProps) {
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3" aria-busy={isUpdating}>
+    <div className="border-t border-slate-200 py-3 first:border-t-0" aria-busy={isUpdating}>
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-sm font-bold text-slate-900">{appointment.patientName}</p>
@@ -129,7 +129,7 @@ function AppointmentActionCard({
             <span className="font-semibold">{formatTime(appointment.appointmentTime)}</span>
             {appointment.appointmentDate ? ` · ${formatDate(appointment.appointmentDate)}` : ''}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-pretty text-xs text-slate-600">
             {appointment.serviceName}
             {appointment.reasonForVisit ? ` — ${appointment.reasonForVisit}` : ''}
           </p>
@@ -202,7 +202,7 @@ function CallbackActionCard({
   const requestedTime = formatInstantTime(callback.created_at, timezone);
 
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3" aria-busy={isUpdating}>
+    <div className="border-t border-slate-200 py-3 first:border-t-0" aria-busy={isUpdating}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="break-words text-sm font-bold text-slate-900">{caller}</p>
@@ -331,6 +331,7 @@ export function HomePageContent() {
 
   const [loading, setLoading] = useState(true);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const manualBookingButtonRef = useRef<HTMLButtonElement>(null);
   const [bookingRules, setBookingRules] = useState<BookingRules>(DEFAULT_BOOKING_RULES);
   const [activeAppointments, setActiveAppointments] = useState<Appointment[]>([]);
   const [callbackRequests, setCallbackRequests] = useState<CallbackRequestApiRow[]>([]);
@@ -795,6 +796,7 @@ export function HomePageContent() {
         actions={
           isAdmin && (
             <button
+              ref={manualBookingButtonRef}
               type="button"
               onClick={openManualBooking}
               className="rounded-[13px] border border-brand-600 bg-brand-600 px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-brand-700"
@@ -1017,6 +1019,7 @@ export function HomePageContent() {
 
       <ManualAppointmentModal
         isOpen={isManualModalOpen}
+        returnFocusRef={manualBookingButtonRef}
         onClose={() => setIsManualModalOpen(false)}
         bookingRules={bookingRules}
         clinicTimezone={clinicProfile?.timezone ?? null}

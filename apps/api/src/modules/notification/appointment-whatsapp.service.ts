@@ -27,6 +27,7 @@ type AppointmentAction =
   | 'pending'
   | 'confirmed'
   | 'reschedule'
+  | 'reschedule_rejected'
   | 'cancel'
   | 'visited'
   | 'missed_action'
@@ -39,7 +40,7 @@ type Recipient = {
 };
 
 const STAFF_POLICY: Record<
-  Exclude<AppointmentAction, 'created'>,
+  Exclude<AppointmentAction, 'created' | 'reschedule_rejected'>,
   AppointmentNotificationEventKey
 > = {
   pending: 'pending_appointment',
@@ -94,6 +95,20 @@ export class AppointmentWhatsAppService {
     await this.prepare(clinicId, appointmentId, 'action_request', options);
   }
 
+  async rescheduleRejected(
+    clinicId: string,
+    appointmentId: string,
+    requestId: string,
+    tx: Database,
+  ): Promise<void> {
+    if (!this.env.EVOLUTION_ENABLED) return;
+    await this.prepare(clinicId, appointmentId, 'reschedule_rejected', {
+      requestId,
+      requestType: 'reschedule',
+      tx,
+    });
+  }
+
   async changed(
     clinicId: string,
     appointmentId: string,
@@ -128,58 +143,53 @@ export class AppointmentWhatsAppService {
           ? 'confirmed'
           : 'pending'
         : action;
-    const policyKey = STAFF_POLICY[resolvedAction];
-    const [policies, staff] = await Promise.all([
-      this.repos.whatsappNotifications.getAppointmentNotificationPolicies(clinicId, options.tx),
-      this.repos.whatsappNotifications.listAppointmentStaffRecipients(
-        clinicId,
-        appointment.doctorUserId,
-        options.tx,
-      ),
-    ]);
-    const includesPatient = ['pending', 'confirmed', 'reschedule', 'cancel'].includes(
-      resolvedAction,
-    );
-    const recipients: Recipient[] = [
-      ...(includesPatient
-        ? [{ type: 'patient' as const, role: 'patient' as const, phone: appointment.patientPhone }]
-        : []),
-      ...staff.flatMap((recipient): Recipient[] => {
-        if (recipient.role !== 'clinic_admin' && recipient.role !== 'doctor') return [];
-        if (!policies[policyKey][recipient.role]) return [];
-        return [
-          {
-            type: recipient.role,
-            role: recipient.role,
-            phone: recipient.phone,
-            userId: recipient.userId,
-          },
-        ];
-      }),
-    ];
-    const eventType =
-      resolvedAction === 'pending'
-        ? 'appointment.pending_confirmation'
-        : resolvedAction === 'confirmed'
-          ? 'appointment.confirmed'
-          : resolvedAction === 'cancel'
-            ? 'appointment.cancelled'
-            : resolvedAction === 'reschedule'
-              ? 'appointment.rescheduled'
-              : resolvedAction === 'visited'
-                ? 'appointment.visited'
-                : resolvedAction === 'missed_action'
-                  ? 'appointment.missed_action'
-                  : 'staff.action_request';
+    const includesPatient = [
+      'pending',
+      'confirmed',
+      'reschedule',
+      'reschedule_rejected',
+      'cancel',
+    ].includes(resolvedAction);
+    const recipients: Recipient[] = includesPatient
+      ? [{ type: 'patient', role: 'patient', phone: appointment.patientPhone }]
+      : [];
+    if (resolvedAction !== 'reschedule_rejected') {
+      const policyKey = STAFF_POLICY[resolvedAction];
+      const [policies, staff] = await Promise.all([
+        this.repos.whatsappNotifications.getAppointmentNotificationPolicies(clinicId, options.tx),
+        this.repos.whatsappNotifications.listAppointmentStaffRecipients(
+          clinicId,
+          appointment.doctorUserId,
+          options.tx,
+        ),
+      ]);
+      for (const recipient of staff) {
+        if (recipient.role !== 'clinic_admin' && recipient.role !== 'doctor') continue;
+        if (!policies[policyKey][recipient.role]) continue;
+        recipients.push({
+          type: recipient.role,
+          role: recipient.role,
+          phone: recipient.phone,
+          userId: recipient.userId,
+        });
+      }
+    }
+    const eventType = {
+      pending: 'appointment.pending_confirmation',
+      confirmed: 'appointment.confirmed',
+      cancel: 'appointment.cancelled',
+      reschedule: 'appointment.rescheduled',
+      reschedule_rejected: 'appointment.reschedule_rejected',
+      visited: 'appointment.visited',
+      missed_action: 'appointment.missed_action',
+      action_request: 'staff.action_request',
+    }[resolvedAction];
     const eventKey =
-      resolvedAction === 'pending' ||
-      resolvedAction === 'confirmed' ||
-      resolvedAction === 'visited' ||
-      resolvedAction === 'missed_action'
-        ? appointmentId
-        : resolvedAction === 'action_request'
-          ? `${appointmentId}:${'requestId' in options ? options.requestId : randomUUID()}`
-          : `${appointmentId}:${randomUUID()}`;
+      'requestId' in options
+        ? `${appointmentId}:${options.requestId}`
+        : resolvedAction === 'reschedule' || resolvedAction === 'cancel'
+          ? `${appointmentId}:${randomUUID()}`
+          : appointmentId;
     const payload = {
       appointment_id: appointmentId,
       appointment_start: appointment.appointmentStart,

@@ -6,6 +6,7 @@ import {
   buildReceptionistAgentBookingContext,
   buildBookingContextForCollected,
   buildReceptionistAgentSystemPromptForProvider,
+  detectActiveSideQuestion,
   detectMessageSafety,
   extractActiveExactTime,
   extractAgentBookingFieldPatch,
@@ -333,7 +334,7 @@ export class ReceptionistAgentService {
         'create_appointment_request',
         {
           patientName: collected.patient_name,
-          phone: input.patientPhone,
+          phone: collected.patient_phone ?? input.patientPhone,
           doctorName: collected.doctor_name,
           reasonForVisit: collected.reason_for_visit,
           date: collected.preferred_date,
@@ -649,6 +650,7 @@ export class ReceptionistAgentService {
     if (
       stateAfterPatch === 'PROPOSE_SLOTS' &&
       !collectedAfterPatch.selected_slot_id &&
+      !detectActiveSideQuestion(input.messageText) &&
       !toolsUsed.includes('check_slot_availability')
     ) {
       const requestedExactTime = extractActiveExactTime(input.messageText);
@@ -815,7 +817,7 @@ export class ReceptionistAgentService {
 
     const bookingState = inferBookingState(parsed);
 
-    if (bookingState === 'CONFIRM_DOCTOR') {
+    if (bookingState === 'CONFIRM_DOCTOR' && !preflight.slotReplyText) {
       if (isAffirmative || isThanks) {
         return {
           replyText: '',
@@ -863,7 +865,7 @@ export class ReceptionistAgentService {
     const alreadyPresented = input.lastAssistantMessageText
       ? /\b(slots irukku|which one do you|choose panreenga)\b/i.test(input.lastAssistantMessageText)
       : false;
-    if (alreadyPresented) {
+    if (alreadyPresented && !parsed.selected_slot_id) {
       const normalized = input.messageText.trim().toLowerCase();
       if (normalized.length <= 2) {
         return null;

@@ -12,6 +12,7 @@ const DEFINITE_EMAIL_REJECTIONS = new Set([
 const DEFINITE_WHATSAPP_REJECTIONS = new Set([
   'provider_disabled',
   'configuration_missing',
+  'insecure_transport',
   'authentication_failed',
   'instance_unavailable',
   'request_rejected',

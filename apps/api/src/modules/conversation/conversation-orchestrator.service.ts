@@ -176,6 +176,7 @@ function clearCompletedLifecycleFlow(
 }
 
 function applyPromptAwareSession(session: ConversationSessionRow): ConversationSessionRow {
+  if (session.status === 'completed') return session;
   const collected = (session.collectedJson ?? {}) as Record<string, unknown>;
   const prompt = parseActivePrompt(collected);
   if (!prompt) {
@@ -539,12 +540,13 @@ export class ConversationOrchestrator {
     const { clinicName, messageText } = input;
     const { languageCode, languageSource, switchedLanguage } = context;
     const session = applyPromptAwareSession(resumeBookingSession(input.session));
-    const resumedCollected = parseBookingCollected(session.collectedJson);
+    const resumedCollected = parseBookingCollected(
+      session.status === 'completed' ? {} : session.collectedJson,
+    );
 
-    let routingSessionForDialog = applyPromptAwareSession(resumeBookingSession(input.session));
-    const resumedCollectedForDialog = parseBookingCollected(routingSessionForDialog.collectedJson);
+    let routingSessionForDialog = session;
     if (
-      hasBookingProgress(resumedCollectedForDialog) &&
+      hasBookingProgress(resumedCollected) &&
       routingSessionForDialog.currentFlow !== BOOKING_FLOW &&
       routingSessionForDialog.currentFlow !== RESCHEDULE_FLOW &&
       routingSessionForDialog.currentFlow !== CANCEL_FLOW &&
@@ -557,7 +559,7 @@ export class ConversationOrchestrator {
           routingSessionForDialog.currentState === 'IDLE' ||
           routingSessionForDialog.currentState === 'BOOKING_STARTED' ||
           routingSessionForDialog.currentState === 'DONE'
-            ? inferBookingState(resumedCollectedForDialog)
+            ? inferBookingState(resumedCollected)
             : routingSessionForDialog.currentState,
         collectedJson: routingSessionForDialog.collectedJson,
       };
@@ -581,10 +583,13 @@ export class ConversationOrchestrator {
 
     const preRouteFlow = session.currentFlow;
     const preRouteState = session.currentState;
-    const preRouteCollected = (session.collectedJson ?? {}) as Record<string, unknown>;
+    const preRouteCollected =
+      session.status === 'completed'
+        ? {}
+        : ((session.collectedJson ?? {}) as Record<string, unknown>);
     const activePromptUsed = hasActiveBookingPrompt(preRouteCollected);
     let llmRuntime = resolveLlmRuntimeSettings(session.channel, this.env);
-    if (!dialogRoute.result) {
+    if (dialogRoute.delegatedPlan?.turnType !== 'continue_current_task') {
       llmRuntime = strengthenLlmRuntimeForDialogDelegation(llmRuntime);
     }
     const useActiveStateInterpreter =
@@ -609,7 +614,7 @@ export class ConversationOrchestrator {
             currentFlow: session.currentFlow,
             currentState: session.currentState,
             languageCode,
-            knownCollectedFields: parseBookingCollected(session.collectedJson),
+            knownCollectedFields: resumedCollected,
             llmRuntime,
           }) ?? buildActiveFlowClassification(languageCode);
         classification =
@@ -628,7 +633,7 @@ export class ConversationOrchestrator {
           currentFlow: session.currentFlow,
           currentState: session.currentState,
           languageCode,
-          knownCollectedFields: parseBookingCollected(session.collectedJson),
+          knownCollectedFields: resumedCollected,
           llmRuntime,
         });
         intentClassifierLlm = llmClassification.llmDebug ?? null;
@@ -648,7 +653,7 @@ export class ConversationOrchestrator {
         currentFlow: session.currentFlow,
         currentState: session.currentState,
         languageCode,
-        knownCollectedFields: parseBookingCollected(session.collectedJson),
+        knownCollectedFields: resumedCollected,
         llmRuntime,
       });
       intentClassifierLlm = classification.llmDebug ?? null;

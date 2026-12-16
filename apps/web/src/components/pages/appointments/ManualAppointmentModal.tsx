@@ -2,10 +2,11 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { DigitsInput } from '@/components/ui/DigitsInput';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { useModalFocus } from '@/hooks/useModalFocus';
 import {
   fetchAvailableAppointmentSlots,
   type AppointmentAvailableSlotApiRow,
@@ -18,6 +19,7 @@ import type { BookingRules } from './types';
 interface ManualAppointmentModalProps {
   isOpen: boolean;
   onClose: () => void;
+  returnFocusRef?: RefObject<HTMLButtonElement | null>;
   bookingRules: BookingRules;
   clinicTimezone: string | null;
   doctors: Array<{ id: string; name: string }>;
@@ -196,6 +198,7 @@ function phoneMatches(storedPhone: string | null, inputDigits: string): boolean 
 export function ManualAppointmentModal({
   isOpen,
   onClose,
+  returnFocusRef,
   bookingRules: _bookingRules,
   clinicTimezone,
   doctors,
@@ -439,18 +442,10 @@ export function ManualAppointmentModal({
       }
     };
 
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsDatePickerOpen(false);
-      }
-    };
-
     document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleEscape);
 
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleEscape);
     };
   }, [isDatePickerOpen]);
 
@@ -819,6 +814,16 @@ export function ManualAppointmentModal({
     todayIsoDate && formatIsoDate(calendarMonth).slice(0, 7) > todayIsoDate.slice(0, 7),
   );
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialogRef, isOpen, () => {
+    if (isDatePickerOpen) {
+      setIsDatePickerOpen(false);
+      datePickerRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    } else if (!isSubmitting) {
+      onClose();
+    }
+  }, returnFocusRef);
+
   if (!isOpen) return null;
 
   if (referenceDataStatus !== 'ready') {
@@ -826,16 +831,18 @@ export function ManualAppointmentModal({
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/50 p-2 sm:p-4">
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="manual-appointment-title"
+          tabIndex={-1}
           className="max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:max-h-[calc(100dvh-2rem)] sm:p-6"
         >
           <div className="mb-6">
-            <h3 id="manual-appointment-title" className="text-xl font-bold text-slate-900">
+            <h2 id="manual-appointment-title" className="text-xl font-bold text-slate-900">
               New manual appointment
-            </h3>
-            <p className="text-sm text-slate-500">
+            </h2>
+            <p className="text-pretty text-sm text-slate-500">
               Create an appointment outside the normal booking flow.
             </p>
           </div>
@@ -883,16 +890,18 @@ export function ManualAppointmentModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/50 p-2 sm:p-4">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="manual-appointment-title"
+        tabIndex={-1}
         className="flex max-h-[calc(100dvh-1rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl sm:max-h-[calc(100dvh-2rem)]"
       >
         <div className="shrink-0 border-b border-slate-100 px-4 py-4 sm:px-6 sm:py-5">
-          <h3 id="manual-appointment-title" className="text-xl font-bold text-slate-900">
+          <h2 id="manual-appointment-title" className="text-xl font-bold text-slate-900">
             New manual appointment
-          </h3>
-          <p className="text-sm text-slate-500">
+          </h2>
+          <p className="text-pretty text-sm text-slate-500">
             Create an appointment outside the normal booking flow.
           </p>
         </div>
@@ -903,10 +912,11 @@ export function ManualAppointmentModal({
         >
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
             <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+              <label htmlFor="manual-patient-name" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                 Patient name *
               </label>
               <input
+                id="manual-patient-name"
                 type="text"
                 value={formData.patientName}
                 onChange={(e) => setFormData({ ...formData, patientName: e.target.value })}
@@ -942,10 +952,11 @@ export function ManualAppointmentModal({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                <label htmlFor="manual-patient-age" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                   Patient age *
                 </label>
                 <DigitsInput
+                  id="manual-patient-age"
                   min={0}
                   max={130}
                   value={formData.patientAge}
@@ -957,10 +968,11 @@ export function ManualAppointmentModal({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                <label htmlFor="manual-patient-dob" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                   Patient DOB (optional)
                 </label>
                 <input
+                  id="manual-patient-dob"
                   type="date"
                   value={formData.patientDateOfBirth}
                   onChange={(e) => setFormData({ ...formData, patientDateOfBirth: e.target.value })}
@@ -986,10 +998,11 @@ export function ManualAppointmentModal({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                <label htmlFor="manual-appointment-doctor" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                   Doctor *
                 </label>
                 <select
+                  id="manual-appointment-doctor"
                   value={formData.doctorId}
                   onChange={(e) =>
                     setFormData({
@@ -1013,10 +1026,11 @@ export function ManualAppointmentModal({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                <label htmlFor="manual-appointment-service" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                   Service *
                 </label>
                 <select
+                  id="manual-appointment-service"
                   value={formData.serviceId}
                   onChange={(e) =>
                     setFormData({
@@ -1042,9 +1056,9 @@ export function ManualAppointmentModal({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                <p id="manual-appointment-date-label" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                   Date *
-                </label>
+                </p>
                 <div className="relative" ref={datePickerRef}>
                   <button
                     type="button"
@@ -1058,6 +1072,7 @@ export function ManualAppointmentModal({
                     }}
                     aria-haspopup="dialog"
                     aria-expanded={isDatePickerOpen}
+                    aria-describedby="manual-appointment-date-label"
                     className="flex w-full items-center justify-between rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                   >
                     <span>
@@ -1270,10 +1285,11 @@ export function ManualAppointmentModal({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+              <label htmlFor="manual-appointment-reason" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                 Reason for visit *
               </label>
               <textarea
+                id="manual-appointment-reason"
                 value={formData.reasonForVisit}
                 onChange={(e) => setFormData({ ...formData, reasonForVisit: e.target.value })}
                 placeholder="Describe the reason for visit"
@@ -1283,10 +1299,10 @@ export function ManualAppointmentModal({
               />
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+            <fieldset>
+              <legend className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
                 Visit type
-              </label>
+              </legend>
               <div className="flex gap-4">
                 <label className="flex cursor-pointer items-center gap-2">
                   <input
@@ -1315,7 +1331,7 @@ export function ManualAppointmentModal({
                   <span className="text-sm font-semibold text-slate-900">Follow-up</span>
                 </label>
               </div>
-            </div>
+            </fieldset>
 
             {isAdmin && (
               <div>
@@ -1333,10 +1349,11 @@ export function ManualAppointmentModal({
 
                 {showOverride && (
                   <div className="mt-2">
-                    <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <label htmlFor="manual-appointment-override-reason" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                       Override reason *
                     </label>
                     <input
+                      id="manual-appointment-override-reason"
                       type="text"
                       value={formData.overrideReason}
                       onChange={(e) => setFormData({ ...formData, overrideReason: e.target.value })}

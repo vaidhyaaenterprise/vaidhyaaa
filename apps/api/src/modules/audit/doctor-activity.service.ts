@@ -86,17 +86,9 @@ export class DoctorActivityService {
   }
 
   async recordClientEvent(auth: AuthContext, clinicId: string, input: unknown) {
-    const scope = requireDoctorActivityScope(auth, clinicId);
-    const event = parseDoctorActivityInput(doctorActivityEventSchema, input);
-    // Older deployed clients may still report reads and tab-local UI actions.
-    // Ignore them before any target lookup or activity insert.
-    if (event.event !== 'portal_signed_out') return { ignored: true };
-    const [row] = await this.repos.doctorActivity.insert({
-      ...scope, source: 'automatic', action: 'portal_signed_out',
-      summary: 'Signed out of the doctor portal.',
-    });
-    if (!row) throw new AppError('INTERNAL_ERROR', 'The activity could not be recorded.');
-    return present(row);
+    requireDoctorActivityScope(auth, clinicId);
+    parseDoctorActivityInput(doctorActivityEventSchema, input);
+    return { ignored: true };
   }
 
   private parseCursor(query: DoctorActivityQuery) {

@@ -67,6 +67,7 @@ describe('fixed WhatsApp notification templates', () => {
       'whatsapp.reschedule.patient',
       'whatsapp.reschedule.doctor',
       'whatsapp.reschedule.admin',
+      'whatsapp.reschedule_rejected.patient',
       'whatsapp.cancel.patient',
       'whatsapp.cancel.doctor',
       'whatsapp.cancel.admin',
@@ -119,27 +120,31 @@ describe('fixed WhatsApp notification templates', () => {
     ],
     [
       'whatsapp.reschedule.patient',
-      'Hi Rajan, your appointment with Dr. Asha in Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097. No reason was provided.',
+      'Hi Rajan, your appointment with Dr. Asha in Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
     ],
     [
       'whatsapp.reschedule.doctor',
-      'Hi Dr. Asha, the appointment for Rajan at Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097. No reason was provided.',
+      'Hi Dr. Asha, the appointment for Rajan at Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
     ],
     [
       'whatsapp.reschedule.admin',
-      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097. No reason was provided.',
+      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic has been rescheduled to 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
+    ],
+    [
+      'whatsapp.reschedule_rejected.patient',
+      'Hi Rajan, your request to reschedule your appointment with Dr. Asha in Care Clinic, originally scheduled for 01/12/2026 at 09:30, was declined. Please contact the clinic if you need a different time.',
     ],
     [
       'whatsapp.cancel.patient',
-      'Hi Rajan, your appointment with Dr. Asha in Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled. No reason was provided.',
+      'Hi Rajan, your appointment with Dr. Asha in Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled.',
     ],
     [
       'whatsapp.cancel.doctor',
-      'Hi Dr. Asha, the appointment for Rajan at Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled. No reason was provided.',
+      'Hi Dr. Asha, the appointment for Rajan at Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled.',
     ],
     [
       'whatsapp.cancel.admin',
-      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled. No reason was provided.',
+      'Hi Admin, the appointment for Rajan with Dr. Asha at Care Clinic scheduled for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 has been cancelled.',
     ],
     [
       'whatsapp.visited.doctor',
@@ -158,7 +163,7 @@ describe('fixed WhatsApp notification templates', () => {
       'Hi Admin, the appointment request for Rajan with Dr. Asha at Care Clinic for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097 still needs review. Please review it in the clinic portal.',
     ],
   ])('uses the action-specific message for %s', (key, expected) => {
-    const result = renderWhatsAppMessage(key, appointment);
+    const result = renderWhatsAppMessage(key, { ...appointment, reason: 'Doctor is unavailable' });
     expect(result.split('\n')[0]).toBe(expected);
     expect(result).not.toContain(appointment.appointment_id);
     expect(result).not.toContain('Dr. Dr.');
@@ -255,29 +260,20 @@ describe('fixed WhatsApp notification templates', () => {
     ).toThrow();
   });
 
-  it.each(['reschedule', 'cancel'])(
-    'includes the actual action reason for %s and never substitutes a clinical visit reason',
-    (action) => {
-      const result = renderWhatsAppMessage(`whatsapp.${action}.patient`, {
-        ...appointment,
-        reason: 'Doctor is unavailable',
-        reason_for_visit: 'Private visit concern',
-      });
-      expect(result.split('\n')[0]).toContain(
-        'This change was made for the following reason: Doctor is unavailable.',
-      );
-      expect(result).not.toMatch(/^(?:Doctor|Reason):/m);
-      expect(result).not.toContain('Private');
-      expect(
-        renderWhatsAppMessage(`whatsapp.${action}.patient`, {
-          ...appointment,
-          reason_for_visit: 'Private visit concern',
-        }),
-      ).toContain('No reason was provided.');
-      if (action === 'reschedule')
-        expect(result).toContain('Previous appointment: 30/11/2026 at 10:00');
-    },
-  );
+  it.each(['reschedule', 'cancel'])('ignores action and visit reasons in %s messages', (action) => {
+    const key = `whatsapp.${action}.patient`;
+    const result = renderWhatsAppMessage(key, {
+      ...appointment,
+      reason: 'Doctor is unavailable',
+      reason_for_visit: 'Private visit concern',
+    });
+    expect(result).toBe(renderWhatsAppMessage(key, appointment));
+    expect(result).not.toContain('Doctor is unavailable');
+    expect(result).not.toContain('Private visit concern');
+    expect(result).not.toContain('No reason was provided.');
+    if (action === 'reschedule')
+      expect(result).toContain('Previous appointment: 30/11/2026 at 10:00');
+  });
 
   it('prefers the event producer’s clinic-local date/time display values', () => {
     expect(
@@ -288,13 +284,6 @@ describe('fixed WhatsApp notification templates', () => {
         time: '09:30',
       }),
     ).toContain('for 01/12/2026 at 09:30');
-  });
-
-  it('accepts the full reason length allowed by the reschedule API', () => {
-    const reason = 'a'.repeat(1000);
-    expect(
-      renderWhatsAppMessage('whatsapp.reschedule.patient', { ...appointment, reason }),
-    ).toContain(`This change was made for the following reason: ${reason}.`);
   });
 
   it.each([1, 24])('renders the %s-hour patient reminder', (hours) => {

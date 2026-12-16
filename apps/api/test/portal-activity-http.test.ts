@@ -94,8 +94,10 @@ describe('Administrator activity HTTP scope and real API envelopes', () => {
       const ignored = await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'inbox_item_viewed' } });
       expect(ignored.json()).toMatchObject({ data: { ignored: true } });
       expect(administratorRepository.insertAdmin).not.toHaveBeenCalled();
-      expect((await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_signed_out' } })).statusCode).toBe(201);
-      expect(administratorRepository.insertAdmin).toHaveBeenLastCalledWith(expect.objectContaining({ clinicId, actorUserId: userId, action: 'portal_signed_out', source: 'automatic' }));
+      const legacyLogout = await app.inject({ method: 'POST', url: `${url}/events`, headers, payload: { event: 'portal_signed_out' } });
+      expect(legacyLogout.statusCode).toBe(201);
+      expect(legacyLogout.json()).toMatchObject({ data: { ignored: true } });
+      expect(administratorRepository.insertAdmin).not.toHaveBeenCalled();
       expect(JSON.stringify(administratorRepository.insertAdmin.mock.calls)).not.toContain('Private');
     } finally { await app.close(); }
   });

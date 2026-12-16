@@ -20,6 +20,7 @@ import {
   type TimePreference,
 } from '@vaidya/shared';
 import type { DatabaseConnection } from '@vaidya/db';
+import { isManagedCallRecordingKey } from '../../common/call-recording-key';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { BookingAppointmentService } from '../booking/booking-appointment.service';
@@ -40,7 +41,12 @@ import {
   summarizeAvailability,
 } from '../slots/availability-summary';
 import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
+import {
+  assertIntegrationClinic,
+  integrationClinicIds,
+} from '../../common/guards/integration-token.guard';
 import { SkipApiEnvelope } from '../../common/decorators/skip-api-envelope.decorator';
+import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { publicService, resolveSarvamRouting, type RoutingService } from './sarvam-routing';
 import {
   availabilityOverview,
@@ -48,7 +54,7 @@ import {
   chooseAvailability,
   type DoctorAvailability,
 } from './sarvam-availability';
-import { normalizePatientLookupName, patientLookupPhoneVariants } from './sarvam-patient-lookup';
+import { normalizePatientLookupName } from './sarvam-patient-lookup';
 
 const CLINIC_INFO_TOPICS = [
   'services',
@@ -98,6 +104,12 @@ function readParam(b: Record<string, unknown>, req: FastifyRequest, name: string
     readString(req.headers[name.replace(/_/g, '-')]) ??
     null
   );
+}
+
+function readClinicId(b: Record<string, unknown>, request: FastifyRequest): string | null {
+  const clinicId = readParam(b, request, 'clinic_id');
+  if (clinicId) assertIntegrationClinic(clinicId, integrationClinicIds(request));
+  return clinicId;
 }
 
 function readFollowupFlag(b: Record<string, unknown>, req: FastifyRequest): boolean | null {
@@ -272,7 +284,7 @@ function normaliseScheduleTiming(range: string): string {
 }
 
 @SkipApiEnvelope()
-@IntegrationClient()
+@IntegrationClient('tools')
 @Controller('api/tools')
 export class SarvamToolsController {
   private readonly repos: Repositories;
@@ -294,17 +306,25 @@ export class SarvamToolsController {
   }
 
   @Get('clinic-by-phone')
-  async getClinicByPhone(@Query('clinic_phone') phoneParam: unknown) {
+  async getClinicByPhone(
+    @Query('clinic_phone') phoneParam: unknown,
+    @Query('caller_phone') callerPhoneParam?: unknown,
+    @Req() request?: FastifyRequest,
+  ) {
     const phone = readString(phoneParam);
     if (!phone) return { error: 'clinic_phone_required' };
 
     const [clinic] = await this.repos.clinics.findClinicByPhone(phone);
     if (!clinic) return { found: false, error: 'clinic_not_found' };
+    if (request) assertIntegrationClinic(clinic.id, integrationClinicIds(request));
 
     const timezone = clinic.timezone ?? 'Asia/Kolkata';
     const hours = await this.repos.slots.listClinicHours(clinic.id);
 
-    const sessionId = await this.createSarvamSession(clinic.id);
+    const callerPhone = readString(callerPhoneParam);
+    const verifiedCallerPhone =
+      callerPhone && patientLookupPhoneVariants(callerPhone) ? callerPhone : undefined;
+    const sessionId = await this.createSarvamSession(clinic.id, undefined, verifiedCallerPhone);
 
     const addressParts = [
       clinic.addressLine1,
@@ -318,6 +338,7 @@ export class SarvamToolsController {
       error: '',
       sessionId,
       clinicId: clinic.id,
+      callerPhoneVerified: Boolean(verifiedCallerPhone),
       clinicName: clinic.name,
       currentDate: formatDateInTimezone(new Date(), timezone),
       timezone,
@@ -336,7 +357,7 @@ export class SarvamToolsController {
   @Get('clinic-info')
   async getClinicInfo(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const topic = readParam(b, req, 'topic') as ClinicInfoTopic | null;
@@ -499,7 +520,7 @@ export class SarvamToolsController {
   @Get('search-knowledge')
   async searchKnowledge(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
     const queryText = readParam(b, req, 'query');
     if (!queryText) return { found: false, error: 'query_required' };
@@ -517,7 +538,7 @@ export class SarvamToolsController {
   @Get('list-services')
   async listServices(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const catalog = await this.serviceCatalog(clinicId);
@@ -538,7 +559,7 @@ export class SarvamToolsController {
   @Get('recommend-service')
   async recommendService(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
     const target = await this.resolveDoctorAndService(
       clinicId,
@@ -554,7 +575,7 @@ export class SarvamToolsController {
   @Get('check-slots')
   async checkSlots(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const [clinic] = await this.repos.clinics.getClinicLocation(clinicId);
@@ -737,7 +758,7 @@ export class SarvamToolsController {
   @Post('create-appointment')
   async createAppointment(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
     const isFollowup = readFollowupFlag(b, req);
     if (isFollowup === null) return { error: 'invalid_is_followup' };
@@ -859,7 +880,7 @@ export class SarvamToolsController {
   @Post('create-appointment-fast')
   async createAppointmentFast(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
     const isFollowup = readFollowupFlag(b, req);
     if (isFollowup === null) return { error: 'invalid_is_followup' };
@@ -990,72 +1011,78 @@ export class SarvamToolsController {
   @Post('cancel-appointment')
   async cancelAppointment(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
-    const phone = readParam(b, req, 'phone');
-    const appointmentRef = readParam(b, req, 'appointment_id');
-
-    const appointment = await this.resolveAppointmentRef(clinicId, phone, appointmentRef);
-    if (!appointment) return { error: 'appointment_not_found' };
-    if (
-      !ACTIVE_APPOINTMENT_STATUSES.includes(
-        appointment.status as 'pending_confirmation' | 'confirmed',
-      )
-    ) {
-      return {
-        error: 'appointment_not_active',
-        appointmentId: appointment.id,
-        status: appointment.status,
-      };
-    }
-
-    const sessionId = await this.resolveSessionId(clinicId, readParam(b, req, 'session_id'), phone);
-
-    await this.slotHoldService.cancelAppointment(clinicId, appointment.id);
-    await this.repos.appointmentLifecycle.rejectPendingActionRequestsForAppointment(
+    const caller = await this.verifiedCaller(clinicId, b, req);
+    if (!caller) return { error: 'verified_call_required' };
+    const appointment = await this.resolveAppointmentRef(
       clinicId,
-      appointment.id,
+      caller.phoneVariants,
+      readParam(b, req, 'appointment_id'),
     );
-    await this.repos.appointmentLifecycle.insertActionRequest({
+    if (!appointment) return { error: 'appointment_not_found' };
+    const result = await this.slotHoldService.submitVerifiedCancellation({
       clinicId,
       appointmentId: appointment.id,
-      requestType: 'cancel',
-      requestedBy: 'patient_call',
-      status: 'completed',
-      reason: 'Patient confirmed cancellation during the call.',
-      sourceSessionId: sessionId,
+      sessionId: caller.sessionId,
+      phoneVariants: caller.phoneVariants,
     });
+    if (result.error) return { error: result.error };
+
     await this.staffNotification.notifyStaffActionRequest({
       clinicId,
-      eventType: 'appointment.cancelled',
-      templateKey: 'cancel.completed',
-      deduplicationKey: `sarvam-cancel:${appointment.id}`,
+      eventType: result.cancelled ? 'appointment.cancelled' : 'staff.action_request',
+      templateKey: result.cancelled ? 'cancel.completed' : 'cancel.request_submitted',
+      deduplicationKey: `call-cancel:${result.actionRequestId}`,
       payload: {
+        action_request_id: result.actionRequestId,
         appointment_id: appointment.id,
-        session_id: sessionId,
-        cancelled_by: 'patient_call',
-        patient_phone: phone,
+        request_type: 'cancel',
+        session_id: caller.sessionId,
       },
     });
 
-    return { cancelled: true, error: '', appointmentId: appointment.id };
+    return {
+      cancelled: result.cancelled,
+      submitted: !result.cancelled,
+      error: '',
+      appointmentId: appointment.id,
+      actionRequestId: result.actionRequestId,
+    };
   }
 
   @Post('reschedule-appointment')
   async rescheduleAppointment(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
-    const phone = readParam(b, req, 'phone');
+    const caller = await this.verifiedCaller(clinicId, b, req);
+    if (!caller) return { error: 'verified_call_required' };
     const appointmentRef = readParam(b, req, 'appointment_id');
     const newTime = readParam(b, req, 'new_time');
     const newDate = readParam(b, req, 'new_date');
 
     if (!newTime) return { error: 'new_time_required' };
+    if (!newDate) return { error: 'new_date_required' };
+    const parsedDate = new Date(`${newDate}T00:00:00Z`);
+    const normalizedTime = normalizeTimeTo24h(newTime);
+    if (
+      !normalizedTime ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(newDate) ||
+      !Number.isFinite(parsedDate.getTime()) ||
+      parsedDate.getUTCFullYear() < 1 ||
+      parsedDate.toISOString().slice(0, 10) !== newDate
+    ) {
+      return { error: 'invalid_slot_time', time: newTime, date: newDate };
+    }
 
-    const appointment = await this.resolveAppointmentRef(clinicId, phone, appointmentRef);
+    const appointment = await this.resolveAppointmentRef(
+      clinicId,
+      caller.phoneVariants,
+      appointmentRef,
+    );
     if (!appointment) return { error: 'appointment_not_found' };
     if (
       !ACTIVE_APPOINTMENT_STATUSES.includes(
@@ -1065,66 +1092,52 @@ export class SarvamToolsController {
       return { error: 'appointment_not_active', appointmentId: appointment.id };
     }
 
-    const available = await this.slotService.findAvailableSlots(
+    const [slot] = await this.repos.slots.findSlotByExactTime(
       clinicId,
       appointment.doctorId,
       appointment.clinicServiceId,
-      newDate ?? undefined,
+      newDate,
+      normalizedTime,
+      true,
     );
-    const timeMatch = findSlotByDateAndTime(available, newDate, newTime);
-    if (!timeMatch) return { error: 'invalid_slot_time', time: newTime, date: newDate };
-    const newSlotId = timeMatch.slot_id;
-
-    const sessionId = await this.resolveSessionId(clinicId, readParam(b, req, 'session_id'), phone);
-
-    const hold = await this.slotHoldService.holdSlot({
-      clinicId,
-      slotId: newSlotId,
-      sessionId,
-      ...(phone ? { patientPhone: phone } : {}),
-    });
-
-    const [actionRequest] = await this.repos.appointmentLifecycle.insertActionRequest({
+    if (!slot) return { error: 'invalid_slot_time', time: newTime, date: newDate };
+    const result = await this.slotHoldService.submitVerifiedReschedule({
       clinicId,
       appointmentId: appointment.id,
-      requestType: 'reschedule',
-      requestedBy: 'patient_call',
-      status: 'pending',
-      requestedNewSlotId: newSlotId,
-      requestedNewDate: newDate,
-      sourceSessionId: sessionId,
+      sessionId: caller.sessionId,
+      phoneVariants: caller.phoneVariants,
+      slotId: slot.id,
     });
+    if (result.error) return { submitted: false, error: result.error };
 
-    if (actionRequest) {
-      await this.staffNotification.notifyStaffActionRequest({
-        clinicId,
-        eventType: 'staff.action_request',
-        templateKey: 'reschedule.request_submitted',
-        deduplicationKey: `sarvam-reschedule:${appointment.id}`,
-        payload: {
-          action_request_id: actionRequest.id,
-          appointment_id: appointment.id,
-          request_type: 'reschedule',
-          requested_new_slot_id: newSlotId,
-        },
-      });
-    }
+    await this.staffNotification.notifyStaffActionRequest({
+      clinicId,
+      eventType: 'staff.action_request',
+      templateKey: 'reschedule.request_submitted',
+      deduplicationKey: `call-reschedule:${result.actionRequestId}`,
+      payload: {
+        action_request_id: result.actionRequestId,
+        appointment_id: appointment.id,
+        request_type: 'reschedule',
+        requested_new_slot_id: slot.id,
+      },
+    });
 
     return {
       submitted: true,
       error: '',
       appointmentId: appointment.id,
-      actionRequestId: actionRequest?.id ?? null,
-      newTime,
-      newDate: newDate ?? null,
-      holdId: hold.id,
+      actionRequestId: result.actionRequestId,
+      newTime: normalizedTime,
+      newDate,
+      holdId: result.holdId,
     };
   }
 
   @Post('request-callback')
   async requestCallback(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const reason = readParam(b, req, 'reason');
@@ -1168,13 +1181,13 @@ export class SarvamToolsController {
   @Post('record-call')
   async recordCall(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const callId = readParam(b, req, 'call_id');
     const sessionId = readParam(b, req, 'session_id');
-    const patientPhone = readParam(b, req, 'patient_phone');
-    const patientId = readParam(b, req, 'patient_id');
+    const suppliedCallerPhone = readParam(b, req, 'caller_phone');
+    const patientName = readParam(b, req, 'patient_name');
     const provider = readParam(b, req, 'provider');
     const providerCallId = readParam(b, req, 'provider_call_id');
     const outcome = readParam(b, req, 'outcome');
@@ -1186,22 +1199,6 @@ export class SarvamToolsController {
     const endedAt = parseOptionalTimestamp(b.ended_at);
     const durationSeconds = parseOptionalInt(b.duration_seconds);
 
-    const patch: Record<string, unknown> = {
-      clinicId,
-      ...(sessionId ? { sessionId } : {}),
-      ...(patientPhone ? { patientPhone } : {}),
-      ...(patientId ? { patientId } : {}),
-      ...(provider ? { provider } : {}),
-      ...(providerCallId ? { providerCallId } : {}),
-      ...(outcome ? { outcome } : {}),
-      ...(summary ? { summary } : {}),
-      ...(recordingUrl ? { recordingUrl } : {}),
-      ...(recordingStorageKey ? { recordingStorageKey } : {}),
-      ...(startedAt ? { startedAt } : {}),
-      ...(endedAt ? { endedAt } : {}),
-      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
-    };
-
     const [existing] = callId
       ? await this.repos.voice.findCallById(clinicId, callId)
       : provider && providerCallId
@@ -1210,8 +1207,40 @@ export class SarvamToolsController {
           ? await this.repos.voice.findCallBySessionId(clinicId, sessionId)
           : [];
 
+    if (recordingStorageKey && (!existing || !isManagedCallRecordingKey(recordingStorageKey, clinicId, existing.id))) {
+      return { error: 'invalid_recording_storage_key' };
+    }
+
+    const callSessionId = existing?.sessionId ?? sessionId;
+    const [session] =
+      callSessionId && uuidSchema.safeParse(callSessionId).success
+        ? await this.repos.conversationSessions.findById(clinicId, callSessionId)
+        : [];
+    const sessionCallerPhone =
+      session?.channel === 'voice_call' ? session.verifiedCallerPhone?.trim() : null;
+    const callerPhone =
+      sessionCallerPhone ||
+      existing?.callerPhone ||
+      (suppliedCallerPhone && patientLookupPhoneVariants(suppliedCallerPhone)
+        ? suppliedCallerPhone
+        : null);
+
     if (existing) {
-      const [updated] = await this.repos.voice.updateCall(clinicId, existing.id, patch);
+      const [updated] = await this.repos.voice.updateCall(clinicId, existing.id, {
+        clinicId,
+        ...(sessionId ? { sessionId } : {}),
+        ...(callerPhone ? { callerPhone } : {}),
+        ...(patientName ? { patientName } : {}),
+        ...(provider ? { provider } : {}),
+        ...(providerCallId ? { providerCallId } : {}),
+        ...(outcome ? { outcome } : {}),
+        ...(summary ? { summary } : {}),
+        ...(recordingUrl ? { recordingUrl } : {}),
+        ...(recordingStorageKey ? { recordingStorageKey } : {}),
+        ...(startedAt ? { startedAt } : {}),
+        ...(endedAt ? { endedAt } : {}),
+        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+      });
       if (!updated) return { error: 'call_update_failed' };
       return { success: true, error: '', action: 'updated', callId: updated.id };
     }
@@ -1219,14 +1248,13 @@ export class SarvamToolsController {
     const insert = {
       clinicId,
       sessionId,
-      patientPhone,
-      patientId,
+      callerPhone,
+      patientName,
       provider,
       providerCallId,
       outcome,
       summary,
       recordingUrl,
-      recordingStorageKey,
       startedAt,
       endedAt,
       durationSeconds,
@@ -1239,7 +1267,7 @@ export class SarvamToolsController {
   @Get('patient-names')
   @Header('Cache-Control', 'no-store, private')
   async getPatientNames(@Query() query: unknown, @Req() req: FastifyRequest) {
-    const input = this.patientLookupInput(parseBody(query), req);
+    const input = await this.patientLookupInput(parseBody(query), req);
     const empty = {
       success: false,
       found: false,
@@ -1262,7 +1290,7 @@ export class SarvamToolsController {
   @Header('Cache-Control', 'no-store, private')
   async getPatientDoctor(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const input = this.patientLookupInput(b, req);
+    const input = await this.patientLookupInput(b, req);
     const empty = {
       success: false,
       found: false,
@@ -1292,11 +1320,11 @@ export class SarvamToolsController {
     };
   }
 
-  private patientLookupInput(
+  private async patientLookupInput(
     b: Record<string, unknown>,
     req: FastifyRequest,
-  ): { error: string } | { clinicId: string; serviceKey: string; phoneVariants: string[] } {
-    const clinicId = readParam(b, req, 'clinic_id');
+  ): Promise<{ error: string } | { clinicId: string; serviceKey: string; phoneVariants: string[] }> {
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' } as const;
     if (!uuidSchema.safeParse(clinicId).success) return { error: 'invalid_clinic_id' } as const;
     const phone = readParam(b, req, 'phone');
@@ -1307,25 +1335,39 @@ export class SarvamToolsController {
     if (!serviceKey) return { error: 'service_key_required' } as const;
     if (serviceKey.length > 100 || /\p{Cc}/u.test(serviceKey))
       return { error: 'invalid_service_key' } as const;
-    return { clinicId, serviceKey, phoneVariants };
+    const caller = await this.verifiedCaller(clinicId, b, req);
+    if (!caller) return { error: 'verified_call_required' };
+    return { clinicId, serviceKey, phoneVariants: caller.phoneVariants };
   }
 
   @Get('appointment-status')
+  @Header('Cache-Control', 'no-store, private')
   async getAppointmentStatus(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readParam(b, req, 'clinic_id');
+    const clinicId = readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
     const phone = readParam(b, req, 'phone');
     if (!phone) return { error: 'phone_required' };
+    if (!patientLookupPhoneVariants(phone)) return { error: 'invalid_phone', found: false };
+    const caller = await this.verifiedCaller(clinicId, b, req);
+    if (!caller) return { error: 'verified_call_required', found: false };
 
-    const candidates = await this.appointmentLookup.listAppointmentCandidates(clinicId, phone);
+    const candidates = await this.appointmentLookup.listAppointmentCandidates(
+      clinicId,
+      caller.phoneVariants,
+    );
     if (candidates.length === 0) return { found: false, error: '' };
 
     const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
       clinicId,
       candidates[0]!.appointment_id,
     );
-    if (!appointment) return { found: false, error: '' };
+    if (
+      !appointment?.patientPhone ||
+      !caller.phoneVariants.includes(appointment.patientPhone.replace(/\D/g, ''))
+    ) {
+      return { found: false, error: '' };
+    }
 
     const [doctor] = await this.repos.doctors.findDoctorById(clinicId, appointment.doctorId);
     const parsedTime = parseClinicStartTime(appointment.appointmentStart);
@@ -1356,6 +1398,7 @@ export class SarvamToolsController {
   private async createSarvamSession(
     clinicId: string,
     patientPhone?: string | null,
+    verifiedCallerPhone?: string,
   ): Promise<string> {
     const sessionId = randomUUID();
     const [session] = await this.repos.conversationSessions.create({
@@ -1363,6 +1406,7 @@ export class SarvamToolsController {
       clinicId,
       channel: 'voice_call',
       patientPhone: patientPhone ?? null,
+      ...(verifiedCallerPhone ? { verifiedCallerPhone } : {}),
     });
     return session?.id ?? sessionId;
   }
@@ -1452,50 +1496,37 @@ export class SarvamToolsController {
     );
   }
 
+  private async verifiedCaller(
+    clinicId: string,
+    body: Record<string, unknown>,
+    request: FastifyRequest,
+  ) {
+    const sessionId = readParam(body, request, 'session_id');
+    const phone = readParam(body, request, 'phone');
+    if (!sessionId || !uuidSchema.safeParse(sessionId).success || !phone) return null;
+
+    const [session] = await this.repos.conversationSessions.findById(clinicId, sessionId);
+    const verifiedPhoneVariants = session ? verifiedCallerPhoneVariants(session, phone) : null;
+    if (!verifiedPhoneVariants) return null;
+    return { sessionId, phoneVariants: verifiedPhoneVariants };
+  }
+
   private async resolveAppointmentRef(
     clinicId: string,
-    phone: string | null,
+    phoneVariants: string[],
     appointmentRef: string | null,
   ) {
-    if (appointmentRef && appointmentRef.includes('-')) {
-      const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
-        clinicId,
-        appointmentRef,
-      );
-      return appointment ?? null;
-    }
-
-    const candidates = await this.appointmentLookup.listAppointmentCandidates(clinicId, phone);
-    if (candidates.length === 0) return null;
-
-    if (!appointmentRef) {
-      return (
-        (
-          await this.repos.appointmentLifecycle.findAppointmentById(
-            clinicId,
-            candidates[0]!.appointment_id,
-          )
-        )?.[0] ?? null
-      );
-    }
-    const index = Number(appointmentRef);
-    if (Number.isFinite(index) && index >= 1 && index <= candidates.length) {
-      const candidate = candidates[index - 1]!;
-      return (
-        (
-          await this.repos.appointmentLifecycle.findAppointmentById(
-            clinicId,
-            candidate.appointment_id,
-          )
-        )?.[0] ?? null
-      );
-    }
-    const byLabel = candidates.find((c) => c.display_label.includes(appointmentRef));
-    if (!byLabel) return null;
-    return (
-      (
-        await this.repos.appointmentLifecycle.findAppointmentById(clinicId, byLabel.appointment_id)
-      )?.[0] ?? null
+    if (!appointmentRef || !uuidSchema.safeParse(appointmentRef).success) return null;
+    const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
+      clinicId,
+      appointmentRef,
     );
+    if (
+      !appointment?.patientPhone ||
+      !phoneVariants.includes(appointment.patientPhone.replace(/\D/g, ''))
+    ) {
+      return null;
+    }
+    return { ...appointment, patientPhone: appointment.patientPhone };
   }
 }

@@ -1,51 +1,73 @@
-import { and, eq, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
-import { callTranscripts, calls, clinicKnowledgeBase, knowledgeFiles } from '../schema';
+import { callTranscripts, calls, clinicKnowledgeBase, clinicSettings, knowledgeFiles } from '../schema';
 
 export class PlatformOpsRepository {
   constructor(private readonly db: Database) {}
 
-  listExpiredRecordings(clinicId?: string, limit = 100) {
+  listExpiredRecordings(clinicId?: string, limit = 100, now = new Date(), fallbackDays = 10) {
+    const expiry = sql`coalesce(${calls.recordingExpiresAt}, least(${calls.startedAt}, ${calls.createdAt})
+      + make_interval(days => coalesce(${clinicSettings.recordingRetentionDays}, ${fallbackDays})))`;
     const conditions = [
-      isNull(calls.recordingDeletedAt),
-      lte(calls.recordingExpiresAt, new Date()),
-      sql`${calls.recordingStorageKey} IS NOT NULL`,
+      or(isNotNull(calls.recordingStorageKey), isNotNull(calls.recordingUrl)),
+      or(isNotNull(calls.recordingDeletedAt), sql`${expiry} <= ${now.toISOString()}::timestamptz`),
     ];
     if (clinicId) {
       conditions.push(eq(calls.clinicId, clinicId));
     }
 
     return this.db
-      .select()
+      .select({
+        id: calls.id,
+        clinicId: calls.clinicId,
+        recordingStorageKey: calls.recordingStorageKey,
+        recordingUrl: calls.recordingUrl,
+        recordingDeletedAt: calls.recordingDeletedAt,
+      })
       .from(calls)
+      .leftJoin(clinicSettings, eq(clinicSettings.clinicId, calls.clinicId))
       .where(and(...conditions))
+      .orderBy(asc(expiry), asc(calls.id))
       .limit(limit);
   }
 
-  markRecordingDeleted(clinicId: string, callId: string) {
+  markRecordingDeleted(call: Pick<typeof calls.$inferSelect, 'clinicId' | 'id' | 'recordingStorageKey' | 'recordingUrl'>) {
     return this.db
       .update(calls)
       .set({
-        recordingDeletedAt: new Date(),
+        recordingDeletedAt: sql`coalesce(${calls.recordingDeletedAt}, now())`,
         recordingUrl: null,
+        recordingStorageKey: null,
         updatedAt: new Date(),
       })
-      .where(and(eq(calls.clinicId, clinicId), eq(calls.id, callId)))
-      .returning();
+      .where(and(
+        eq(calls.clinicId, call.clinicId),
+        eq(calls.id, call.id),
+        sql`${calls.recordingStorageKey} is not distinct from ${call.recordingStorageKey}`,
+        sql`${calls.recordingUrl} is not distinct from ${call.recordingUrl}`,
+      ))
+      .returning({ id: calls.id });
   }
 
-  listExpiredTranscripts(clinicId?: string, retentionDays = 30, limit = 100) {
-    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
-    const conditions = [lt(callTranscripts.createdAt, cutoff)];
+  listExpiredTranscripts(clinicId?: string, retentionDays = 30, limit = 100, now = new Date()) {
+    const expiry = sql`coalesce(${calls.transcriptExpiresAt}, ${callTranscripts.createdAt}
+      + make_interval(days => coalesce(${clinicSettings.transcriptRetentionDays}, ${retentionDays})))`;
+    const conditions = [
+      ne(callTranscripts.transcriptText, '[redacted]'),
+      lte(expiry, sql`${now.toISOString()}::timestamptz`),
+    ];
     if (clinicId) {
       conditions.push(eq(callTranscripts.clinicId, clinicId));
     }
 
     return this.db
-      .select()
+      .select({ id: callTranscripts.id, clinicId: callTranscripts.clinicId })
       .from(callTranscripts)
+      .innerJoin(calls, and(eq(calls.clinicId, callTranscripts.clinicId), eq(calls.id, callTranscripts.callId)))
+      .leftJoin(clinicSettings, eq(clinicSettings.clinicId, callTranscripts.clinicId))
       .where(and(...conditions))
+      .orderBy(asc(expiry), asc(callTranscripts.id))
       .limit(limit);
   }
 

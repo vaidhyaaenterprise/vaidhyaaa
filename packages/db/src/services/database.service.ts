@@ -1,4 +1,4 @@
-import { and, eq, sql as drizzleSql } from 'drizzle-orm';
+import { and, eq, gt, sql as drizzleSql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import { AppError, type ApiErrorCode } from '@vaidya/shared';
@@ -160,6 +160,7 @@ export class DatabaseService {
     clinicId: string,
     slotId: string,
     fn: (slot: typeof appointmentSlots.$inferSelect, tx: Database) => Promise<T>,
+    options?: { futureOnly?: boolean },
   ): Promise<T> {
     return this.withTransaction(async (tx) => {
       // Schedule writes take the exclusive version of this lock, so an in-flight
@@ -174,6 +175,12 @@ export class DatabaseService {
           and(
             eq(appointmentSlots.clinicId, clinicId),
             eq(appointmentSlots.id, slotId),
+            options?.futureOnly
+              ? gt(
+                  appointmentSlots.startTime,
+                  drizzleSql`(SELECT now() AT TIME ZONE ${clinics.timezone} FROM ${clinics} WHERE ${clinics.id} = ${clinicId})`,
+                )
+              : undefined,
             slotConfigurationReady(),
             slotMatchesEffectiveRule(),
           ),

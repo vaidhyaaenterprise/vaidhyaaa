@@ -6,7 +6,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import type { ApiEnv } from '@vaidya/config';
 import { ADAPTER_TOKENS } from '@vaidya/shared';
 import { SarvamToolsController } from '../src/modules/sarvam-tools/sarvam-tools.controller';
-import { patientLookupPhoneVariants } from '../src/modules/sarvam-tools/sarvam-patient-lookup';
+import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../src/common/verified-caller';
 import { ApiResponseInterceptor } from '../src/common/interceptors/api-response.interceptor';
 import { API_ENV } from '../src/config/api-config.module';
 import { DATABASE_CONNECTION } from '../src/modules/database/database.module';
@@ -18,9 +18,29 @@ import { AppointmentLookupService } from '../src/modules/patient-action/appointm
 import { StaffNotificationService } from '../src/modules/patient-action/staff-notification.service';
 
 const clinicId = '00000000-0000-0000-0000-000000000001';
+const sessionId = '00000000-0000-4000-8000-000000000002';
 const serviceKey = 'general_consultation';
 const request = { headers: {} } as FastifyRequest;
-const query = { clinic_id: clinicId, phone: '9876543210', service_key: serviceKey };
+const query = {
+  clinic_id: clinicId,
+  session_id: sessionId,
+  phone: '9876543210',
+  service_key: serviceKey,
+};
+
+function callerSessionRepository() {
+  return {
+    findById: vi.fn().mockResolvedValue([
+      {
+        id: sessionId,
+        channel: 'voice_call',
+        status: 'active',
+        verifiedCallerPhone: '+919876543210',
+        createdAt: new Date(),
+      },
+    ]),
+  };
+}
 
 function setup() {
   const patients = {
@@ -29,7 +49,9 @@ function setup() {
     upsertByPhone: vi.fn(),
   };
   const controller = Object.create(SarvamToolsController.prototype) as SarvamToolsController;
-  Object.defineProperty(controller, 'repos', { value: { patients } });
+  Object.defineProperty(controller, 'repos', {
+    value: { patients, conversationSessions: callerSessionRepository() },
+  });
   return { controller, patients };
 }
 
@@ -63,6 +85,24 @@ describe('Sarvam patient identity lookups', () => {
       patientNamesText: '',
       patientCount: 0,
     });
+  });
+
+  it('requires a verified call before returning appointment or patient details', async () => {
+    const { controller, patients } = setup();
+    const input = { ...query, session_id: '' };
+    expect(await controller.getAppointmentStatus(input, request)).toMatchObject({
+      error: 'verified_call_required',
+      found: false,
+    });
+    expect(await controller.getPatientNames(input, request)).toMatchObject({
+      error: 'verified_call_required',
+      patientNamesText: '',
+    });
+    expect(
+      await controller.getPatientDoctor({ ...input, patient_name: 'Rajan' }, request),
+    ).toMatchObject({ error: 'verified_call_required', doctorId: '' });
+    expect(patients.listNamesByPhoneAndService).not.toHaveBeenCalled();
+    expect(patients.findLatestDoctorByPhoneNameAndService).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -168,6 +208,15 @@ describe('Sarvam patient identity lookups', () => {
 });
 
 describe('patient phone identity matching', () => {
+  it('honors the expiration of a verified voice session', () => {
+    expect(verifiedCallerPhoneVariants({
+      channel: 'voice_call',
+      status: 'active',
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() - 1),
+      verifiedCallerPhone: '+919876543210',
+    })).toBeNull();
+  });
   it.each(['9876543210', '+91 98765 43210', '00919876543210', '09876543210', '(98765) 43210'])(
     'uses the same Indian phone variants for %s',
     (phone) => {
@@ -221,6 +270,7 @@ it('exposes GET query tools with flat replies and prevents caching patient ident
   const controller = app.get(SarvamToolsController);
   Object.defineProperty(controller, 'repos', {
     value: {
+      conversationSessions: callerSessionRepository(),
       patients: {
         listNamesByPhoneAndService: vi.fn().mockResolvedValue([{ patientName: 'Rajan' }]),
         findLatestDoctorByPhoneNameAndService: vi

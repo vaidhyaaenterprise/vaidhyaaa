@@ -14,6 +14,7 @@ export { normalizeWhatsAppRecipient } from './whatsapp-message-templates';
 export type EvolutionFailureReason =
   | 'provider_disabled'
   | 'configuration_missing'
+  | 'insecure_transport'
   | 'authentication_failed'
   | 'instance_unavailable'
   | 'rate_limited'
@@ -34,6 +35,7 @@ class EvolutionFailure extends Error {
 const MESSAGES: Record<FailureReason, string> = {
   provider_disabled: 'WhatsApp messaging is not enabled.',
   configuration_missing: 'WhatsApp messaging is not configured correctly.',
+  insecure_transport: 'The WhatsApp provider requires an HTTPS URL in this environment.',
   authentication_failed: 'WhatsApp provider authentication failed.',
   instance_unavailable: 'The WhatsApp instance is unavailable.',
   rate_limited: 'WhatsApp sending is temporarily limited.',
@@ -98,6 +100,9 @@ export class EvolutionMessagingProvider implements MessagingProvider {
       throw new EvolutionFailure('configuration_missing');
     try {
       const url = new URL(this.env.EVOLUTION_API_URL);
+      if (url.protocol === 'http:' && this.env.APP_ENV !== 'local') {
+        throw new EvolutionFailure('insecure_transport');
+      }
       const instance = this.env.EVOLUTION_INSTANCE.trim();
       if (
         !['http:', 'https:'].includes(url.protocol) ||
@@ -111,7 +116,8 @@ export class EvolutionMessagingProvider implements MessagingProvider {
       )
         throw new Error('Invalid configuration');
       return `${url.href.replace(/\/+$/, '')}/message/sendText/${encodeURIComponent(instance)}`;
-    } catch {
+    } catch (error) {
+      if (error instanceof EvolutionFailure) throw error;
       throw new EvolutionFailure('configuration_missing');
     }
   }
