@@ -414,8 +414,14 @@ export class AppointmentsService {
     };
   }
 
-  async listActionRequests(clinicId: string): Promise<AppointmentActionRequestItem[]> {
-    const actionRows = await this.repos.appointmentLifecycle.listPendingActionRequests(clinicId);
+  async listActionRequests(
+    clinicId: string,
+    includeMissedReschedules = false,
+  ): Promise<AppointmentActionRequestItem[]> {
+    const actionRows = await this.repos.appointmentLifecycle.listPendingActionRequests(
+      clinicId,
+      includeMissedReschedules,
+    );
     const appointmentIds = [...new Set(actionRows.map((action) => action.appointmentId))];
     const [doctors, services, appointments] = await Promise.all([
       this.repos.clinical.listDoctors(clinicId),

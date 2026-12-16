@@ -94,6 +94,7 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     if (!decision.shouldAnswer) {
       const [call] = await this.repos.voice.createCall({
         clinicId,
+        callerPhone: input.caller_phone,
         patientPhone: input.caller_phone,
         provider: input.provider,
         providerCallId: input.provider_call_id,
@@ -143,6 +144,7 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     const [call] = await this.repos.voice.createCall({
       clinicId,
       sessionId: session.id,
+      callerPhone: input.caller_phone,
       patientPhone: input.caller_phone,
       provider: input.provider,
       providerCallId: input.provider_call_id,

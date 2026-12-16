@@ -4,7 +4,11 @@ import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { latestAppointmentActivities } from '@/lib/appointment-filters';
+import {
+  exactTimeInputValue,
+  getRequestedRescheduleSlot,
+  latestAppointmentActivities,
+} from '@/lib/appointment-filters';
 import { EditablePatientName } from './EditablePatientName';
 import type { AppointmentActionRequest, AppointmentActivity } from './types';
 
@@ -86,7 +90,7 @@ export function RescheduleCancelRequests({
                 </h5>
                 <div className="space-y-3">
                   {group.requests.map((request) => (
-                    <RequestCard
+                    <AppointmentRequestCard
                       key={request.id}
                       request={request}
                       onApproveReschedule={onApproveReschedule}
@@ -209,34 +213,31 @@ function ActivityCard({
   );
 }
 
-interface RequestCardProps {
+interface AppointmentRequestCardProps {
   request: AppointmentActionRequest;
+  missed?: boolean;
   onApproveReschedule: (requestId: string, newDate: string, newTime: string) => Promise<void>;
   onRejectRequest: (requestId: string) => Promise<void>;
-  onCancelAppointment: (requestId: string) => Promise<void>;
+  onCancelAppointment?: (requestId: string) => Promise<void>;
   onEditPatientName: (appointmentId: string, patientName: string) => Promise<void>;
 }
 
-function exactTimeInputValue(value: string): string {
-  const match = value.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
-  return match ? `${match[1]}:${match[2]}` : '';
-}
-
-function RequestCard({
+export function AppointmentRequestCard({
   request,
+  missed = false,
   onApproveReschedule,
   onRejectRequest,
   onCancelAppointment,
   onEditPatientName,
-}: RequestCardProps) {
-  const requestedDate = request.requestedSlotDate || request.requestedDate;
-  const requestedTime =
-    exactTimeInputValue(request.requestedSlotTime ?? '') ||
-    exactTimeInputValue(request.requestedTime);
+}: AppointmentRequestCardProps) {
+  const { date: requestedDate, time: requestedTime } = getRequestedRescheduleSlot(request);
   const originalTime = exactTimeInputValue(request.originalTime ?? '');
+  const canResolve = request.status === 'pending';
+  const initialDate = missed ? '' : requestedDate;
+  const initialTime = missed ? '' : requestedTime;
   const [isRescheduling, setIsRescheduling] = useState(false);
-  const [newDate, setNewDate] = useState(requestedDate);
-  const [newTime, setNewTime] = useState(requestedTime);
+  const [newDate, setNewDate] = useState(initialDate);
+  const [newTime, setNewTime] = useState(initialTime);
   const [isSaving, setIsSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -271,7 +272,7 @@ function RequestCard({
   };
 
   const handleApproveCancellation = async () => {
-    await runAction(() => onCancelAppointment(request.id));
+    if (onCancelAppointment) await runAction(() => onCancelAppointment(request.id));
   };
 
   const handleRejectRequest = async () => {
@@ -281,8 +282,8 @@ function RequestCard({
   const closeRescheduleEditor = () => {
     if (!isSaving) {
       setIsRescheduling(false);
-      setNewDate(requestedDate);
-      setNewTime(requestedTime);
+      setNewDate(initialDate);
+      setNewTime(initialTime);
       setActionError(null);
     }
   };
@@ -302,12 +303,12 @@ function RequestCard({
         </div>
         <span
           className={`rounded-full border-2 px-3 py-1 text-xs font-bold uppercase tracking-wider ${
-            request.actionType === 'reschedule'
+            request.actionType === 'reschedule' && !missed
               ? 'border-amber-300 bg-amber-50 text-amber-700'
               : 'border-red-300 bg-red-50 text-red-700'
           }`}
         >
-          {request.actionType}
+          {missed ? 'Missed reschedule' : request.actionType}
         </span>
       </div>
 
@@ -346,11 +347,11 @@ function RequestCard({
         </dl>
       )}
 
-      {!isRescheduling ? (
+      {canResolve && !isRescheduling && (
         <div className="flex flex-wrap gap-2">
           {request.actionType === 'reschedule' && (
             <>
-              {request.requestedNewSlotId ? (
+              {!missed && request.requestedNewSlotId ? (
                 <button
                   onClick={() => void handleApproveRequestedSlot()}
                   disabled={isSaving}
@@ -385,7 +386,8 @@ function RequestCard({
             Reject request
           </button>
         </div>
-      ) : (
+      )}
+      {canResolve && isRescheduling && (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="mb-2 grid gap-2 sm:grid-cols-2">
             <div>

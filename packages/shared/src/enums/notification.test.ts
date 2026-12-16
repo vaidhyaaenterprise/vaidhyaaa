@@ -14,6 +14,7 @@ describe('notification compatibility', () => {
       'appointment.created',
       'appointment.cancelled',
       'appointment.rescheduled',
+      'appointment.reschedule_rejected',
       'appointment.reminder',
       'clinic.daily_digest',
       'clinic.user_management_updated',

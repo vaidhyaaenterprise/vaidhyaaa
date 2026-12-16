@@ -748,11 +748,27 @@ export class AppointmentAdminService {
     }
 
     if (input.body.status === 'rejected') {
-      const [updated] = await this.repos.appointmentLifecycle.updateActionRequest(
-        input.clinicId,
-        actionRequest.id,
-        { status: 'rejected' },
-      );
+      const updated = await this.dbService.withTransaction(async (tx) => {
+        const [rejected] = await this.repos.appointmentLifecycle.updateActionRequest(
+          input.clinicId,
+          actionRequest.id,
+          { status: 'rejected' },
+          { db: tx, pendingOnly: true },
+        );
+        if (!rejected) {
+          throw new AppError('VALIDATION_ERROR', 'Action request is not pending.');
+        }
+        if (rejected.requestType === 'reschedule') {
+          await this.whatsapp.rescheduleRejected(
+            input.clinicId,
+            rejected.appointmentId,
+            rejected.id,
+            tx,
+          );
+        }
+        return rejected;
+      });
+      if (updated.requestType === 'reschedule') this.whatsapp.kick();
       return { action_request: updated };
     }
 
@@ -776,23 +792,16 @@ export class AppointmentAdminService {
       throw new AppError('VALIDATION_ERROR', 'new_slot_id is required to approve reschedule.');
     }
 
-    const appointment = await this.lifecycleService.rescheduleAppointmentTime({
+    return this.lifecycleService.approveRescheduleRequest({
       clinicId: input.clinicId,
       appointmentId: actionRequest.appointmentId,
       newSlotId: slotId,
+      rescheduleRequestId: actionRequest.id,
       actorUserId: input.actorUserId,
       ...(actionRequest.reason ? { reason: actionRequest.reason } : {}),
       ...(actionRequest.sourceSessionId
         ? { reservationSessionId: actionRequest.sourceSessionId }
         : {}),
     });
-
-    const [updated] = await this.repos.appointmentLifecycle.updateActionRequest(
-      input.clinicId,
-      actionRequest.id,
-      { status: 'approved', requestedNewSlotId: slotId },
-    );
-
-    return { action_request: updated, appointment };
   }
 }

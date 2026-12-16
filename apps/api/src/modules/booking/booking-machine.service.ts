@@ -1142,11 +1142,12 @@ export class BookingMachine {
       }
 
       try {
+        const contactPhone = collected.patient_phone?.trim() || input.session.patientPhone;
         const hold = await this.slotHoldService.holdSlot({
           clinicId: input.session.clinicId,
           slotId: selected.slot_id,
           sessionId: input.session.id,
-          ...(input.session.patientPhone ? { patientPhone: input.session.patientPhone } : {}),
+          ...(contactPhone ? { patientPhone: contactPhone } : {}),
         });
         collected.selected_slot_id = selected.slot_id;
         collected.hold_id = hold.id;
@@ -1357,7 +1358,7 @@ export class BookingMachine {
         slotId: collected.selected_slot_id!,
         holdId: collected.hold_id!,
         patientName: collected.patient_name!,
-        patientPhone: input.session.patientPhone,
+        patientPhone: collected.patient_phone?.trim() || input.session.patientPhone,
         patientId: collected.patient_id ?? null,
         reasonForVisit: collected.reason_for_visit!,
         routingSource: normalizeAppointmentRoutingSource(collected.routing_source),

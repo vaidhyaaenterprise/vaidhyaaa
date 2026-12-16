@@ -43,7 +43,10 @@ import {
   filterCurrentAndFutureConfirmedAppointments,
   filterCurrentAndFuturePendingAppointments,
   filterMissedPendingAppointments,
+  filterRecentAppointments,
   filterRetainedAppointmentActivities,
+  getRequestedRescheduleSlot,
+  groupAppointmentActionRequests,
 } from '@/lib/appointment-filters';
 import { fetchDoctorServices, fetchDoctors, fetchServices } from '@/lib/api/clinic-clinical';
 import { fetchClinicSettings } from '@/lib/api/clinic-settings';
@@ -431,24 +434,32 @@ export function AppointmentsPageContent() {
     noShowAppointments,
   ]);
 
-  const [clinicDate, setClinicDate] = useState<string | null>(null);
+  const [clinicNow, setClinicNow] = useState<{ date: string; time: string } | null>(null);
+  const clinicDate = clinicNow?.date ?? null;
   useEffect(() => {
     const timezone = clinicProfile?.timezone;
     if (!timezone) {
-      setClinicDate(null);
+      setClinicNow(null);
       return;
     }
-    const refreshDate = () => {
+    const refreshClinicClock = () => {
       try {
-        const date = getClinicDate(new Date(), timezone);
-        setClinicDate(date);
+        const now = new Date();
+        const date = getClinicDate(now, timezone);
+        const time = new Intl.DateTimeFormat('en-GB', {
+          timeZone: timezone,
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).format(now);
+        setClinicNow({ date, time });
       } catch {
-        setClinicDate(null);
+        setClinicNow(null);
       }
     };
     const refreshFromServer = () => {
       if (document.visibilityState === 'hidden') return;
-      refreshDate();
+      refreshClinicClock();
       // Sarvam can submit a request while this page is already open. Refresh
       // bookings and requests together so the old booking is not left actionable.
       void loadAppointments({
@@ -457,7 +468,7 @@ export function AppointmentsPageContent() {
         includeActivity: isAdmin,
       });
     };
-    refreshDate();
+    refreshClinicClock();
     const timer = window.setInterval(refreshFromServer, 60_000);
     document.addEventListener('visibilitychange', refreshFromServer);
     window.addEventListener('focus', refreshFromServer);
@@ -504,8 +515,12 @@ export function AppointmentsPageContent() {
     currentAndFutureConfirmed.filter((appointment) => !pendingRescheduleIds.has(appointment.id)),
     selectedDate,
   );
-  const visibleVisited = filterByDate(visitedAppointments, selectedDate);
-  const visibleNoShows = filterByDate(noShowAppointments, selectedDate);
+  const visibleVisited = clinicDate
+    ? filterByDate(filterRecentAppointments(visitedAppointments, clinicDate), selectedDate)
+    : [];
+  const visibleNoShows = clinicDate
+    ? filterByDate(filterRecentAppointments(noShowAppointments, clinicDate), selectedDate)
+    : [];
   const selectedDateLabel = selectedDate ? selectedDate.split('-').reverse().join('/') : '';
   // Pending requests still belong to their current appointment, not an unapproved proposed slot.
   const appointmentDates = new Map(
@@ -516,11 +531,15 @@ export function AppointmentsPageContent() {
       ...noShowAppointments,
     ].map((appointment) => [appointment.id, appointment.appointmentDate]),
   );
+  const { pending: pendingActionRequests, missed: missedReschedules } = useMemo(
+    () => groupAppointmentActionRequests(actionRequests, clinicNow, selectedDate),
+    [actionRequests, clinicNow, selectedDate],
+  );
   const visibleActionRequests = selectedDate
-    ? actionRequests.filter(
+    ? pendingActionRequests.filter(
         (request) => appointmentDates.get(request.appointmentId) === selectedDate,
       )
-    : actionRequests;
+    : pendingActionRequests;
   // Resolve the latest event before filtering so an older matching change cannot reappear.
   const visibleAppointmentActivities = useMemo(
     () =>
@@ -706,9 +725,12 @@ export function AppointmentsPageContent() {
     }
 
     let newSlotId = request.requestedNewSlotId ?? undefined;
-    const requestedDate = request.requestedSlotDate || request.requestedDate;
-    const requestedTime = request.requestedSlotTime || request.requestedTime;
-    if (!newSlotId || newDate !== requestedDate || newTime !== requestedTime) {
+    const requestedSlot = getRequestedRescheduleSlot(request);
+    if (
+      !newSlotId ||
+      newDate !== requestedSlot.date ||
+      newTime !== (requestedSlot.time || request.requestedTime)
+    ) {
       interactionReadAbortRef.current?.abort();
       const controller = new AbortController();
       interactionReadAbortRef.current = controller;
@@ -970,6 +992,11 @@ export function AppointmentsPageContent() {
               appointments={visibleMissed}
               dateLabel={selectedDateLabel}
               onEditPatientName={handleEditPatientName}
+              missedReschedules={{
+                requests: missedReschedules,
+                onApproveReschedule: handleApproveReschedule,
+                onRejectRequest: handleRejectRequest,
+              }}
             />
             <VisitedPatients
               appointments={visibleVisited}

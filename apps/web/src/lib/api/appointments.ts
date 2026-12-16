@@ -95,7 +95,7 @@ export async function fetchAppointments(
 
 export async function fetchAppointmentActionRequests(clinicId: string, signal?: AbortSignal) {
   const data = await apiGet<{ action_requests: AppointmentActionRequestApiRow[] }>(
-    `/v1/clinics/${clinicId}/appointments/action-requests`,
+    `/v1/clinics/${clinicId}/appointments/action-requests?include_missed=true`,
     signal,
   );
   return data.action_requests;

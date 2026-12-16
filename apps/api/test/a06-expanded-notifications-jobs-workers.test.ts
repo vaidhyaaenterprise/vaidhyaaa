@@ -522,6 +522,145 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     expect(rescheduleNotification?.event_type).toBe('staff.action_request');
   });
 
+  it('sends booking and rejection WhatsApps to the contact number and lists the caller ID', async () => {
+    const phone = '+919333333314';
+    const callerPhone = '+919333333315';
+    const integrationHeaders = { 'x-api-key': process.env.INTEGRATION_API_TOKEN! };
+    const adminHeaders = devAuthHeaders({
+      userId: SEED.CLINIC_ADMIN_ID,
+      clinicId: SEED.CLINIC_ID,
+      role: 'clinic_admin',
+    });
+    const [clinic] = await sql<{ primary_phone: string }[]>`
+      SELECT primary_phone FROM clinics WHERE id = ${SEED.CLINIC_ID}
+    `;
+    const query = new URLSearchParams({
+      clinic_phone: clinic!.primary_phone,
+      caller_phone: callerPhone,
+    });
+    const resolved = await app.inject({
+      method: 'GET',
+      url: `/v1/api/tools/clinic-by-phone?${query}`,
+      headers: integrationHeaders,
+    });
+    expect(resolved.statusCode).toBe(200);
+    const { sessionId } = resolved.json<{ sessionId: string }>();
+    expect(resolved.json()).toMatchObject({ callerPhoneVerified: true });
+
+    const booked = await app.inject({
+      method: 'POST',
+      url: '/v1/api/tools/create-appointment-fast',
+      headers: integrationHeaders,
+      payload: {
+        clinic_id: SEED.CLINIC_ID,
+        session_id: sessionId,
+        patient_name: 'Sarvam Patient',
+        phone,
+        reason_for_visit: 'Knee pain',
+        doctor_id: SEED.DOCTOR_KUMAR_ID,
+        clinic_service_id: SEED.ORTHO_SERVICE_ID,
+        date: bookingDate,
+        time: await pickEveningSlotTime(app, phone, bookingDate),
+      },
+    });
+    expect(booked.statusCode).toBe(201);
+    expect(booked.json()).toMatchObject({ status: 'pending', error: '' });
+    const { appointmentId } = booked.json<{ appointmentId: string }>();
+
+    const recorded = await app.inject({
+      method: 'POST',
+      url: '/v1/api/tools/record-call',
+      headers: integrationHeaders,
+      payload: {
+        clinic_id: SEED.CLINIC_ID,
+        session_id: sessionId,
+        patient_phone: phone,
+        patient_name: 'Sarvam Patient',
+        outcome: 'appointment_booked',
+        summary: 'The caller submitted an appointment request.',
+      },
+    });
+    expect(recorded.statusCode).toBe(201);
+    const { callId } = recorded.json<{ callId: string }>();
+    const inbox = await app.inject({
+      method: 'GET',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/call-inbox`,
+      headers: adminHeaders,
+    });
+    expect(inbox.statusCode).toBe(200);
+    expect(apiSuccessBodySchema.parse(inbox.json()).data).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ id: callId, patient_phone: callerPhone }),
+      ]),
+    });
+
+    const bookingRecipients = await sql`
+      SELECT recipient_phone FROM notification_events
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+        AND recipient_type = 'patient'
+        AND event_type = 'appointment.pending_confirmation'
+        AND payload_json->>'appointment_id' = ${appointmentId}
+    `;
+    expect([...bookingRecipients]).toEqual([{ recipient_phone: phone.slice(1) }]);
+    const [original] = await sql`
+      SELECT appointment_start::text AS start_time, status, patient_phone FROM appointment_requests
+      WHERE id = ${appointmentId}
+    `;
+    expect(original?.patient_phone).toBe(phone);
+    const [request] = await sql<{ id: string }[]>`
+      INSERT INTO appointment_action_requests (
+        clinic_id, appointment_id, request_type, requested_by, requested_new_date
+      ) VALUES (${SEED.CLINIC_ID}, ${appointmentId}, 'reschedule', 'patient_call', ${rescheduleDate})
+      RETURNING id
+    `;
+    const requestId = request!.id;
+    const reject = () =>
+      app.inject({
+        method: 'PATCH',
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/action-requests/${requestId}`,
+        headers: adminHeaders,
+        payload: { status: 'rejected' },
+      });
+    const responses = await Promise.all([reject(), reject()]);
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 400]);
+
+    await vi.waitFor(
+      async () => {
+        const events = await sql`
+          SELECT recipient_type, recipient_phone, template_key, status FROM notification_events
+          WHERE clinic_id = ${SEED.CLINIC_ID}
+            AND event_type = 'appointment.reschedule_rejected'
+            AND payload_json->>'action_request_id' = ${requestId}
+        `;
+        expect([...events]).toEqual([
+          {
+            recipient_type: 'patient',
+            recipient_phone: phone.slice(1),
+            template_key: 'whatsapp.reschedule_rejected.patient',
+            status: 'sent',
+          },
+        ]);
+      },
+      { timeout: 5_000 },
+    );
+    const rejectionSends = vi.mocked(EvolutionMessagingProvider.prototype.sendWhatsApp).mock.calls
+      .filter(([input]) =>
+        input.templateKey === 'whatsapp.reschedule_rejected.patient' &&
+        input.recipient === phone.slice(1),
+      );
+    expect(rejectionSends).toHaveLength(1);
+
+    const [savedRequest] = await sql`
+      SELECT status FROM appointment_action_requests WHERE id = ${requestId}
+    `;
+    const [appointment] = await sql`
+      SELECT appointment_start::text AS start_time, status, patient_phone FROM appointment_requests
+      WHERE id = ${appointmentId}
+    `;
+    expect(savedRequest?.status).toBe('rejected');
+    expect(appointment).toEqual(original);
+  });
+
   it('8. provider failure retries and eventually marks notification sent', async () => {
     rejectConfirmAttempts = 2;
 

@@ -811,6 +811,111 @@ describe('C08 web API to DB connectivity', () => {
     expect(patient?.history.some((item) => item.kind === 'visit')).toBe(true);
   });
 
+  it('retains a recent reschedule closed by no-show reconciliation in the missed feed', async () => {
+    const today = formatDateInTimezone(new Date(), TIMEZONE);
+    const recentDate = addDays(today, -3, TIMEZONE);
+    const olderDate = addDays(today, -4, TIMEZONE);
+    const [appointment] = await sql<{ id: string }[]>`
+      INSERT INTO appointment_requests (
+        clinic_id, doctor_id, clinic_service_id, patient_name, reason_for_visit,
+        appointment_start, appointment_end, status
+      ) VALUES (
+        ${SEED.CLINIC_ID}, ${SEED.DOCTOR_MURUGAN_ID}, ${SEED.GENERAL_SERVICE_ID},
+        'Missed reschedule patient', 'Review', ${olderDate}::date + TIME '09:00',
+        ${olderDate}::date + TIME '09:15', 'confirmed'
+      ) RETURNING id
+    `;
+    const actionRequests = await sql<{ id: string; reason: string }[]>`
+      INSERT INTO appointment_action_requests (
+        clinic_id, appointment_id, request_type, requested_by, status, requested_new_date,
+        requested_new_time_preference, reason, updated_at
+      ) VALUES
+        (${SEED.CLINIC_ID}, ${appointment!.id}, 'reschedule', 'patient_call', 'pending',
+          ${recentDate}, '11:15', 'Recent request', now() - interval '1 hour'),
+        (${SEED.CLINIC_ID}, ${appointment!.id}, 'reschedule', 'patient_call', 'pending',
+          ${olderDate}, '11:15', 'Older request', now() - interval '1 hour'),
+        (${SEED.CLINIC_ID}, ${appointment!.id}, 'reschedule', 'patient_call', 'rejected',
+          ${recentDate}, '11:15', 'Manually rejected', now() - interval '1 hour')
+      RETURNING id, reason
+    `;
+
+    const appointmentsPath = `/v1/clinics/${SEED.CLINIC_ID}/appointments`;
+    const reconciliation = await app.inject({ method: 'GET', url: appointmentsPath, headers: adminHeaders });
+    expect(reconciliation.statusCode).toBe(200);
+    const path = `${appointmentsPath}/action-requests`;
+    const [pending, withMissed] = await Promise.all([
+      app.inject({ method: 'GET', url: path, headers: adminHeaders }),
+      app.inject({ method: 'GET', url: `${path}?include_missed=true`, headers: adminHeaders }),
+    ]);
+    expect(pending.statusCode).toBe(200);
+    expect(withMissed.statusCode).toBe(200);
+    const requestIds = new Set(actionRequests.map((request) => request.id));
+    const pendingBody = apiSuccessBodySchema.parse(pending.json()).data as {
+      action_requests: Array<{ id: string }>;
+    };
+    const missedBody = apiSuccessBodySchema.parse(withMissed.json()).data as {
+      action_requests: Array<{ id: string; status: string }>;
+    };
+    expect(pendingBody.action_requests.filter((request) => requestIds.has(request.id))).toEqual([]);
+    expect(missedBody.action_requests.filter((request) => requestIds.has(request.id))).toEqual([
+      expect.objectContaining({
+        id: actionRequests.find((request) => request.reason === 'Recent request')?.id,
+        status: 'rejected',
+      }),
+    ]);
+  });
+
+  it('shows the Sarvam patient name on an unlinked call and the linked name on an older call', async () => {
+    const [patient] = await sql<{ id: string }[]>`
+      INSERT INTO patients (clinic_id, name) VALUES (${SEED.CLINIC_ID}, 'Linked Patient')
+      RETURNING id
+    `;
+    const [legacy] = await sql<{ id: string }[]>`
+      INSERT INTO calls (clinic_id, patient_id, patient_phone, summary)
+      VALUES (${SEED.CLINIC_ID}, ${patient!.id}, '+919700000084', 'Older linked call')
+      RETURNING id
+    `;
+    const recordResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/api/tools/record-call',
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
+      payload: {
+        clinic_id: SEED.CLINIC_ID,
+        patient_name: '  Sarvam Patient  ',
+        patient_id: patient!.id,
+        outcome: 'general_inquiry',
+        summary: 'Caller asked about clinic hours.',
+      },
+    });
+    expect(recordResponse.statusCode).toBe(201);
+    const recorded = recordResponse.json<{ success: boolean; callId: string }>();
+    expect(recorded.success).toBe(true);
+
+    const inboxResponse = await app.inject({
+      method: 'GET',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/call-inbox`,
+      headers: adminHeaders,
+    });
+    expect(inboxResponse.statusCode).toBe(200);
+    const inbox = apiSuccessBodySchema.parse(inboxResponse.json()).data as { items: unknown[] };
+    expect(inbox.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: recorded.callId,
+          patient_name: 'Sarvam Patient',
+          patient_id: null,
+          patient_phone: null,
+        }),
+        expect.objectContaining({
+          id: legacy!.id,
+          patient_name: 'Linked Patient',
+          patient_id: patient!.id,
+          patient_phone: null,
+        }),
+      ]),
+    );
+  });
+
   it('7. calls and platform monitoring list endpoints are DB-backed', async () => {
     const [callRow] = await sql<{ id: string }[]>`
       INSERT INTO calls (

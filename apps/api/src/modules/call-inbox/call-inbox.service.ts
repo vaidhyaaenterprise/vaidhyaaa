@@ -136,7 +136,8 @@ export class CallInboxService {
         source_type: 'call',
         source_id: call.id,
         ...callFields(call, now, recordingRetentionDays),
-        patient_phone: call.patientPhone,
+        // Keep the existing inbox response key for the recorded caller ID.
+        patient_phone: call.callerPhone,
         patient_name: call.patientName,
         patient_id: call.patientId,
         occurred_at: occurredAt.toISOString(),

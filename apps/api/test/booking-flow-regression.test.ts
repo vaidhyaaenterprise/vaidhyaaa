@@ -199,7 +199,7 @@ describe('booking flow regression (user scenario)', () => {
     expect(step3.session.current_state).not.toBe('ASK_REASON');
   });
 
-  it('selects offered slot at PROPOSE_SLOTS instead of re-proposing', async () => {
+  it('books the selected slot with the collected appointment contact number', async () => {
     const bookingDate = findBookableDate();
     const slotTime = await pickEveningSlotTime(app, bookingDate);
     const sessionId = await createConversation(app, '+919222229907');
@@ -214,5 +214,21 @@ describe('booking flow regression (user scenario)', () => {
     expect(selected.assistant_message.reply_template_key).not.toBe('booking.propose_slots');
     expect(selected.session.collected_json.hold_id).toBeTruthy();
     expect(selected.session.collected_json.selected_slot_id).toBeTruthy();
+
+    const contactPhone = '+919222229908';
+    const named = await sendMessage(app, sessionId, 'Kumar', 'slot_sel_4');
+    expect(named.session.current_state).toBe('CONFIRM_DOCTOR');
+    await sql`
+      UPDATE conversation_sessions
+      SET collected_json = collected_json || jsonb_build_object('patient_phone', ${contactPhone}::text)
+      WHERE clinic_id = ${SEED.CLINIC_ID} AND id = ${sessionId}
+    `;
+    await sendMessage(app, sessionId, 'Seri', 'slot_sel_5');
+
+    const [appointment] = await sql`
+      SELECT patient_phone FROM appointment_requests
+      WHERE clinic_id = ${SEED.CLINIC_ID} AND source_session_id = ${sessionId}
+    `;
+    expect(appointment?.patient_phone).toBe(contactPhone);
   });
 });

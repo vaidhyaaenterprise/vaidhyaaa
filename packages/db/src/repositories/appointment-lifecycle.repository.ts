@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, gt, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, getTableColumns, gt, inArray, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -1137,7 +1137,30 @@ export class AppointmentLifecycleRepository {
       .limit(100);
   }
 
-  listPendingActionRequests(clinicId: string) {
+  listPendingActionRequests(clinicId: string, includeMissedReschedules = false) {
+    // No-show reconciliation rejects pending requests in the same statement
+    // that records the no-show event. Both timestamps use that transaction's now().
+    const autoClosedReschedule = includeMissedReschedules
+      ? and(
+          eq(appointmentActionRequests.requestType, 'reschedule'),
+          eq(appointmentActionRequests.status, 'rejected'),
+          sql`coalesce(${appointmentSlots.startTime}::date, ${appointmentActionRequests.requestedNewDate}) >= ${clinicActivityRetentionStartDate(clinicId)}`,
+          exists(
+            this.db
+              .select({ id: appointmentEvents.id })
+              .from(appointmentEvents)
+              .where(
+                and(
+                  eq(appointmentEvents.clinicId, appointmentActionRequests.clinicId),
+                  eq(appointmentEvents.appointmentRequestId, appointmentActionRequests.appointmentId),
+                  eq(appointmentEvents.actorType, 'system'),
+                  eq(appointmentEvents.eventType, 'appointment.no_show'),
+                  eq(appointmentEvents.createdAt, appointmentActionRequests.updatedAt),
+                ),
+              ),
+          ),
+        )
+      : undefined;
     return this.db
       .select({
         ...getTableColumns(appointmentActionRequests),
@@ -1158,7 +1181,7 @@ export class AppointmentLifecycleRepository {
       .where(
         and(
           eq(appointmentActionRequests.clinicId, clinicId),
-          eq(appointmentActionRequests.status, 'pending'),
+          or(eq(appointmentActionRequests.status, 'pending'), autoClosedReschedule),
         ),
       )
       .orderBy(desc(appointmentActionRequests.createdAt));
@@ -1181,14 +1204,16 @@ export class AppointmentLifecycleRepository {
     clinicId: string,
     actionRequestId: string,
     values: Partial<typeof appointmentActionRequests.$inferInsert>,
+    options: { db?: Database; pendingOnly?: boolean } = {},
   ) {
-    return this.db
+    return (options.db ?? this.db)
       .update(appointmentActionRequests)
       .set({ ...values, updatedAt: new Date() })
       .where(
         and(
           eq(appointmentActionRequests.clinicId, clinicId),
           eq(appointmentActionRequests.id, actionRequestId),
+          options.pendingOnly ? eq(appointmentActionRequests.status, 'pending') : undefined,
         ),
       )
       .returning();

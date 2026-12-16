@@ -1,5 +1,6 @@
 'use client';
 
+import { APPOINTMENT_ACTIVITY_RETENTION_DAYS } from '@/lib/appointment-filters';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -22,9 +23,10 @@ export function VisitedPatients({
   const { effectiveRole, clinicRole } = useAuth();
   const isAdmin = effectiveRole === 'admin';
   const currentDoctorId = clinicRole?.doctor_id;
+  const retentionDescription = `Visits stay in this list for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the appointment date.`;
   const description = dateLabel
-    ? `Patients with appointments on ${dateLabel} who completed their consultation.`
-    : 'Patients who completed their consultation.';
+    ? `Completed visits for ${dateLabel}. ${retentionDescription}`
+    : retentionDescription;
 
   const filteredAppointments = isAdmin
     ? appointments
@@ -50,7 +52,7 @@ export function VisitedPatients({
         <h2 className="mb-4 text-lg font-bold text-slate-900">Visited</h2>
         <p className="mb-2 text-sm text-slate-500">{description}</p>
         <p className="text-sm text-slate-500">
-          {dateLabel ? `No visited patients for ${dateLabel}.` : 'No visited patients yet.'}
+          {dateLabel ? `No visited patients for ${dateLabel}.` : 'No recent visits.'}
         </p>
       </div>
     );

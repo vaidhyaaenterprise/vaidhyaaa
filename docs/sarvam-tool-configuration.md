@@ -51,7 +51,7 @@ Collect the required information first. Send `session_id` for appointment status
 | Any overview for a single doctor | Add that doctor's `doctor_id` | `doctor_name`, `exclude_doctor_ids` |
 | Any overview for all eligible doctors | Optionally add genuine non-empty same-service `exclude_doctor_ids` | Both doctor fields |
 | Exact-time recheck after overview | Date lookup base plus exact `time`; add chosen doctor ID only if specified, otherwise optional genuine exclusions | `mode`, range dates, `time_preference`, `after_time`, `before_time`, `doctor_name` |
-| `create_appointment` / `create_appointment_fast` | `clinic_id`, `patient_name`, `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`, caller's `is_followup`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
+| `create_appointment` / `create_appointment_fast` | `clinic_id`, `patient_name`, confirmed appointment contact as `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`, caller's `is_followup`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
 | `get_appointment_status` | `clinic_id`, provider caller `phone`, `session_id` | Appointment ID, doctor/service/date/time/search fields |
 | `get_patient_names` | `clinic_id`, provider caller `phone`, `service_key`, `session_id` | Patient name, doctor fields, dates and booking fields |
 | `get_patient_doctor` | `clinic_id`, provider caller `phone`, `service_key`, selected `patient_name`, `session_id` | Doctor fields, dates and booking fields |
@@ -63,7 +63,7 @@ Collect the required information first. Send `session_id` for appointment status
 | `clinic_info`, doctor schedule | `clinic_id`, `topic=doctor_availability`, resolved `doctor_id`; `day` if requested | `date`, time filters; omit `day` to use today |
 | `search_clinic_knowledge` | `clinic_id`, `query` only | Session, topic, patient/doctor/service/date/time fields |
 | `request_callback` | `clinic_id`, `phone`; known `session_id`, `name`, `reason` only | Unknown optional details, `patient_name`, `patient_phone`, all booking/search fields |
-| `record_call` | `clinic_id`, `outcome`, `summary`; known `session_id`, `patient_phone`, actual individual timing fields | Unknown timing/phone values, `phone`, all booking/search and unconfigured fields |
+| `record_call` | `clinic_id`, `outcome`, `summary`; known `session_id`, `patient_name`, provider metadata as `caller_phone`, actual individual timing fields | Unknown optional values, `patient_id`, `patient_phone`, `phone`, all booking/search and unconfigured fields |
 
 The default Sarvam booking flow is date-first:
 
@@ -297,7 +297,7 @@ Require an empty error, submitted=true and a non-empty ID. No inserted record no
 
 ## 11. record_call
 
-POST `/record-call`, inputs `clinic_id`, `outcome`, `summary`; include known `session_id`, `patient_phone`, and each actual measured `started_at`, `ended_at`, `duration_seconds` when available. Omit unknown values and unrelated booking/search fields. Use `patient_phone`, not `phone`.
+POST `/record-call` with `clinic_id`, `outcome`, and `summary`. Send `patient_name` as text when known. Map `caller_phone` directly to the original provider caller ID. Keep the confirmed appointment number in the booking tool's `phone` field for patient WhatsApp messages. Include `session_id` and each measured `started_at`, `ended_at`, and `duration_seconds` field when available. Omit `patient_id`, `patient_phone`, `phone`, unknown optional values, and unrelated booking or search fields.
 
 Send `summary` as nonblank plain text. Prefer `appointment_booked`, `appointment_cancelled`, `appointment_rescheduled`, `general_inquiry`, `callback_requested`, or `emergency` for `outcome`; use `other` when no category accurately describes the call. A pending reschedule/cancellation request is not a completed change. Existing summaries with missing or unrecognized outcomes remain visible as **Other call**. The inbox shows the last 30 days using the actual call start, or its saved creation time when the start is missing or its stored value is later than creation. This fallback also applies to the 45-day database retention window. Refresh the inbox after new summaries arrive.
 

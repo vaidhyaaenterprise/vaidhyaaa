@@ -28,7 +28,7 @@ function call(
     id,
     clinicId: CLINIC_ID,
     sessionId: `session-${id}`,
-    patientPhone: '9876543210',
+    callerPhone: '9876543210',
     patientId: null,
     patientName: 'Patient',
     provider: 'sarvam',

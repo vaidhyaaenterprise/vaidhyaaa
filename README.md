@@ -195,7 +195,7 @@ The connected instance sends text through `POST /message/sendText/{instance}` wi
 | ------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------ |
 | Login, phone verification, password reset  | User                                           | OTP; existing email verification remains enabled                         |
 | Booking created                            | Patient, assigned doctor, active clinic admins | Doctor, date/time, clinic and location; admin gets patient/doctor summary |
-| Appointment actually rescheduled/cancelled | Patient, assigned doctor, active clinic admins | Updated booking and action reason (or “Not provided”)                    |
+| Appointment actually rescheduled/cancelled | Patient, assigned doctor, active clinic admins | Updated booking details                                                 |
 | 24-hour and 1-hour reminder                | Patient                                        | Current confirmed appointment only                                       |
 | Daily digest, 08:00 IST                    | Active clinic admins                           | Previous IST day's bookings/cancellations, pending approvals, revenue    |
 

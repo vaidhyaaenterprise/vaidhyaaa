@@ -1,16 +1,23 @@
 'use client';
 
+import { APPOINTMENT_ACTIVITY_RETENTION_DAYS } from '@/lib/appointment-filters';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { EditablePatientName } from './EditablePatientName';
-import type { Appointment } from './types';
+import { AppointmentRequestCard } from './RescheduleCancelRequests';
+import type { Appointment, AppointmentActionRequest } from './types';
 
 interface MissedAppointmentsProps {
   appointments: Appointment[];
   dateLabel?: string;
   kind?: 'missed_action' | 'no_show';
   onEditPatientName: (id: string, patientName: string) => Promise<void>;
+  missedReschedules?: {
+    requests: AppointmentActionRequest[];
+    onApproveReschedule: (requestId: string, newDate: string, newTime: string) => Promise<void>;
+    onRejectRequest: (requestId: string) => Promise<void>;
+  };
 }
 
 function formatTime(time: string) {
@@ -30,6 +37,7 @@ export function MissedAppointments({
   dateLabel,
   kind = 'missed_action',
   onEditPatientName,
+  missedReschedules,
 }: MissedAppointmentsProps) {
   const isNoShow = kind === 'no_show';
   const headingId = isNoShow ? 'no-show-appointments-heading' : 'missed-appointments-heading';
@@ -39,6 +47,7 @@ export function MissedAppointments({
     effectiveRole === 'admin'
       ? appointments
       : appointments.filter((appointment) => appointment.doctorId === currentDoctorId);
+  const visibleReschedules = effectiveRole === 'admin' && !isNoShow ? missedReschedules : undefined;
 
   return (
     <section
@@ -52,13 +61,17 @@ export function MissedAppointments({
         {isNoShow
           ? dateLabel
             ? `Confirmed appointments for ${dateLabel} that were not marked visited by the end of that day.`
-            : 'Confirmed appointments that were not marked visited by the end of the appointment day.'
-          : dateLabel
-            ? `Appointments for ${dateLabel} where no clinic-admin action was taken.`
-            : 'Recent past appointments where no clinic-admin action was taken.'}
+            : `No-shows stay in this list for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the appointment date.`
+          : visibleReschedules
+            ? dateLabel
+              ? `Unconfirmed appointments and missed reschedules for ${dateLabel}.`
+              : `Missed actions stay here for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the appointment date, or after the requested date for reschedules.`
+            : dateLabel
+              ? `Appointments for ${dateLabel} where no clinic-admin action was taken.`
+              : `Unconfirmed appointments stay here for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the appointment date.`}
       </p>
 
-      {visibleAppointments.length === 0 ? (
+      {visibleAppointments.length === 0 && !visibleReschedules?.requests.length ? (
         <p className="text-sm text-slate-500">
           {isNoShow
             ? dateLabel
@@ -70,6 +83,17 @@ export function MissedAppointments({
         </p>
       ) : (
         <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200">
+          {visibleReschedules?.requests.map((request) => (
+            <li key={`reschedule-${request.id}`} className="bg-rose-50/50 px-4">
+              <AppointmentRequestCard
+                missed
+                request={request}
+                onApproveReschedule={visibleReschedules.onApproveReschedule}
+                onRejectRequest={visibleReschedules.onRejectRequest}
+                onEditPatientName={onEditPatientName}
+              />
+            </li>
+          ))}
           {visibleAppointments.map((appointment) => (
             <li
               key={appointment.id}

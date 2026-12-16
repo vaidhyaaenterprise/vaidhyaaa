@@ -25,6 +25,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   'appointment.confirmed',
   'appointment.cancelled',
   'appointment.rescheduled',
+  'appointment.reschedule_rejected',
   'appointment.visited',
   'appointment.missed_action',
   'appointment.reminder',

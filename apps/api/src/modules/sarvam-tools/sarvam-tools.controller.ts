@@ -1186,8 +1186,8 @@ export class SarvamToolsController {
 
     const callId = readParam(b, req, 'call_id');
     const sessionId = readParam(b, req, 'session_id');
-    const patientPhone = readParam(b, req, 'patient_phone');
-    const patientId = readParam(b, req, 'patient_id');
+    const suppliedCallerPhone = readParam(b, req, 'caller_phone');
+    const patientName = readParam(b, req, 'patient_name');
     const provider = readParam(b, req, 'provider');
     const providerCallId = readParam(b, req, 'provider_call_id');
     const outcome = readParam(b, req, 'outcome');
@@ -1198,22 +1198,6 @@ export class SarvamToolsController {
     const startedAt = parseOptionalTimestamp(b.started_at);
     const endedAt = parseOptionalTimestamp(b.ended_at);
     const durationSeconds = parseOptionalInt(b.duration_seconds);
-
-    const patch: Record<string, unknown> = {
-      clinicId,
-      ...(sessionId ? { sessionId } : {}),
-      ...(patientPhone ? { patientPhone } : {}),
-      ...(patientId ? { patientId } : {}),
-      ...(provider ? { provider } : {}),
-      ...(providerCallId ? { providerCallId } : {}),
-      ...(outcome ? { outcome } : {}),
-      ...(summary ? { summary } : {}),
-      ...(recordingUrl ? { recordingUrl } : {}),
-      ...(recordingStorageKey ? { recordingStorageKey } : {}),
-      ...(startedAt ? { startedAt } : {}),
-      ...(endedAt ? { endedAt } : {}),
-      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
-    };
 
     const [existing] = callId
       ? await this.repos.voice.findCallById(clinicId, callId)
@@ -1227,8 +1211,36 @@ export class SarvamToolsController {
       return { error: 'invalid_recording_storage_key' };
     }
 
+    const callSessionId = existing?.sessionId ?? sessionId;
+    const [session] =
+      callSessionId && uuidSchema.safeParse(callSessionId).success
+        ? await this.repos.conversationSessions.findById(clinicId, callSessionId)
+        : [];
+    const sessionCallerPhone =
+      session?.channel === 'voice_call' ? session.verifiedCallerPhone?.trim() : null;
+    const callerPhone =
+      sessionCallerPhone ||
+      existing?.callerPhone ||
+      (suppliedCallerPhone && patientLookupPhoneVariants(suppliedCallerPhone)
+        ? suppliedCallerPhone
+        : null);
+
     if (existing) {
-      const [updated] = await this.repos.voice.updateCall(clinicId, existing.id, patch);
+      const [updated] = await this.repos.voice.updateCall(clinicId, existing.id, {
+        clinicId,
+        ...(sessionId ? { sessionId } : {}),
+        ...(callerPhone ? { callerPhone } : {}),
+        ...(patientName ? { patientName } : {}),
+        ...(provider ? { provider } : {}),
+        ...(providerCallId ? { providerCallId } : {}),
+        ...(outcome ? { outcome } : {}),
+        ...(summary ? { summary } : {}),
+        ...(recordingUrl ? { recordingUrl } : {}),
+        ...(recordingStorageKey ? { recordingStorageKey } : {}),
+        ...(startedAt ? { startedAt } : {}),
+        ...(endedAt ? { endedAt } : {}),
+        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+      });
       if (!updated) return { error: 'call_update_failed' };
       return { success: true, error: '', action: 'updated', callId: updated.id };
     }
@@ -1236,8 +1248,8 @@ export class SarvamToolsController {
     const insert = {
       clinicId,
       sessionId,
-      patientPhone,
-      patientId,
+      callerPhone,
+      patientName,
       provider,
       providerCallId,
       outcome,
