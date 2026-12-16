@@ -1,3 +1,7 @@
+-- Ensure the caller ID source exists when applying this migration to an older database.
+ALTER TABLE public.conversation_sessions
+  ADD COLUMN IF NOT EXISTS verified_caller_phone text;
+
 ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS caller_phone text;
 
 UPDATE public.calls AS call_record
