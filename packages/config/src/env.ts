@@ -104,11 +104,6 @@ export const apiEnvSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{32,256}$/, 'Use a valid previous integration token.')
       .optional(),
-    INTEGRATION_API_CLINIC_IDS: z
-      .string()
-      .transform((value) => value.split(',').map((id) => id.trim().toLowerCase()))
-      .pipe(z.array(z.string().uuid()).nonempty())
-      .optional(),
     INTEGRATION_API_SCOPES: z
       .string()
       .transform((value) => value.split(',').map((scope) => scope.trim()))

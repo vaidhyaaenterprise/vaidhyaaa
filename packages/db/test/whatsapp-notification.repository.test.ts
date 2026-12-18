@@ -24,7 +24,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('WhatsApp scheduling queries', () => {
   const repository = new WhatsAppNotificationRepository(connection.db);
 
-  it('selects confirmed future appointments within 24 hours using each clinic timezone', () => {
+  it('selects confirmed appointments within the next three hours without an existing reminder', () => {
     const now = new Date('2026-11-27T02:30:00Z');
     const query = repository.listReminderCandidates(now).toSQL();
     expect(query.sql).toContain('AT TIME ZONE "clinics"."timezone"');
@@ -32,11 +32,14 @@ describe('WhatsApp scheduling queries', () => {
     for (const column of ['address_line1', 'address_line2', 'city', 'state', 'postal_code']) {
       expect(query.sql).toContain(`nullif(btrim("clinics"."${column}"), '')`);
     }
-    expect(query.sql).toContain("interval '24 hours'");
     expect(query.params).toContain('confirmed');
     expect(query.params).not.toContain('pending_confirmation');
     expect(query.params).toContain(now.toISOString());
+    expect(query.params).toContain('2026-11-27T05:30:00.000Z');
     expect(query.params.some((value) => value instanceof Date)).toBe(false);
+    expect(query.sql).toContain('not exists (select "id" from "notification_events"');
+    expect(query.sql).toContain('"notification_events"."deduplication_key"');
+    expect(query.params).toEqual(expect.arrayContaining(['3', 'sent', 'processing', 'uncertain']));
     expect(query.sql).toContain('"patients"."clinic_id" = "appointment_requests"."clinic_id"');
     expect(query.sql).toContain(
       "cu.role = 'doctor' AND cu.active = true AND cu.deleted_at IS NULL",

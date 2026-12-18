@@ -10,6 +10,8 @@ import {
 } from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
+  APPOINTMENT_REMINDER_HOURS,
+  APPOINTMENT_REMINDER_WINDOW_MS,
   AppError,
   type MessagingProvider,
   type NotificationChannel,
@@ -564,14 +566,10 @@ export class NotificationDeliveryService {
     }
     if (reminder) {
       const remaining = new Date(current.appointmentStartUtc).getTime() - Date.now();
-      const lead = payload.reminder_hours;
       if (
         current.status !== 'confirmed' ||
-        !Number.isFinite(remaining) ||
-        remaining <= 0 ||
-        (lead !== 1 && lead !== 24) ||
-        remaining > lead * 3_600_000 ||
-        remaining <= lead * 3_600_000 - 300_000
+        payload.reminder_hours !== APPOINTMENT_REMINDER_HOURS ||
+        !(remaining > 0 && remaining <= APPOINTMENT_REMINDER_WINDOW_MS)
       )
         return null;
     }

@@ -11,6 +11,9 @@ export const NOTIFICATION_EVENT_STATUSES = [
 
 export const NOTIFICATION_CHANNELS = ['whatsapp', 'sms', 'email', 'dashboard'] as const;
 
+export const APPOINTMENT_REMINDER_HOURS = 3;
+export const APPOINTMENT_REMINDER_WINDOW_MS = APPOINTMENT_REMINDER_HOURS * 60 * 60 * 1000;
+
 export const NOTIFICATION_RECIPIENT_TYPES = [
   'patient',
   'clinic_admin',

@@ -1121,16 +1121,7 @@ export class AppointmentLifecycleRepository {
             'appointment.rescheduled',
             'appointment.cancelled',
           ]),
-          or(
-            and(
-              eq(appointmentEvents.eventType, 'appointment.cancelled'),
-              sql`${clinicDateOfInstant(appointmentEvents.createdAt, clinicId)} >= ${retentionStartDate}`,
-            ),
-            and(
-              eq(appointmentEvents.eventType, 'appointment.rescheduled'),
-              sql`${appointmentRequests.appointmentStart}::date >= ${retentionStartDate}`,
-            ),
-          ),
+          sql`${clinicDateOfInstant(appointmentEvents.createdAt, clinicId)} >= ${retentionStartDate}`,
         ),
       )
       .orderBy(desc(appointmentEvents.createdAt), desc(appointmentEvents.id))

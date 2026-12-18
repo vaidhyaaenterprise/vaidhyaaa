@@ -1159,6 +1159,7 @@ describe('AppointmentsPageContent', () => {
 
   it('shows completed activity only within its three-day retention window', async () => {
     const clinicToday = getClinicDate(new Date(), 'Asia/Kolkata');
+    const futureAppointment = shiftDate(clinicToday, 7);
     mockedFetchAppointments.mockResolvedValue([]);
     mockedFetchAppointmentActivity.mockResolvedValue([
       appointmentActivityRow(
@@ -1182,13 +1183,16 @@ describe('AppointmentsPageContent', () => {
         shiftDate(clinicToday, -5),
         shiftDate(clinicToday, -3),
       ),
-      appointmentActivityRow(
-        'reschedule-expired',
-        'Expired reschedule',
-        'reschedule',
-        shiftDate(clinicToday, -5),
-        shiftDate(clinicToday, -4),
-      ),
+      {
+        ...appointmentActivityRow(
+          'reschedule-expired',
+          'Expired reschedule',
+          'reschedule',
+          shiftDate(clinicToday, -5),
+          futureAppointment,
+        ),
+        occurred_at: `${shiftDate(clinicToday, -4)}T08:00:00.000Z`,
+      },
     ]);
 
     render(<AppointmentsPageContent />);
@@ -1197,6 +1201,11 @@ describe('AppointmentsPageContent', () => {
     expect(within(activityBlock).getByText('Retained cancellation')).toBeInTheDocument();
     expect(within(activityBlock).getByText('Retained reschedule')).toBeInTheDocument();
     expect(within(activityBlock).queryByText('Expired cancellation')).not.toBeInTheDocument();
+    expect(within(activityBlock).queryByText('Expired reschedule')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Filter appointments by date'), {
+      target: { value: futureAppointment },
+    });
     expect(within(activityBlock).queryByText('Expired reschedule')).not.toBeInTheDocument();
   });
 

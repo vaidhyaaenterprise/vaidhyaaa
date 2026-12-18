@@ -12,7 +12,6 @@ const validVercelEnv = parseApiEnv({
     'postgresql://postgres.project-ref:password@aws-0-us-east-2.pooler.supabase.com:6543/postgres?sslmode=require',
   JWT_SECRET: 'valid-random-test-secret-with-more-than-32-characters',
   INTEGRATION_API_TOKEN: 'integration-test-token-with-at-least-32-characters',
-  INTEGRATION_API_CLINIC_IDS: '00000000-0000-4000-8000-000000000001',
 });
 
 describe('assertVercelDeploymentEnv', () => {
@@ -24,12 +23,6 @@ describe('assertVercelDeploymentEnv', () => {
 
   it('accepts a production-safe Vercel environment', () => {
     expect(() => assertVercelDeploymentEnv(validVercelEnv)).not.toThrow();
-  });
-
-  it('requires explicit clinic access in production', () => {
-    expect(() =>
-      assertVercelDeploymentEnv({ ...validVercelEnv, INTEGRATION_API_CLINIC_IDS: undefined }),
-    ).toThrow('INTEGRATION_API_CLINIC_IDS');
   });
 
   it('rejects the Supabase session pooler', () => {

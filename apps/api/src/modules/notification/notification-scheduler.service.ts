@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common
 import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
 import type { ApiEnv } from '@vaidya/config';
 import { flushAllLogs } from '@vaidya/logging';
+import { APPOINTMENT_REMINDER_HOURS, APPOINTMENT_REMINDER_WINDOW_MS } from '@vaidya/shared';
 import { API_ENV } from '../../config/api-config.module';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
@@ -9,7 +10,6 @@ import { AppointmentWhatsAppService } from './appointment-whatsapp.service';
 import { NotificationOutboxService } from './notification-outbox.service';
 
 const HOUR_MS = 60 * 60 * 1000;
-const REMINDER_GRACE_MS = 5 * 60 * 1000;
 const IST_OFFSET_MS = 330 * 60 * 1000;
 
 export function dailyDigestReportDate(now: Date): string | null {
@@ -120,10 +120,7 @@ export class NotificationSchedulerService implements OnModuleDestroy {
     for (const appointment of appointments) {
       if (appointment.status !== 'confirmed' || !appointment.patientPhone?.trim()) continue;
       const remaining = new Date(appointment.appointmentStartUtc).getTime() - now.getTime();
-      if (!(remaining > 0 && remaining <= 24 * HOUR_MS)) continue;
-      const lead = remaining > HOUR_MS ? 24 : 1;
-      // Missed jobs must not turn a 24-hour reminder into a late same-day alert.
-      if (remaining <= lead * HOUR_MS - REMINDER_GRACE_MS) continue;
+      if (!(remaining > 0 && remaining <= APPOINTMENT_REMINDER_WINDOW_MS)) continue;
       const version = appointment.scheduleVersion;
       const event = await this.outbox
         .enqueue({
@@ -147,9 +144,9 @@ export class NotificationSchedulerService implements OnModuleDestroy {
             service_name: appointment.serviceName,
             patient_name: appointment.patientName,
             recipient_patient_id: appointment.patientId,
-            reminder_hours: lead,
+            reminder_hours: APPOINTMENT_REMINDER_HOURS,
           },
-          deduplicationKey: `appointment.reminder:${appointment.appointmentId}:${version}:${lead}`,
+          deduplicationKey: `appointment.reminder:${appointment.appointmentId}:${version}:${APPOINTMENT_REMINDER_HOURS}`,
         })
         .catch(() => {
           failed = true;

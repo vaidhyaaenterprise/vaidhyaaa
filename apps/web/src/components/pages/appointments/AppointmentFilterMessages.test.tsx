@@ -147,7 +147,13 @@ describe('Appointment date-filter messages', () => {
       screen.getByText('Unconfirmed appointments stay here for 3 days after the appointment date.'),
     ).toBeInTheDocument();
     expect(screen.getByText('No missed actions')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Reschedule / cancel' })).toBeInTheDocument();
     expect(screen.getByText('No pending requests or recent changes')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Completed reschedules and cancellations stay here for 3 days after the change is saved.',
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/28\/10\/2026/)).not.toBeInTheDocument();
   });
 });

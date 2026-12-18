@@ -43,24 +43,16 @@ function setup(storedSessionId: string) {
 describe('Conversation request retries', () => {
   it('replays the stored response for the same conversation', async () => {
     const { cached, repositories, service } = setup('session-1');
-    await expect(service.sendMessage('session-1', input, [clinicId])).resolves.toEqual(cached);
+    await expect(service.sendMessage('session-1', input)).resolves.toEqual(cached);
     expect(repositories.messageIdempotency.create).not.toHaveBeenCalled();
   });
 
   it('returns a conflict when another conversation already owns the request key', async () => {
     const { lock, repositories, service } = setup('session-1');
-    await expect(service.sendMessage('session-2', input, [clinicId])).rejects.toMatchObject({
+    await expect(service.sendMessage('session-2', input)).rejects.toMatchObject({
       code: 'IDEMPOTENCY_CONFLICT',
     });
     expect(repositories.messageIdempotency.create).not.toHaveBeenCalled();
     expect(lock.release).toHaveBeenCalledOnce();
-  });
-
-  it('enforces the integration clinic scope before looking up a cached response', async () => {
-    const { repositories, service } = setup('session-1');
-    await expect(service.sendMessage('session-1', input, ['other-clinic'])).rejects.toMatchObject({
-      status: 403,
-    });
-    expect(repositories.messageIdempotency.findByKey).not.toHaveBeenCalled();
   });
 });

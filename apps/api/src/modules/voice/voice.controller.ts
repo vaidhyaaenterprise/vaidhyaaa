@@ -1,5 +1,4 @@
-import { Body, Controller, Inject, Param, Post, Req } from '@nestjs/common';
-import type { FastifyRequest } from 'fastify';
+import { Body, Controller, Inject, Param, Post } from '@nestjs/common';
 
 import {
   AppError,
@@ -10,7 +9,6 @@ import {
 } from '@vaidya/shared';
 
 import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
-import { integrationClinicIds } from '../../common/guards/integration-token.guard';
 
 import { VoiceCallSessionServiceImpl } from './voice-call-session.service';
 
@@ -23,70 +21,42 @@ export class VoiceController {
   ) {}
 
   @Post('incoming')
-  async incoming(@Body() body: unknown, @Req() request: FastifyRequest) {
+  async incoming(@Body() body: unknown) {
     const parsed = voiceIncomingCallSchema.safeParse(body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', 'Invalid incoming voice call payload.');
     }
 
-    const result = await this.voiceCallSession.handleIncomingCall(
-      parsed.data,
-      integrationClinicIds(request),
-    );
-    return result;
+    return this.voiceCallSession.handleIncomingCall(parsed.data);
   }
 
   @Post(':callId/transcript-turn')
-  async transcriptTurn(
-    @Param('callId') callId: string,
-    @Body() body: unknown,
-    @Req() request: FastifyRequest,
-  ) {
+  async transcriptTurn(@Param('callId') callId: string, @Body() body: unknown) {
     const parsed = voiceTranscriptTurnSchema.safeParse(body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', 'Invalid voice transcript turn payload.');
     }
 
-    return this.voiceCallSession.processTranscriptTurn(
-      callId,
-      parsed.data,
-      integrationClinicIds(request),
-    );
+    return this.voiceCallSession.processTranscriptTurn(callId, parsed.data);
   }
 
   @Post(':callId/events')
-  async callEvent(
-    @Param('callId') callId: string,
-    @Body() body: unknown,
-    @Req() request: FastifyRequest,
-  ) {
+  async callEvent(@Param('callId') callId: string, @Body() body: unknown) {
     const parsed = voiceCallEventSchema.safeParse(body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', 'Invalid voice call event payload.');
     }
 
-    return this.voiceCallSession.processCallEvent(
-      callId,
-      parsed.data,
-      integrationClinicIds(request),
-    );
+    return this.voiceCallSession.processCallEvent(callId, parsed.data);
   }
 
   @Post(':callId/recording-ready')
-  async recordingReady(
-    @Param('callId') callId: string,
-    @Body() body: unknown,
-    @Req() request: FastifyRequest,
-  ) {
+  async recordingReady(@Param('callId') callId: string, @Body() body: unknown) {
     const parsed = voiceRecordingReadySchema.safeParse(body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', 'Invalid recording-ready payload.');
     }
 
-    return this.voiceCallSession.handleRecordingReady(
-      callId,
-      parsed.data,
-      integrationClinicIds(request),
-    );
+    return this.voiceCallSession.handleRecordingReady(callId, parsed.data);
   }
 }

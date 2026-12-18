@@ -115,13 +115,13 @@ describe('filterMissedPendingAppointments', () => {
 });
 
 describe('filterRetainedAppointmentActivities', () => {
-  it('retains cancellations for three clinic days and reschedules through three days after the latest appointment', () => {
+  it('retains reschedules and cancellations through the third clinic day after each change', () => {
     const result = filterRetainedAppointmentActivities(
       [
         activity('cancel-boundary', 'cancel', '2026-09-10', '2026-09-16T18:30:00.000Z'),
         activity('cancel-expired', 'cancel', '2026-09-19', '2026-09-16T18:29:59.000Z'),
-        activity('reschedule-boundary', 'reschedule', '2026-09-17', '2026-09-10T08:00:00Z'),
-        activity('reschedule-expired', 'reschedule', '2026-09-16', '2026-09-19T08:00:00Z'),
+        activity('reschedule-boundary', 'reschedule', '2026-09-25', '2026-09-16T18:31:00Z'),
+        activity('reschedule-expired', 'reschedule', '2026-09-25', '2026-09-16T18:29:59.000Z'),
         activity('reschedule-future', 'reschedule', '2026-09-25', '2026-09-19T08:00:00Z'),
       ],
       '2026-09-20',
@@ -130,8 +130,8 @@ describe('filterRetainedAppointmentActivities', () => {
 
     expect(result.map((item) => item.id)).toEqual([
       'reschedule-future',
-      'cancel-boundary',
       'reschedule-boundary',
+      'cancel-boundary',
     ]);
   });
 
@@ -156,12 +156,12 @@ describe('filterRetainedAppointmentActivities', () => {
     ).toEqual([]);
   });
 
-  it('keeps only the final reschedule and retains it by the latest appointment date', () => {
-    const original = activity('first', 'reschedule', '2026-10-19', '2026-10-10T08:00:00Z');
+  it('keeps only the final reschedule within the change window', () => {
+    const original = activity('first', 'reschedule', '2026-10-25', '2026-10-20T08:00:00Z');
     const latest = {
       ...original,
       id: 'latest',
-      occurredAt: '2026-10-11T08:00:00Z',
+      occurredAt: '2026-10-21T08:00:00Z',
       appointmentDate: '2026-10-30',
     };
     expect(

@@ -3,7 +3,11 @@ import { and, asc, desc, eq, exists, gt, isNull, lt, or, sql } from 'drizzle-orm
 import type { ClinicRole } from '@vaidya/shared';
 
 import type { Database } from '../client';
-import { clinics, clinicUsers, doctors, otpChallenges, users } from '../schema';
+import { authPortalSessions, clinics, clinicUsers, doctors, otpChallenges, users } from '../schema';
+
+const portalSessionRemainingMs = sql<number>`
+  (extract(epoch FROM (${authPortalSessions.expiresAt} - now())) * 1000)::integer
+`;
 
 export class AuthRepository {
   constructor(private readonly db: Database) {}
@@ -36,6 +40,59 @@ export class AuthRepository {
       RETURNING token_hash
     `);
     return inserted.length === 1;
+  }
+
+  async createPortalSession(userId: string, tokenHash: string, timeoutMs: number): Promise<void> {
+    await this.db.execute(sql`
+      WITH expired AS (
+        DELETE FROM ${authPortalSessions} WHERE ${authPortalSessions.expiresAt} <= now()
+      )
+      INSERT INTO ${authPortalSessions} (token_hash, user_id, expires_at)
+      VALUES (${tokenHash}, ${userId}, now() + ${timeoutMs}::integer * interval '1 millisecond')
+    `);
+  }
+
+  findActivePortalSessionUser(userId: string, tokenHash: string) {
+    return this.db
+      .select({ user: users, expiresInMs: portalSessionRemainingMs })
+      .from(authPortalSessions)
+      .innerJoin(users, eq(users.id, authPortalSessions.userId))
+      .where(
+        and(
+          eq(authPortalSessions.userId, userId),
+          eq(authPortalSessions.tokenHash, tokenHash),
+          gt(authPortalSessions.expiresAt, sql`now()`),
+        ),
+      )
+      .limit(1);
+  }
+
+  async extendPortalSession(userId: string, tokenHash: string, remainingMs: number) {
+    const [session] = await this.db
+      .update(authPortalSessions)
+      .set({
+        expiresAt: sql`greatest(
+          ${authPortalSessions.expiresAt},
+          now() + ${remainingMs}::integer * interval '1 millisecond'
+        )`,
+      })
+      .where(
+        and(
+          eq(authPortalSessions.userId, userId),
+          eq(authPortalSessions.tokenHash, tokenHash),
+          gt(authPortalSessions.expiresAt, sql`now()`),
+        ),
+      )
+      .returning({ expiresInMs: portalSessionRemainingMs });
+    return session?.expiresInMs;
+  }
+
+  async deletePortalSession(tokenHash: string, db: Database = this.db): Promise<boolean> {
+    const deleted = await db
+      .delete(authPortalSessions)
+      .where(eq(authPortalSessions.tokenHash, tokenHash))
+      .returning({ tokenHash: authPortalSessions.tokenHash });
+    return deleted.length === 1;
   }
 
   async takePasswordAttempt(userId: string): Promise<boolean> {

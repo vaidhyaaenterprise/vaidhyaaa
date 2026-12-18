@@ -1,5 +1,4 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { assertIntegrationClinic } from '../../common/guards/integration-token.guard';
 import { isCallRecordingAvailable } from '../../common/call-recording-retention';
 import { isManagedCallRecordingKey } from '../../common/call-recording-key';
 
@@ -56,10 +55,7 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     this.repos = createRepositories(connection.db);
   }
 
-  async handleIncomingCall(
-    input: VoiceIncomingCallInput,
-    clinicIds?: readonly string[],
-  ): Promise<VoiceIncomingCallResponse> {
+  async handleIncomingCall(input: VoiceIncomingCallInput): Promise<VoiceIncomingCallResponse> {
     const [telephonySettings] = await this.repos.voice.findTelephonyByProviderNumber(
       input.provider,
       input.provider_number,
@@ -69,7 +65,6 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     }
 
     const clinicId = telephonySettings.clinicId;
-    assertIntegrationClinic(clinicId, clinicIds);
     const [[settings], [clinic]] = await Promise.all([
       this.repos.clinics.findClinicSettings(clinicId),
       this.repos.clinics.findClinicById(clinicId),
@@ -192,9 +187,8 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
   async processTranscriptTurn(
     callId: string,
     input: VoiceTranscriptTurnInput,
-    clinicIds?: readonly string[],
   ): Promise<Record<string, unknown>> {
-    const call = await this.requireCall(callId, clinicIds);
+    const call = await this.requireCall(callId);
 
     if (!call.sessionId) {
       throw new AppError('VALIDATION_ERROR', 'Call has no linked conversation session.');
@@ -240,9 +234,8 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
   async processCallEvent(
     callId: string,
     input: VoiceCallEventInput,
-    clinicIds?: readonly string[],
   ): Promise<Record<string, unknown>> {
-    const call = await this.requireCall(callId, clinicIds);
+    const call = await this.requireCall(callId);
     const endedAt = input.event_type === 'call_ended' ? new Date() : undefined;
 
     const [updated] = await this.repos.voice.updateCall(call.clinicId, call.id, {
@@ -277,9 +270,8 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
   async handleRecordingReady(
     callId: string,
     input: VoiceRecordingReadyInput,
-    clinicIds?: readonly string[],
   ): Promise<Record<string, unknown>> {
-    const call = await this.requireCall(callId, clinicIds);
+    const call = await this.requireCall(callId);
     const [settings] = await this.repos.clinics.findClinicSettings(call.clinicId);
     const retentionDays =
       settings?.recordingRetentionDays ?? this.env.DEFAULT_RECORDING_RETENTION_DAYS;
@@ -323,12 +315,11 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
     };
   }
 
-  private async requireCall(callId: string, clinicIds?: readonly string[]) {
+  private async requireCall(callId: string) {
     const [call] = await this.repos.voice.findCallByIdGlobal(callId);
     if (!call) {
       throw new AppError('NOT_FOUND', 'Call not found.');
     }
-    assertIntegrationClinic(call.clinicId, clinicIds);
     return call;
   }
 

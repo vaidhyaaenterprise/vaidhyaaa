@@ -5,6 +5,7 @@ import { formatDoctorName } from '@/lib/doctor-name';
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import {
+  APPOINTMENT_ACTIVITY_RETENTION_DAYS,
   exactTimeInputValue,
   getRequestedRescheduleSlot,
   latestAppointmentActivities,
@@ -34,11 +35,12 @@ export function RescheduleCancelRequests({
   const { effectiveRole } = useAuth();
   const isAdmin = effectiveRole === 'admin';
   const latestActivities = latestAppointmentActivities(activities);
+  const retentionDescription = `Completed reschedules and cancellations stay here for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the change is saved.`;
 
   if (!isAdmin) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel</h2>
         <p className="text-sm text-slate-500">Only admins can view reschedule/cancel requests.</p>
       </div>
     );
@@ -61,7 +63,8 @@ export function RescheduleCancelRequests({
   if (requests.length === 0 && latestActivities.length === 0) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel</h2>
+        <p className="mb-4 text-sm text-slate-500">{retentionDescription}</p>
         <p className="text-sm text-slate-500">
           {dateLabel
             ? `No pending requests or recent changes for appointments on ${dateLabel}.`
@@ -73,7 +76,8 @@ export function RescheduleCancelRequests({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel requests</h2>
+      <h2 className="mb-4 text-lg font-bold text-slate-900">Reschedule / cancel</h2>
+      <p className="mb-4 text-sm text-slate-500">{retentionDescription}</p>
       {requests.length > 0 ? (
         <section aria-labelledby="pending-appointment-requests-heading" className="mb-5">
           <h3

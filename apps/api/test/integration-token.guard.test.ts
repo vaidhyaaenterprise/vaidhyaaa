@@ -276,9 +276,9 @@ describe('integration authentication over real HTTP routes', () => {
     expect(response.body).not.toContain(TOKEN);
   });
 
-  it('restricts a valid integration key to its configured clinic and operations', async () => {
-    const otherClinic = '00000000-0000-4000-8000-000000000002';
-    env.INTEGRATION_API_CLINIC_IDS = [clinicId];
+  it('accepts hosted tool requests and enforces the configured operation scopes', async () => {
+    const previousAppEnv = env.APP_ENV;
+    env.APP_ENV = 'production';
     env.INTEGRATION_API_SCOPES = ['tools:read'];
     const headers = { 'x-api-key': TOKEN };
     try {
@@ -288,12 +288,6 @@ describe('integration authentication over real HTTP routes', () => {
         headers,
       });
       expect(allowed.statusCode).toBe(200);
-      const inaccessible = await app.inject({
-        method: 'GET',
-        url: `/v1/api/tools/patient-names?clinic_id=${otherClinic}&session_id=${callerSessionId}&phone=9876543210&service_key=general_consultation`,
-        headers,
-      });
-      expect(inaccessible.statusCode).toBe(403);
       const readOnly = await app.inject({
         method: 'POST',
         url: '/v1/api/tools/create-appointment-fast',
@@ -304,7 +298,7 @@ describe('integration authentication over real HTTP routes', () => {
       expect(patientNames).toHaveBeenCalledOnce();
       expect(booking).not.toHaveBeenCalled();
     } finally {
-      delete env.INTEGRATION_API_CLINIC_IDS;
+      env.APP_ENV = previousAppEnv;
       delete env.INTEGRATION_API_SCOPES;
     }
   });

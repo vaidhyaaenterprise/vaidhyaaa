@@ -173,9 +173,7 @@ export function filterRecentAppointments<T extends Appointment>(
 }
 
 /**
- * Cancellation history is retained for three clinic-calendar days after the
- * cancellation. Reschedule history is retained through three days after the
- * appointment's latest scheduled date.
+ * Keep both kinds of change through the third clinic day after they were saved.
  */
 export function filterRetainedAppointmentActivities<T extends AppointmentActivity>(
   activities: readonly T[],
@@ -185,12 +183,8 @@ export function filterRetainedAppointmentActivities<T extends AppointmentActivit
   const retentionStartDate = shiftIsoDate(clinicDate, -APPOINTMENT_ACTIVITY_RETENTION_DAYS);
 
   return latestAppointmentActivities(activities).filter((activity) => {
-    if (activity.actionType === 'reschedule') {
-      return activity.appointmentDate >= retentionStartDate;
-    }
-
-    const cancellationDate = dateInTimezone(new Date(activity.occurredAt), clinicTimezone);
-    return cancellationDate !== null && cancellationDate >= retentionStartDate;
+    const changeDate = dateInTimezone(new Date(activity.occurredAt), clinicTimezone);
+    return changeDate !== null && changeDate >= retentionStartDate;
   });
 }
 

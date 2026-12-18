@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { DatabaseService, sql } from '@vaidya/db';
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
+import { AuthService } from '../src/modules/auth/auth.service';
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp } from './test-app';
 import { SEED } from './test-constants';
@@ -33,6 +36,54 @@ describe('clinic login provisioning with JWT authentication', () => {
     process.env.AUTH_MODE = 'jwt';
     await prepareTestDatabase();
     app = await createTestApp();
+  });
+
+  it('expires after 48 hours from the last input and leaves passive requests on the existing deadline', async () => {
+    const auth = app.get(AuthService);
+    const { database } = app.get(DatabaseService);
+    const token = await auth.createAccessToken(SEED.CLINIC_ADMIN_ID, {
+      clinicId: SEED.CLINIC_ID,
+      clinicRole: 'clinic_admin',
+    });
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const headers = bearerHeaders(token);
+    const timeoutMs = 48 * 60 * 60 * 1000;
+    const me = () => app.inject({ method: 'GET', url: '/v1/me', headers });
+    const activity = (idleForMs: number) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/session/activity',
+        headers,
+        payload: { idle_for_ms: idleForMs },
+      });
+    const expiry = (response: { json: () => unknown }) =>
+      (apiSuccessBodySchema.parse(response.json()).data as { session_expires_in_ms: number })
+        .session_expires_in_ms;
+
+    const signedIn = await me();
+    expect(signedIn.statusCode).toBe(200);
+    expect(expiry(signedIn)).toBeGreaterThan(timeoutMs - 5_000);
+    expect(expiry(signedIn)).toBeLessThanOrEqual(timeoutMs);
+
+    await database.execute(sql`
+      UPDATE auth_portal_sessions SET expires_at = now() + interval '1 minute'
+      WHERE token_hash = ${tokenHash}
+    `);
+    expect(expiry(await me())).toBeLessThanOrEqual(60_000);
+    expect((await activity(-1)).statusCode).toBe(400);
+    expect(expiry(await me())).toBeLessThanOrEqual(60_000);
+
+    const renewed = await activity(10_000);
+    expect(renewed.statusCode).toBe(200);
+    expect(expiry(renewed)).toBe(timeoutMs - 10_000);
+    expect(expiry(await me())).toBeGreaterThan(timeoutMs - 15_000);
+
+    await database.execute(sql`
+      UPDATE auth_portal_sessions SET expires_at = now() - interval '1 millisecond'
+      WHERE token_hash = ${tokenHash}
+    `);
+    expect((await me()).statusCode).toBe(401);
+    expect((await activity(0)).statusCode).toBe(401);
   });
 
   afterAll(async () => {

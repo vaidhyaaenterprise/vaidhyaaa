@@ -1,47 +1,44 @@
-import Image from 'next/image';
 import Link from 'next/link';
 
 import { VaidhyaaMark } from '@/components/brand/VaidhyaaMark';
 
+import { AcousticRibbons } from './AcousticRibbons';
 import styles from './LandingPage.module.css';
+
+const sampleBooking = {
+  doctor: 'Dr. Prem · Cardiology',
+  schedule: 'Tomorrow · 10:30 AM',
+  confirmation: 'Yes, please book it.',
+};
 
 const transcript = [
   { speaker: 'Patient', text: 'Hi, I’m Anitha. Can I see Dr. Prem tomorrow?' },
   { speaker: 'Vaidhyaa', text: 'Tomorrow at 10:30 AM is available. Shall I book it?' },
-  { speaker: 'Patient', text: 'Yes, please book it.' },
+  { speaker: 'Patient', text: sampleBooking.confirmation },
   { speaker: 'Vaidhyaa', text: 'You’re booked with Dr. Prem tomorrow at 10:30 AM.' },
 ] as const;
 
 const appointment = [
   ['Patient', 'Anitha'],
-  ['Doctor', 'Dr. Prem · Cardiology'],
-  ['Appointment', 'Tomorrow · 10:30 AM'],
+  ['Doctor', sampleBooking.doctor],
+  ['Appointment', sampleBooking.schedule],
   ['Notification', 'Patient + clinic + doctor'],
 ] as const;
 
 const registerHref = '/login?mode=register';
+const waveHeights = [
+  [8, 22, 38, 49, 43, 29, 17, 8, 5],
+  [7, 14, 24, 30, 26, 18, 22, 15, 7],
+] as const;
 
 export function LandingPage() {
   return (
     <div className={styles.landing}>
       <header className={styles.header}>
         <nav className={styles.nav} aria-label="Main navigation">
-          <Link href="/" aria-label="Vaidhyaa home">
-            <picture>
-              <source
-                media="(prefers-reduced-motion: no-preference)"
-                srcSet="/brand/vaidhyaa-wordmark.gif"
-              />
-              <Image
-                src="/brand/vaidhyaa-wordmark.png"
-                width={860}
-                height={260}
-                alt=""
-                unoptimized
-                loading="eager"
-                className={styles.headerLogo}
-              />
-            </picture>
+          <Link href="/" aria-label="Vaidhyaa home" className={styles.headerBrand}>
+            <VaidhyaaMark className={styles.headerMark} />
+            <span>Vaidhyaa</span>
           </Link>
           <div className={styles.actions}>
             <Link href="/login" className={styles.signIn}>
@@ -55,32 +52,69 @@ export function LandingPage() {
       </header>
 
       <main>
-        <section className={styles.hero} aria-labelledby="landing-title">
-          <div className={styles.heroBrand}>
-            <VaidhyaaMark className={styles.heroMark} />
-            <span>Vaidhyaa</span>
-          </div>
-          <div className={styles.labels}>
-            <span>AI voice receptionist</span>
-            <p>Tamil · Hindi · English</p>
-          </div>
-          <h1 id="landing-title">
-            The patient calls.
-            <span>Vaidhyaa moves the clinic.</span>
-          </h1>
-          <p className={styles.heroDescription}>
-            A multilingual AI voice agent that answers with empathy, books with live availability
-            and keeps every doctor and administrator in the loop.
-          </p>
-          <div className={`${styles.actions} ${styles.heroActions}`}>
-            <a href="#voice-agent-demo" className={styles.primary}>
-              See Vaidhyaa in action <span aria-hidden="true">↓</span>
-            </a>
-            <Link href={registerHref} className={styles.secondary}>
-              Register your clinic
-            </Link>
-          </div>
-        </section>
+        <div className={styles.opening}>
+          <section className={styles.hero} aria-labelledby="landing-title">
+            <div className={styles.heroArtwork} aria-hidden="true">
+              <div className={styles.acousticRings} />
+              {waveHeights.map((heights, index) => (
+                <div
+                  key={index}
+                  className={`${styles.heroWave} ${index === 0 ? styles.waveLeft : styles.waveRight}`}
+                >
+                  {heights.map((height, bar) => (
+                    <span
+                      key={bar}
+                      style={{ height, animationDelay: `-${(bar + index) * 120}ms` }}
+                    />
+                  ))}
+                </div>
+              ))}
+              <AcousticRibbons />
+            </div>
+            <div className={styles.heroContent}>
+              <div className={styles.heroBrand}>
+                <span className={styles.heroMarkTile}>
+                  <VaidhyaaMark className={styles.heroMark} />
+                </span>
+                <span>Vaidhyaa</span>
+              </div>
+              <div className={styles.labels}>
+                <span>AI voice receptionist</span>
+                <p>Tamil · Hindi · English</p>
+              </div>
+              <div className={styles.heroCopy}>
+                <h1 id="landing-title">
+                  The patient calls.
+                  <span>Vaidhyaa moves the clinic.</span>
+                </h1>
+                <p className={styles.heroDescription}>
+                  A multilingual AI voice agent that answers with empathy, books with live
+                  availability and keeps every doctor and administrator in the loop.
+                </p>
+              </div>
+              <div className={`${styles.actions} ${styles.heroActions}`}>
+                <a href="#voice-agent-demo" className={styles.primary}>
+                  See Vaidhyaa in action <span aria-hidden="true">↓</span>
+                </a>
+                <Link href={registerHref} className={styles.secondary}>
+                  Register your clinic
+                </Link>
+              </div>
+            </div>
+          </section>
+          <aside className={styles.callSummary} aria-label="Sample call summary">
+            <div className={styles.callSummaryInner}>
+              <div className={styles.callSummaryGroup}>
+                <a href="#voice-agent-demo">Sample patient call</a>
+                <span>{sampleBooking.doctor}</span>
+              </div>
+              <div className={styles.callSummaryGroup}>
+                <span>Appointment · {sampleBooking.schedule}</span>
+                <q>{sampleBooking.confirmation}</q>
+              </div>
+            </div>
+          </aside>
+        </div>
 
         <section
           id="voice-agent-demo"

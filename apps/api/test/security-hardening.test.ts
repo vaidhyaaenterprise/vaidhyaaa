@@ -44,8 +44,8 @@ describe('portal security controls on the migrated database', () => {
     const auth = app.get(AuthService);
     const { database } = app.get(DatabaseService);
     const scope = { clinicId: SEED.CLINIC_ID, clinicRole: role };
-    const first = auth.createAccessToken(userId, scope);
-    const second = auth.createAccessToken(userId, scope);
+    const first = await auth.createAccessToken(userId, scope);
+    const second = await auth.createAccessToken(userId, scope);
     const headers = {
       ...devAuthHeaders({ userId, clinicId: SEED.CLINIC_ID, role }),
       authorization: `Bearer ${first}`,

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
-import { assertIntegrationClinic } from '../../common/guards/integration-token.guard';
 
 import { type ApiEnv } from '@vaidya/config';
 import {
@@ -124,15 +123,11 @@ export class ConversationService {
     return this.toSessionResponse(session);
   }
 
-  async getSession(
-    sessionId: string,
-    clinicIds?: readonly string[],
-  ): Promise<{
+  async getSession(sessionId: string): Promise<{
     session: ConversationSessionResponse;
     messages: ConversationMessageResponse[];
   }> {
     const session = await this.requireSession(sessionId);
-    assertIntegrationClinic(session.clinicId, clinicIds);
     await this.assertVoiceTranscriptAvailable(session);
     const messages = await this.repos.conversationMessages.listBySession(
       session.clinicId,
@@ -148,14 +143,12 @@ export class ConversationService {
   async sendMessage(
     sessionId: string,
     input: SendConversationMessageInput,
-    clinicIds?: readonly string[],
   ): Promise<{
     session: ConversationSessionResponse;
     patient_message: ConversationMessageResponse;
     assistant_message: ConversationMessageResponse;
   }> {
     const session = await this.requireSession(sessionId);
-    assertIntegrationClinic(session.clinicId, clinicIds);
     const lockKey = sessionLockKey(sessionId);
     const acquired = await this.lockService.acquire(lockKey, SESSION_LOCK_TTL_MS);
 

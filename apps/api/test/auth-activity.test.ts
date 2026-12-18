@@ -36,6 +36,8 @@ function setup(memberships = [adminMembership, doctorMembership]) {
     findUserByUsernameOrEmail: vi.fn().mockResolvedValue([user]),
     takePasswordAttempt: vi.fn().mockResolvedValue(true),
     clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
+    createPortalSession: vi.fn().mockResolvedValue(undefined),
+    findActivePortalSessionUser: vi.fn().mockResolvedValue([{ user, expiresInMs: 172_800_000 }]),
     findUserByIdentifier: vi.fn().mockResolvedValue([user]),
     findUserById: vi.fn().mockResolvedValue([user]),
     listActiveClinicMemberships: vi.fn().mockResolvedValue(memberships),
@@ -161,7 +163,7 @@ describe('Actual successful portal sign-ins', () => {
 
   it('does not treat creating/restoring a bearer token or loading /me as a new login', async () => {
     const { service, insertAuthEvent } = setup();
-    const token = service.createAccessToken(userId, { clinicId, clinicRole: 'doctor' });
+    const token = await service.createAccessToken(userId, { clinicId, clinicRole: 'doctor' });
     const auth = await service.authenticateBearerToken(token);
     await service.getMe(auth);
     await service.authenticateBearerToken(token);
@@ -182,6 +184,7 @@ describe('Actual successful portal sign-ins', () => {
       clinicId,
       clinicRole: 'doctor',
       doctorId,
+      sessionExpiresInMs: 172_800_000,
     });
     expect(insertAuthEvent).toHaveBeenCalledOnce();
     expect(insertAuthEvent).toHaveBeenCalledWith({

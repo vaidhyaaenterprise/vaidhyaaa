@@ -55,12 +55,12 @@ describe('appointment conflict detail queries', () => {
     expect(query.params).toContain(DOCTOR_ID);
   });
 
-  it('includes patient-call and doctor changes with the existing date retention and tenant guards', () => {
+  it('retains patient-call and doctor changes by the clinic date of the event', () => {
     const query = repository.listClinicAdminAppointmentActivities(CLINIC_ID).toSQL();
     const normalizedSql = query.sql.toLowerCase();
 
     expect(normalizedSql).toContain('"appointment_events"."created_at" at time zone');
-    expect(normalizedSql).toContain('"appointment_requests"."appointment_start"::date');
+    expect(normalizedSql).not.toContain('"appointment_requests"."appointment_start"::date');
     expect(normalizedSql).toContain('::date - 3');
     expect(normalizedSql).not.toContain('"actor_type"');
     expect(normalizedSql).toContain(

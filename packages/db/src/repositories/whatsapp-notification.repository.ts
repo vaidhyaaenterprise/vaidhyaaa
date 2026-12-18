@@ -1,5 +1,6 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { APPOINTMENT_REMINDER_HOURS, APPOINTMENT_REMINDER_WINDOW_MS } from '@vaidya/shared';
 
 import type { Database } from '../client';
 import {
@@ -84,6 +85,13 @@ export type WhatsAppDailyDigest = {
 
 const doctorUsers = alias(users, 'whatsapp_doctor_user');
 const startUtc = sql`(${appointmentRequests.appointmentStart} AT TIME ZONE ${clinics.timezone})`;
+const appointmentScheduleVersion = sql<string>`coalesce((
+  SELECT e.id::text FROM appointment_events e
+  WHERE e.clinic_id = ${appointmentRequests.clinicId}
+    AND e.appointment_request_id = ${appointmentRequests.id}
+    AND e.event_type IN ('appointment.created', 'appointment.created_manual', 'appointment.rescheduled')
+  ORDER BY e.created_at DESC, e.id DESC LIMIT 1
+), to_char(${appointmentRequests.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`;
 const portalNotificationPhone = sql<string | null>`coalesce(
   nullif(btrim(${clinicUsers.notificationPhone}), ''),
   ${users.phone}
@@ -125,13 +133,7 @@ export class WhatsAppNotificationRepository {
           ),
         appointmentUpdatedAt: appointmentRequests.updatedAt,
         appointmentCreatedAt: appointmentRequests.createdAt,
-        scheduleVersion: sql<string>`coalesce((
-          SELECT e.id::text FROM appointment_events e
-          WHERE e.clinic_id = ${appointmentRequests.clinicId}
-            AND e.appointment_request_id = ${appointmentRequests.id}
-            AND e.event_type IN ('appointment.created', 'appointment.created_manual', 'appointment.rescheduled')
-          ORDER BY e.created_at DESC, e.id DESC LIMIT 1
-        ), to_char(${appointmentRequests.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`,
+        scheduleVersion: appointmentScheduleVersion,
         status: appointmentRequests.status,
         patientId: appointmentRequests.patientId,
         patientName: appointmentRequests.patientName,
@@ -188,6 +190,31 @@ export class WhatsAppNotificationRepository {
   }
 
   listReminderCandidates(now: Date) {
+    const latestStart = new Date(now.getTime() + APPOINTMENT_REMINDER_WINDOW_MS);
+    const keyPrefix = sql`concat('appointment.reminder:', ${appointmentRequests.id}, ':', ${appointmentScheduleVersion}, ':')`;
+    const existingReminder = this.db
+      .select({ id: notificationEvents.id })
+      .from(notificationEvents)
+      .where(
+        and(
+          eq(notificationEvents.clinicId, appointmentRequests.clinicId),
+          or(
+            eq(
+              notificationEvents.deduplicationKey,
+              sql`${keyPrefix} || ${String(APPOINTMENT_REMINDER_HOURS)}::text`,
+            ),
+            // Keep already delivered or in-flight reminders from the previous schedule.
+            and(
+              inArray(notificationEvents.status, ['sent', 'processing', 'uncertain']),
+              inArray(sql`${notificationEvents.deduplicationKey}`, [
+                sql`${keyPrefix} || '1'`,
+                sql`${keyPrefix} || '24'`,
+              ]),
+            ),
+          ),
+        ),
+      );
+
     // Appointment wall clocks must be interpreted in their own clinic timezone.
     return this.appointmentQuery()
       .where(
@@ -197,7 +224,8 @@ export class WhatsAppNotificationRepository {
           eq(clinicServices.active, true),
           eq(appointmentRequests.status, 'confirmed'),
           gt(startUtc, sql`${now.toISOString()}::timestamptz`),
-          lte(startUtc, sql`${now.toISOString()}::timestamptz + interval '24 hours'`),
+          lte(startUtc, sql`${latestStart.toISOString()}::timestamptz`),
+          notExists(existingReminder),
         ),
       )
       .orderBy(startUtc, appointmentRequests.id);

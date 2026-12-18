@@ -45,6 +45,7 @@ const OTP_TTL_MS = 10 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_UNKNOWN_RESET_COOLDOWNS = 1024;
+const PORTAL_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 
 export type MeResponse = {
   user: {
@@ -61,6 +62,7 @@ export type MeResponse = {
     doctor_id: string | null;
     active: boolean;
   }>;
+  session_expires_in_ms?: number;
 };
 
 type DevAuthHint = {
@@ -73,11 +75,10 @@ type DevAuthHint = {
 type LoginScope = { clinicId: string; clinicRole: ClinicRole };
 type AccessTokenPayload = {
   sub: string;
-  exp: number;
   sessionVersion?: number;
   clinicId?: string;
   clinicRole?: ClinicRole;
-};
+} & ({ idle: true } | { idle?: false; exp: number });
 
 @Injectable()
 export class AuthService {
@@ -138,21 +139,34 @@ export class AuthService {
 
   async resolveAuthContext(
     hint: DevAuthHint,
-    session?: { tokenHash: string; version: number },
+    session?: { tokenHash: string; version: number; idle: boolean },
   ): Promise<AuthContext> {
     if (!hint.userId) {
       throw new AppError('UNAUTHORIZED', 'User identity is required.');
     }
 
-    const [user] = await this.repos.auth.findUserById(hint.userId, session?.tokenHash);
+    const [portalSession] = session?.idle
+      ? await this.repos.auth.findActivePortalSessionUser(hint.userId, session.tokenHash)
+      : [];
+    if (session?.idle && !portalSession) {
+      throw new AppError('UNAUTHORIZED', 'Portal session expired. Please sign in again.');
+    }
+
+    const user =
+      portalSession?.user ??
+      (await this.repos.auth.findUserById(hint.userId, session?.tokenHash))[0];
     if (!user || !user.active || (session && (user.sessionVersion ?? 0) !== session.version)) {
       throw new AppError('UNAUTHORIZED', 'User account is inactive or not found.');
     }
 
+    const identity = {
+      userId: user.id,
+      ...(portalSession ? { sessionExpiresInMs: portalSession.expiresInMs } : {}),
+    };
     const platformRole = user.platformRole as PlatformRole | null;
     if (platformRole === 'platform_admin' || platformRole === 'support') {
       return {
-        userId: user.id,
+        ...identity,
         platformRole,
         ...(hint.clinicId ? { clinicId: hint.clinicId } : {}),
       };
@@ -189,7 +203,7 @@ export class AuthService {
     }
 
     return {
-      userId: user.id,
+      ...identity,
       clinicId: membership.clinicId,
       clinicRole,
       doctorId,
@@ -213,29 +227,49 @@ export class AuthService {
       {
         tokenHash: createHash('sha256').update(token).digest('hex'),
         version: payload.sessionVersion ?? 0,
+        idle: payload.idle === true,
       },
     );
+  }
+
+  async recordPortalSessionActivity(auth: AuthContext, token: string, idleForMs: number) {
+    if (auth.sessionExpiresInMs === undefined) {
+      throw new AppError('UNAUTHORIZED', 'An active portal session is required.');
+    }
+    const expiresInMs = await this.repos.auth.extendPortalSession(
+      auth.userId,
+      createHash('sha256').update(token).digest('hex'),
+      PORTAL_IDLE_TIMEOUT_MS - idleForMs,
+    );
+    if (expiresInMs === undefined) {
+      throw new AppError('UNAUTHORIZED', 'Portal session expired. Please sign in again.');
+    }
+    return { session_expires_in_ms: expiresInMs };
   }
 
   async revokeAccessToken(token: string, requestId: string): Promise<void> {
     const payload = this.readAccessToken(token);
     const auth = await this.authenticateBearerToken(token);
+    const tokenHash = createHash('sha256').update(token).digest('hex');
     await this.dbService.withTransaction(async (tx) => {
-      const revoked = await this.repos.auth.revokeSession(
-        createHash('sha256').update(token).digest('hex'),
-        new Date(payload.exp * 1000),
-        tx,
-      );
+      const revoked =
+        payload.idle === true
+          ? await this.repos.auth.deletePortalSession(tokenHash, tx)
+          : await this.repos.auth.revokeSession(tokenHash, new Date(payload.exp * 1000), tx);
       if (!revoked || !auth.clinicId) return;
 
       const attribution = { clinicId: auth.clinicId, actorUserId: auth.userId, requestId };
       if (auth.clinicRole === 'doctor' && auth.doctorId) {
         await this.repos.portalActivity.insertAuthEvent(
-          { ...attribution, actorRole: 'doctor', doctorId: auth.doctorId }, tx, 'portal_signed_out',
+          { ...attribution, actorRole: 'doctor', doctorId: auth.doctorId },
+          tx,
+          'portal_signed_out',
         );
       } else if (auth.clinicRole === 'clinic_admin') {
         await this.repos.portalActivity.insertAuthEvent(
-          { ...attribution, actorRole: 'clinic_admin' }, tx, 'portal_signed_out',
+          { ...attribution, actorRole: 'clinic_admin' },
+          tx,
+          'portal_signed_out',
         );
       }
     });
@@ -247,8 +281,13 @@ export class AuthService {
       throw new AppError('NOT_FOUND', 'User not found.');
     }
 
+    const sessionExpiry =
+      auth.sessionExpiresInMs === undefined
+        ? {}
+        : { session_expires_in_ms: auth.sessionExpiresInMs };
     if (auth.platformRole === 'platform_admin' || auth.platformRole === 'support') {
       return {
+        ...sessionExpiry,
         user: {
           id: user.id,
           name: user.name,
@@ -263,6 +302,7 @@ export class AuthService {
 
     const memberships = await this.repos.auth.listActiveClinicMemberships(user.id);
     return {
+      ...sessionExpiry,
       user: {
         id: user.id,
         name: user.name,
@@ -362,7 +402,7 @@ export class AuthService {
   async verifyOtp(
     input: VerifyOtpInput,
     activityRequestId?: string,
-  ): Promise<{ access_token: string; user: MeResponse['user']; clinics: MeResponse['clinics'] }> {
+  ): Promise<MeResponse & { access_token: string }> {
     const [challenge] = await this.repos.auth.findActiveOtpChallenge(input.challenge_id);
 
     if (!challenge || challenge.purpose !== `login:${challenge.identifier}`) {
@@ -404,12 +444,12 @@ export class AuthService {
       auth.clinicId && auth.clinicRole
         ? { clinicId: auth.clinicId, clinicRole: auth.clinicRole }
         : undefined;
-    const accessToken = this.createAccessToken(user.id, scope, consumed.session_version);
+    const accessToken = await this.createAccessToken(user.id, scope, consumed.session_version);
     await this.recordSuccessfulSignIn(auth, activityRequestId);
     return {
       access_token: accessToken,
-      user: me.user,
-      clinics: me.clinics,
+      ...me,
+      session_expires_in_ms: PORTAL_IDLE_TIMEOUT_MS,
     };
   }
 
@@ -462,9 +502,7 @@ export class AuthService {
 
     if (platformRole !== 'platform_admin' && platformRole !== 'support') {
       // Login already loaded the user. Resolve and return memberships once
-      // instead of reloading the same user and memberships through
-      // resolveAuthContext() followed by getMe(). This cuts the normal login
-      // path from six sequential database round trips to three.
+      // instead of reloading them through resolveAuthContext() and getMe().
       const memberships = (await this.repos.auth.listActiveClinicMemberships(user.id)).filter(
         (row) => !requestedRole || row.role === requestedRole,
       );
@@ -500,11 +538,12 @@ export class AuthService {
 
     await this.repos.auth.touchUserLastLogin(user.id);
     await this.repos.auth.clearPasswordAttempts(user.id);
-    const accessToken = this.createAccessToken(user.id, loginScope, user.sessionVersion);
+    const accessToken = await this.createAccessToken(user.id, loginScope, user.sessionVersion);
     if (activityAuth) await this.recordSuccessfulSignIn(activityAuth, activityRequestId);
 
     return {
       access_token: accessToken,
+      session_expires_in_ms: PORTAL_IDLE_TIMEOUT_MS,
       user: {
         id: user.id,
         name: user.name,
@@ -792,11 +831,11 @@ export class AuthService {
     }
   }
 
-  createAccessToken(userId: string, scope?: LoginScope, sessionVersion = 0): string {
+  async createAccessToken(userId: string, scope?: LoginScope, sessionVersion = 0): Promise<string> {
     const payload = Buffer.from(
       JSON.stringify({
         sub: userId,
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 12,
+        idle: true,
         jti: randomUUID(),
         sessionVersion,
         ...scope,
@@ -805,11 +844,10 @@ export class AuthService {
     const signature = createHmac('sha256', this.env.JWT_SECRET)
       .update(`portal-session:${payload}`)
       .digest('base64url');
-    return `${payload}.${signature}`;
-  }
-
-  verifyAccessToken(token: string): string {
-    return this.readAccessToken(token).sub;
+    const token = `${payload}.${signature}`;
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    await this.repos.auth.createPortalSession(userId, tokenHash, PORTAL_IDLE_TIMEOUT_MS);
+    return token;
   }
 
   private readAccessToken(token: string): AccessTokenPayload {
@@ -839,7 +877,11 @@ export class AuthService {
       Buffer.from(payloadPart, 'base64url').toString(),
     ) as AccessTokenPayload;
 
-    if (!payload.sub || !payload.exp || payload.exp < Math.floor(Date.now() / 1000)) {
+    if (
+      !payload.sub ||
+      (payload.idle !== true &&
+        (!Number.isFinite(payload.exp) || payload.exp < Math.floor(Date.now() / 1000)))
+    ) {
       throw new AppError('UNAUTHORIZED', 'Access token expired.');
     }
 

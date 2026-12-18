@@ -41,10 +41,6 @@ import {
   summarizeAvailability,
 } from '../slots/availability-summary';
 import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
-import {
-  assertIntegrationClinic,
-  integrationClinicIds,
-} from '../../common/guards/integration-token.guard';
 import { SkipApiEnvelope } from '../../common/decorators/skip-api-envelope.decorator';
 import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { publicService, resolveSarvamRouting, type RoutingService } from './sarvam-routing';
@@ -104,12 +100,6 @@ function readParam(b: Record<string, unknown>, req: FastifyRequest, name: string
     readString(req.headers[name.replace(/_/g, '-')]) ??
     null
   );
-}
-
-function readClinicId(b: Record<string, unknown>, request: FastifyRequest): string | null {
-  const clinicId = readParam(b, request, 'clinic_id');
-  if (clinicId) assertIntegrationClinic(clinicId, integrationClinicIds(request));
-  return clinicId;
 }
 
 function readFollowupFlag(b: Record<string, unknown>, req: FastifyRequest): boolean | null {
@@ -309,14 +299,12 @@ export class SarvamToolsController {
   async getClinicByPhone(
     @Query('clinic_phone') phoneParam: unknown,
     @Query('caller_phone') callerPhoneParam?: unknown,
-    @Req() request?: FastifyRequest,
   ) {
     const phone = readString(phoneParam);
     if (!phone) return { error: 'clinic_phone_required' };
 
     const [clinic] = await this.repos.clinics.findClinicByPhone(phone);
     if (!clinic) return { found: false, error: 'clinic_not_found' };
-    if (request) assertIntegrationClinic(clinic.id, integrationClinicIds(request));
 
     const timezone = clinic.timezone ?? 'Asia/Kolkata';
     const hours = await this.repos.slots.listClinicHours(clinic.id);
@@ -357,7 +345,7 @@ export class SarvamToolsController {
   @Get('clinic-info')
   async getClinicInfo(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const topic = readParam(b, req, 'topic') as ClinicInfoTopic | null;
@@ -520,7 +508,7 @@ export class SarvamToolsController {
   @Get('search-knowledge')
   async searchKnowledge(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
     const queryText = readParam(b, req, 'query');
     if (!queryText) return { found: false, error: 'query_required' };
@@ -538,7 +526,7 @@ export class SarvamToolsController {
   @Get('list-services')
   async listServices(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const catalog = await this.serviceCatalog(clinicId);
@@ -559,7 +547,7 @@ export class SarvamToolsController {
   @Get('recommend-service')
   async recommendService(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
     const target = await this.resolveDoctorAndService(
       clinicId,
@@ -575,7 +563,7 @@ export class SarvamToolsController {
   @Get('check-slots')
   async checkSlots(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const [clinic] = await this.repos.clinics.getClinicLocation(clinicId);
@@ -758,7 +746,7 @@ export class SarvamToolsController {
   @Post('create-appointment')
   async createAppointment(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
     const isFollowup = readFollowupFlag(b, req);
     if (isFollowup === null) return { error: 'invalid_is_followup' };
@@ -880,7 +868,7 @@ export class SarvamToolsController {
   @Post('create-appointment-fast')
   async createAppointmentFast(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
     const isFollowup = readFollowupFlag(b, req);
     if (isFollowup === null) return { error: 'invalid_is_followup' };
@@ -1011,7 +999,7 @@ export class SarvamToolsController {
   @Post('cancel-appointment')
   async cancelAppointment(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const caller = await this.verifiedCaller(clinicId, b, req);
@@ -1055,7 +1043,7 @@ export class SarvamToolsController {
   @Post('reschedule-appointment')
   async rescheduleAppointment(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const caller = await this.verifiedCaller(clinicId, b, req);
@@ -1137,7 +1125,7 @@ export class SarvamToolsController {
   @Post('request-callback')
   async requestCallback(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const reason = readParam(b, req, 'reason');
@@ -1181,7 +1169,7 @@ export class SarvamToolsController {
   @Post('record-call')
   async recordCall(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const callId = readParam(b, req, 'call_id');
@@ -1324,7 +1312,7 @@ export class SarvamToolsController {
     b: Record<string, unknown>,
     req: FastifyRequest,
   ): Promise<{ error: string } | { clinicId: string; serviceKey: string; phoneVariants: string[] }> {
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' } as const;
     if (!uuidSchema.safeParse(clinicId).success) return { error: 'invalid_clinic_id' } as const;
     const phone = readParam(b, req, 'phone');
@@ -1344,7 +1332,7 @@ export class SarvamToolsController {
   @Header('Cache-Control', 'no-store, private')
   async getAppointmentStatus(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
-    const clinicId = readClinicId(b, req);
+    const clinicId = readParam(b, req, 'clinic_id');
     if (!clinicId) return { error: 'clinic_id_required' };
     const phone = readParam(b, req, 'phone');
     if (!phone) return { error: 'phone_required' };

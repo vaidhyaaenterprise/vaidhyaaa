@@ -18,11 +18,6 @@ export function assertVercelDeploymentEnv(env: ApiEnv): void {
       'INTEGRATION_API_TOKEN is required to authorize Sarvam and other integrations.',
     );
   }
-  if (!env.INTEGRATION_API_CLINIC_IDS?.length) {
-    throw new Error(
-      'INTEGRATION_API_CLINIC_IDS must list the clinic UUIDs this integration can access.',
-    );
-  }
 
   assertSupabaseTransactionPoolerUrl(env.DATABASE_URL);
 }

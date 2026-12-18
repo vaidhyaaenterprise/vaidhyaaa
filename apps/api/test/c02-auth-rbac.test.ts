@@ -369,7 +369,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
   it('12. suspended clinics are unavailable to clinic portal sessions until reactivated', async () => {
     const auth = app.get(AuthService);
     const scope = { clinicId: createdClinicId, clinicRole: 'clinic_admin' as const };
-    const token = auth.createAccessToken(createdAdminUserId, scope);
+    const token = await auth.createAccessToken(createdAdminUserId, scope);
     const platformHeaders = devAuthHeaders({
       userId: SEED.PLATFORM_ADMIN_ID,
       role: 'platform_admin',

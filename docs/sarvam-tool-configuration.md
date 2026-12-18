@@ -11,7 +11,7 @@ Base URL for the endpoint suffixes below: `https://vaidhyaa.vercel.app/api/backe
 All `/v1/api/tools/*` endpoints now require a server integration token, including clinic resolution, available slots, booking, cancellation, rescheduling, patient lookups, knowledge and post-call `record-call` requests. Unauthenticated or invalid-token requests return HTTP **401** before any lookup or write.
 
 1. Generate a token in Terminal: `openssl rand -hex 32`.
-2. Save it as the secret environment variable **`INTEGRATION_API_TOKEN`** in the **API project's** Vercel environments, then redeploy. It is separate from `SARVAM_API_KEY` and `sarvam_api_key`. Set `INTEGRATION_API_CLINIC_IDS` to the comma-separated clinic UUIDs assigned to this integration. The hosted scope defaults to `tools:read,tools:write,health`.
+2. Save it as the secret environment variable **`INTEGRATION_API_TOKEN`** in the **API project's** Vercel environments, then redeploy. It is separate from `SARVAM_API_KEY` and `sarvam_api_key`. The hosted scope defaults to `tools:read,tools:write,health`.
 3. In Sarvam, configure a fixed secret header **`X-API-Key: <that token>`** on **every API tool and the post-call webhook**. `Authorization: Bearer <that token>` is also supported; choose one. Keep `Content-Type: application/json` for JSON POSTs. Never ask the caller for the token or put it in prompt text, response mappings, request bodies or query strings.
 4. The existing web proxy forwards the caller's header; it does not supply or substitute a server token. No token is added to the public portal browser bundle or a `NEXT_PUBLIC_*` variable. Portal users continue using their own login tokens and clinic/doctor permissions.
 

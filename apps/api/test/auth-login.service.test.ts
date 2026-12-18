@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { MessagingProvider } from '@vaidya/shared';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -58,6 +59,7 @@ describe('AuthService password login', () => {
         findUserByUsernameOrEmail,
         takePasswordAttempt: vi.fn().mockResolvedValue(true),
         clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
+        createPortalSession: vi.fn().mockResolvedValue(undefined),
         touchUserLastLogin,
         listActiveClinicMemberships,
       },
@@ -163,6 +165,8 @@ describe('role-specific password sessions', () => {
       findUserByUsernameOrEmail: vi.fn().mockResolvedValue([user]),
       takePasswordAttempt: vi.fn().mockResolvedValue(true),
       clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
+      createPortalSession: vi.fn().mockResolvedValue(undefined),
+      findActivePortalSessionUser: vi.fn().mockResolvedValue([{ user, expiresInMs: 172_800_000 }]),
       findUserById: vi.fn().mockResolvedValue([user]),
       listActiveClinicMemberships: vi.fn().mockResolvedValue(memberships),
       touchUserLastLogin: vi.fn().mockResolvedValue([]),
@@ -199,7 +203,9 @@ describe('role-specific password sessions', () => {
       password,
       'doctor',
     );
-    auth.findUserById.mockResolvedValueOnce([{ ...user, sessionVersion: 1 }]);
+    auth.findActivePortalSessionUser.mockResolvedValueOnce([
+      { user: { ...user, sessionVersion: 1 }, expiresInMs: 172_800_000 },
+    ]);
     await expect(service.authenticateBearerToken(session.access_token)).rejects.toMatchObject({
       code: 'UNAUTHORIZED',
     });
@@ -276,13 +282,22 @@ describe('role-specific password sessions', () => {
 
   it('accepts existing tokens without role claims', async () => {
     const { service } = setup([doctor]);
-    await expect(
-      service.authenticateBearerToken(service.createAccessToken(user.id)),
-    ).resolves.toMatchObject({
-      userId: user.id,
-      clinicRole: 'doctor',
-      doctorId: doctor.doctorId,
-    });
+    const payload = Buffer.from(
+      JSON.stringify({
+        sub: user.id,
+        exp: Math.floor(Date.now() / 1000) + 60,
+      }),
+    ).toString('base64url');
+    const signature = createHmac('sha256', 'test-secret')
+      .update(`portal-session:${payload}`)
+      .digest('base64url');
+    await expect(service.authenticateBearerToken(`${payload}.${signature}`)).resolves.toMatchObject(
+      {
+        userId: user.id,
+        clinicRole: 'doctor',
+        doctorId: doctor.doctorId,
+      },
+    );
   });
 
   it('rejects a token whose selected role has been tampered with', async () => {

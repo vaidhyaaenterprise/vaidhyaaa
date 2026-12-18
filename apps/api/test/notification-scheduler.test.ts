@@ -16,9 +16,9 @@ const appointment = {
   clinicAddress: '24 Park Street, Chennai, Tamil Nadu, 600002',
   clinicTimezone: 'Asia/Kolkata',
   appointmentId: 'appointment-1',
-  appointmentStart: '2026-11-28 08:00:00',
-  appointmentEnd: '2026-11-28 08:30:00',
-  appointmentStartUtc: new Date('2026-11-28T02:30:00Z'),
+  appointmentStart: '2026-11-27 11:00:00',
+  appointmentEnd: '2026-11-27 11:30:00',
+  appointmentStartUtc: new Date('2026-11-27T05:30:00Z'),
   appointmentUpdatedAt: new Date('2026-11-25T05:00:00Z'),
   scheduleVersion: 'event-created-1',
   status: 'confirmed',
@@ -101,30 +101,25 @@ describe('scheduled WhatsApp notifications', () => {
     expect(dailyDigestReportDate(new Date('2026-11-27T18:30:00.000Z'))).toBeNull();
   });
 
-  it('queues 24-hour and 1-hour reminders with only five minutes of scheduling grace', async () => {
+  it('queues one reminder for each confirmed appointment starting within the next three hours', async () => {
     const h = setup();
     h.repository.listReminderCandidates.mockResolvedValue([
       appointment,
       {
         ...appointment,
-        appointmentId: 'one-hour',
-        appointmentStartUtc: new Date(now.getTime() + 3_600_000),
+        appointmentId: 'next-quarter-hour-check',
+        appointmentStartUtc: new Date(now.getTime() + 165 * 60_000),
       },
       {
         ...appointment,
-        appointmentId: 'late-one-hour',
-        appointmentStartUtc: new Date(now.getTime() + 30_000),
+        appointmentId: 'late-confirmation',
+        appointmentStartUtc: new Date(now.getTime() + 45 * 60_000),
       },
-      {
-        ...appointment,
-        appointmentId: 'late-24-hour',
-        appointmentStartUtc: new Date(now.getTime() + 7_200_000),
-      },
-      { ...appointment, appointmentId: 'past', appointmentStartUtc: new Date(now) },
+      { ...appointment, appointmentId: 'already-started', appointmentStartUtc: new Date(now) },
       {
         ...appointment,
         appointmentId: 'too-early',
-        appointmentStartUtc: new Date(now.getTime() + 86_400_001),
+        appointmentStartUtc: new Date(now.getTime() + 180 * 60_000 + 1),
       },
       { ...appointment, appointmentId: 'cancelled', status: 'cancelled' },
       { ...appointment, appointmentId: 'no-phone', patientPhone: null },
@@ -136,17 +131,20 @@ describe('scheduled WhatsApp notifications', () => {
         event.payload.reminder_hours,
       ]),
     ).toEqual([
-      ['appointment-1', 24],
-      ['one-hour', 1],
+      ['appointment-1', 3],
+      ['next-quarter-hour-check', 3],
+      ['late-confirmation', 3],
     ]);
-    expect(result.remindersQueued).toBe(2);
+    expect(result.remindersQueued).toBe(3);
     expect(result).not.toHaveProperty('sent');
     expect(h.outbox.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: 'appointment.reminder',
         channel: 'whatsapp',
         recipientType: 'patient',
+        recipientPhone: appointment.patientPhone,
         templateKey: 'whatsapp.reminder.patient',
+        deduplicationKey: `appointment.reminder:${appointment.appointmentId}:${appointment.scheduleVersion}:3`,
         payload: expect.objectContaining({
           clinic_address: appointment.clinicAddress,
           appointment_start: appointment.appointmentStart,
@@ -154,15 +152,17 @@ describe('scheduled WhatsApp notifications', () => {
           schedule_version: appointment.scheduleVersion,
           doctor_id: 'doctor-1',
           clinic_service_id: 'service-1',
+          reminder_hours: 3,
         }),
       }),
     );
   });
 
-  it('deduplicates each appointment version and lead while permitting a revised appointment', async () => {
+  it('reuses the reminder key on the next check and permits a revised appointment', async () => {
     const h = setup();
     h.repository.listReminderCandidates.mockResolvedValue([appointment]);
     await h.service.run(now);
+    const nextCheck = new Date(now.getTime() + 15 * 60_000);
     h.repository.listReminderCandidates.mockResolvedValue([
       {
         ...appointment,
@@ -170,13 +170,20 @@ describe('scheduled WhatsApp notifications', () => {
         appointmentUpdatedAt: new Date('2026-11-26T04:00:00Z'),
       },
     ]);
-    await h.service.run(now);
+    // Another scheduler may have sent the reminder since this check selected the appointment.
+    h.outbox.enqueue.mockResolvedValueOnce({ id: 'event-1', status: 'sent' });
+    await expect(h.service.run(nextCheck)).resolves.toMatchObject({ remindersQueued: 0 });
     const original = h.outbox.enqueue.mock.calls[0]![0].deduplicationKey;
     expect(h.outbox.enqueue.mock.calls[1]![0].deduplicationKey).toBe(original);
     h.repository.listReminderCandidates.mockResolvedValue([
-      { ...appointment, scheduleVersion: 'event-rescheduled-1' },
+      {
+        ...appointment,
+        appointmentStart: '2026-11-27 11:15:00',
+        appointmentStartUtc: new Date('2026-11-27T05:45:00Z'),
+        scheduleVersion: 'event-rescheduled-1',
+      },
     ]);
-    await h.service.run(now);
+    await expect(h.service.run(nextCheck)).resolves.toMatchObject({ remindersQueued: 1 });
     expect(h.outbox.enqueue.mock.calls[2]![0].deduplicationKey).not.toBe(original);
   });
 

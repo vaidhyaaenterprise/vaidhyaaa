@@ -53,6 +53,7 @@ function setup(enabled = true) {
         row.attemptCount < 5,
     );
   const auth = {
+    createPortalSession: vi.fn().mockResolvedValue(undefined),
     findUserById: vi.fn().mockImplementation(async () => [user]),
     findUserByIdentifier: vi.fn().mockImplementation(async () => [user]),
     findUserByEmail: vi.fn().mockImplementation(async () => [user]),

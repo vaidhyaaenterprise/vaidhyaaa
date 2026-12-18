@@ -1,5 +1,5 @@
 /* global process, console, URL, fetch, AbortSignal */
-// Run once a minute from a persistent scheduler; credentials stay in its environment.
+// Run from a persistent scheduler with credentials supplied by its environment.
 const base = process.env.NOTIFICATION_API_BASE_URL;
 const secret = process.env.CRON_SECRET;
 if (!base || !secret) {
