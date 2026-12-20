@@ -14,6 +14,7 @@ import {
 
 import { EvolutionDeliveryError, EvolutionMessagingProvider } from '../src/common/adapters/evolution-messaging.provider';
 import { MockObjectStorageProvider } from '../src/common/adapters/mock-adapters';
+import { renderWhatsAppMessage } from '../src/common/adapters/whatsapp-message-templates';
 import { JobExecutorService } from '../src/common/jobs/job-executor.service';
 import { ConversationService } from '../src/modules/conversation/conversation.service';
 import { slotHour } from '../src/modules/booking/booking-field-extractor';
@@ -231,7 +232,7 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     vi.unstubAllEnvs();
   });
 
-  it('delivers a manual booking confirmation to the patient while outbox recovery is busy', async () => {
+  it('delivers a manual booking confirmation and edited time while outbox recovery is busy', async () => {
     const outbox = app.get(NotificationOutboxService);
     const previousEvent = await outbox.enqueue(
       {
@@ -267,14 +268,15 @@ describe('A06 expanded notifications, jobs, and workers', () => {
         ),
       );
       const patientPhone = '9333333360';
+      const adminHeaders = devAuthHeaders({
+        userId: SEED.CLINIC_ADMIN_ID,
+        clinicId: SEED.CLINIC_ID,
+        role: 'clinic_admin',
+      });
       const response = await app.inject({
         method: 'POST',
         url: `/v1/clinics/${SEED.CLINIC_ID}/appointments`,
-        headers: devAuthHeaders({
-          userId: SEED.CLINIC_ADMIN_ID,
-          clinicId: SEED.CLINIC_ID,
-          role: 'clinic_admin',
-        }),
+        headers: adminHeaders,
         payload: {
           patient_name: 'Manual Booking Patient',
           patient_phone: patientPhone,
@@ -326,6 +328,55 @@ describe('A06 expanded notifications, jobs, and workers', () => {
           }),
         ],
       ]);
+
+      const slotService = app.get(SlotService);
+      const slots = await slotService.findAvailableSlots(
+        SEED.CLINIC_ID,
+        SEED.DOCTOR_KUMAR_ID,
+        SEED.ORTHO_SERVICE_ID,
+        bookingDate,
+      );
+      const newSlot = slots.find((slot) => slotHour(slot.start_time) >= 17)!;
+      const moved = await app.inject({
+        method: 'PATCH',
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/${appointment.id}/reschedule`,
+        headers: adminHeaders,
+        payload: { new_slot_id: newSlot.slot_id },
+      });
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect(apiSuccessBodySchema.parse(moved.json()).data).toMatchObject({
+        appointment: {
+          id: appointment.id,
+          status: 'confirmed',
+          appointmentStart: newSlot.start_time,
+        },
+      });
+
+      await vi.waitFor(async () => {
+        const events = await sql`
+          SELECT status, payload_json->>'appointment_start' AS appointment_start
+          FROM notification_events
+          WHERE clinic_id = ${SEED.CLINIC_ID}
+            AND recipient_type = 'patient'
+            AND event_type = 'appointment.rescheduled'
+            AND payload_json->>'appointment_id' = ${appointment.id}
+        `;
+        expect([...events]).toEqual([{ status: 'sent', appointment_start: newSlot.start_time }]);
+      });
+      const rescheduleSends = vi
+        .mocked(EvolutionMessagingProvider.prototype.sendWhatsApp)
+        .mock.calls.map(([input]) => input)
+        .filter(
+          (input) =>
+            input.recipient === `91${patientPhone}` &&
+            input.templateKey === 'whatsapp.reschedule.patient',
+        );
+      expect(rescheduleSends).toHaveLength(1);
+      const [message] = rescheduleSends;
+      const date = bookingDate.split('-').reverse().join('/');
+      expect(renderWhatsAppMessage(message!.templateKey, message!.payload)).toContain(
+        `has been rescheduled to ${date} at ${newSlot.start_time.slice(11, 16)}`,
+      );
     } finally {
       releaseRecovery();
       try {

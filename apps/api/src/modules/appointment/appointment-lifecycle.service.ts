@@ -240,7 +240,7 @@ export class AppointmentLifecycleService {
           if (sessionHold) {
             await this.repos.slots.updateHoldStatus(input.clinicId, sessionHold.id, 'released', tx);
           }
-          return { changed: false as const, appointment, actionRequest };
+          return { appointment, actionRequest, notifications: [] };
         }
 
         if (
@@ -343,17 +343,22 @@ export class AppointmentLifecycleService {
           tx,
         );
 
-        await this.whatsapp.changed(input.clinicId, appointment.id, 'reschedule', {
-          tx,
-          previousStart: appointment.appointmentStart,
-          ...(input.reason ? { reason: input.reason } : {}),
-        });
-        return { changed: true as const, appointment: updated, actionRequest };
+        const notifications = await this.whatsapp.changed(
+          input.clinicId,
+          appointment.id,
+          'reschedule',
+          {
+            tx,
+            previousStart: appointment.appointmentStart,
+            ...(input.reason ? { reason: input.reason } : {}),
+          },
+        );
+        return { appointment: updated, actionRequest, notifications };
       },
       { futureOnly: input.futureOnly ?? false },
     );
 
-    if (result.changed) this.whatsapp.kick();
+    if (result.notifications.length > 0) this.whatsapp.kick(result.notifications);
 
     return { appointment: result.appointment, action_request: result.actionRequest };
   }

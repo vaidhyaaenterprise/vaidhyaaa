@@ -115,14 +115,14 @@ export class AppointmentWhatsAppService {
     appointmentId: string,
     action: 'reschedule' | 'cancel',
     options: ChangeOptions = {},
-  ): Promise<void> {
-    if (!this.env.EVOLUTION_ENABLED) return;
+  ): Promise<NotificationEventRow[]> {
+    if (!this.env.EVOLUTION_ENABLED) return [];
     await this.repos.whatsappNotifications.cancelPendingAppointmentReminders(
       clinicId,
       appointmentId,
       options.tx,
     );
-    await this.prepare(clinicId, appointmentId, action, options);
+    return this.prepare(clinicId, appointmentId, action, options);
   }
 
   private async prepare(
