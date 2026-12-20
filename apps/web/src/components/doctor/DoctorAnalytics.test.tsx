@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchDoctorAnalytics, type DoctorAnalyticsData } from '@/lib/api/doctor-analytics';
@@ -390,6 +390,46 @@ describe('DoctorAnalytics', () => {
     expect(tooltip).toHaveTextContent('Total3');
     expect(tooltip).toHaveTextContent('New1');
     expect(tooltip).toHaveTextContent('Follow-up2');
+  });
+
+  it('keeps a year of daily data inspectable while spacing labels and hiding zero bars', async () => {
+    const analytics = analyticsData();
+    const dayLabel = new Intl.DateTimeFormat('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      timeZone: 'UTC',
+    });
+    analytics.trends.confirmed.daily = Array.from({ length: 366 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 0, index + 1));
+      return point(date.toISOString().slice(0, 10), dayLabel.format(date), index === 365 ? 3 : 0);
+    });
+    vi.mocked(fetchDoctorAnalytics).mockResolvedValueOnce(analytics);
+    render(<DoctorAnalytics />);
+
+    const card = await screen.findByTestId('confirmed-trend-card');
+    const chart = within(card).getByTestId('confirmed-trend-chart');
+    const ticks = Array.from(chart.querySelectorAll('time'));
+    expect(ticks.length).toBeLessThanOrEqual(11);
+    expect(ticks[0]).toHaveTextContent('1 Jan 2026');
+    expect(ticks.at(-1)).toHaveTextContent('1 Jan 2027');
+    expect(within(chart).getByTitle('02 Jan: Total 0')).toHaveStyle({ height: '0%' });
+
+    const buttons = within(chart).getAllByRole('button');
+    expect(buttons).toHaveLength(366);
+    expect(buttons.filter((button) => button.tabIndex === 0)).toEqual([buttons[0]]);
+    act(() => buttons[0]?.focus());
+    fireEvent.keyDown(buttons[0]!, { key: 'End' });
+    expect(buttons[365]).toHaveFocus();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('1 Jan 2027');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Total3');
+    fireEvent.keyDown(buttons[365]!, { key: 'ArrowLeft' });
+    expect(buttons[364]).toHaveFocus();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('31 Dec 2026');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Total0');
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Line' }));
+    expect(chart.querySelectorAll('time')).toHaveLength(ticks.length);
+    expect(within(chart).getAllByRole('button')).toHaveLength(366);
   });
 
   it('recognizes zero-filled database buckets as empty while retaining six summary months', async () => {

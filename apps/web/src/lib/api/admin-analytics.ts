@@ -20,6 +20,7 @@ export type AdminAnalyticsResponse = {
     doctor_id: string | null;
     from: string | null;
     to: string | null;
+    timezone: string;
     defaulted_to_current_month: boolean;
   };
 };

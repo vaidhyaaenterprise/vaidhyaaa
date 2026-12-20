@@ -101,6 +101,34 @@ function mapAnalyticsPoint(row: AnalyticsPeriodRow): DoctorAnalyticsPoint {
   };
 }
 
+const MONTH_LABEL = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+function groupAnalyticsByMonth(daily: DoctorAnalyticsPoint[]): DoctorAnalyticsPoint[] {
+  const months = new Map<string, DoctorAnalyticsPoint>();
+  for (const day of daily) {
+    const periodStart = `${day.periodStart.slice(0, 7)}-01`;
+    let month = months.get(periodStart);
+    if (!month) {
+      month = {
+        periodStart,
+        label: MONTH_LABEL.format(new Date(`${periodStart}T00:00:00Z`)),
+        total: 0,
+        newPatients: 0,
+        followUps: 0,
+      };
+      months.set(periodStart, month);
+    }
+    month.total += day.total;
+    month.newPatients += day.newPatients;
+    month.followUps += day.followUps;
+  }
+  return [...months.values()];
+}
+
 export class AppointmentLifecycleRepository {
   constructor(private readonly db: Database) {}
 
@@ -1003,6 +1031,10 @@ export class AppointmentLifecycleRepository {
           rows: AnalyticsPeriodRow[],
           status: AnalyticsPeriodRow['status'],
         ) => rows.filter((row) => row.status === status).map(mapAnalyticsPoint);
+        // Daily counts cover the full filter range. The history query uses a
+        // separate window for the six-month table.
+        const dailyConfirmed = pointsForStatus(dailyRows, 'confirmed');
+        const dailyVisited = pointsForStatus(dailyRows, 'visited');
         const monthlySummary = monthlyRows
           .filter((row) => row.status === 'confirmed')
           .map((row) => ({
@@ -1020,14 +1052,14 @@ export class AppointmentLifecycleRepository {
           },
           trends: {
             confirmed: {
-              daily: pointsForStatus(dailyRows, 'confirmed'),
+              daily: dailyConfirmed,
               weekly: pointsForStatus(weeklyRows, 'confirmed'),
-              monthly: pointsForStatus(monthlyRows, 'confirmed'),
+              monthly: groupAnalyticsByMonth(dailyConfirmed),
             },
             visited: {
-              daily: pointsForStatus(dailyRows, 'visited'),
+              daily: dailyVisited,
               weekly: pointsForStatus(weeklyRows, 'visited'),
-              monthly: pointsForStatus(monthlyRows, 'visited'),
+              monthly: groupAnalyticsByMonth(dailyVisited),
             },
           },
           topConditions: topConditionRows.slice(0, 5).map((row) => ({
