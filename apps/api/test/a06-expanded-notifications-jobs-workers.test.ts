@@ -9,6 +9,7 @@ import {
   apiSuccessBodySchema,
   JOB_TYPES,
   type JobRegistry,
+  type QueueService,
 } from '@vaidya/shared';
 
 import { EvolutionDeliveryError, EvolutionMessagingProvider } from '../src/common/adapters/evolution-messaging.provider';
@@ -18,6 +19,7 @@ import { ConversationService } from '../src/modules/conversation/conversation.se
 import { slotHour } from '../src/modules/booking/booking-field-extractor';
 import { KnowledgeEmbeddingService } from '../src/modules/knowledge/knowledge-embedding.service';
 import { KnowledgeUploadService } from '../src/modules/notification/background-job-handlers.service';
+import { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
 import { RecordingCleanupService } from '../src/modules/notification/recording-cleanup.service';
 import { TranscriptCleanupService } from '../src/modules/notification/transcript-cleanup.service';
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
@@ -227,6 +229,117 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     await sql.end({ timeout: 5 });
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it('delivers a manual booking confirmation to the patient while outbox recovery is busy', async () => {
+    const outbox = app.get(NotificationOutboxService);
+    const previousEvent = await outbox.enqueue(
+      {
+        clinicId: SEED.CLINIC_ID,
+        eventType: 'appointment.confirmed',
+        recipientType: 'clinic_admin',
+        channel: 'dashboard',
+        templateKey: 'notification.generic',
+        payload: {},
+      },
+      { deferQueue: true },
+    );
+    const previousEventId = previousEvent!.id;
+
+    const queue = app.get<QueueService>(ADAPTER_TOKENS.QueueService);
+    const originalEnqueue = queue.enqueue.bind(queue);
+    let releaseRecovery!: () => void;
+    const recoveryPaused = new Promise<void>((resolve) => {
+      releaseRecovery = resolve;
+    });
+    const enqueue = vi.spyOn(queue, 'enqueue').mockImplementation(async (job) => {
+      if (job.payload.notification_event_id === previousEventId) await recoveryPaused;
+      return originalEnqueue(job);
+    });
+    const recovery = outbox.recoverPending();
+
+    try {
+      await vi.waitFor(() =>
+        expect(enqueue).toHaveBeenCalledWith(
+          expect.objectContaining({
+            payload: expect.objectContaining({ notification_event_id: previousEventId }),
+          }),
+        ),
+      );
+      const patientPhone = '9333333360';
+      const response = await app.inject({
+        method: 'POST',
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments`,
+        headers: devAuthHeaders({
+          userId: SEED.CLINIC_ADMIN_ID,
+          clinicId: SEED.CLINIC_ID,
+          role: 'clinic_admin',
+        }),
+        payload: {
+          patient_name: 'Manual Booking Patient',
+          patient_phone: patientPhone,
+          patient_age: 32,
+          doctor_id: SEED.DOCTOR_KUMAR_ID,
+          clinic_service_id: SEED.ORTHO_SERVICE_ID,
+          reason_for_visit: 'Consultation',
+          appointment_start: `${bookingDate}T08:00:00Z`,
+          appointment_end: `${bookingDate}T08:30:00Z`,
+          override_reason: 'Manual booking outside generated slots',
+          status: 'confirmed',
+        },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      const { appointment } = apiSuccessBodySchema.parse(response.json()).data as {
+        appointment: { id: string; status: string };
+      };
+      expect(appointment.status).toBe('confirmed');
+
+      await vi.waitFor(async () => {
+        const events = await sql`
+          SELECT recipient_phone, status, template_key
+          FROM notification_events
+          WHERE clinic_id = ${SEED.CLINIC_ID}
+            AND recipient_type = 'patient'
+            AND channel = 'whatsapp'
+            AND payload_json->>'appointment_id' = ${appointment.id}
+        `;
+        expect([...events]).toEqual([
+          {
+            recipient_phone: `91${patientPhone}`,
+            status: 'sent',
+            template_key: 'whatsapp.confirmed.patient',
+          },
+        ]);
+      });
+      const patientSends = vi
+        .mocked(EvolutionMessagingProvider.prototype.sendWhatsApp)
+        .mock.calls.filter(([input]) => input.recipient === `91${patientPhone}`);
+      expect(patientSends).toEqual([
+        [
+          expect.objectContaining({
+            templateKey: 'whatsapp.confirmed.patient',
+            payload: expect.objectContaining({
+              appointment_id: appointment.id,
+              patient_name: 'Manual Booking Patient',
+              booking_status: 'confirmed',
+            }),
+          }),
+        ],
+      ]);
+    } finally {
+      releaseRecovery();
+      try {
+        await recovery;
+        await vi.waitFor(async () => {
+          const [event] = await sql`
+            SELECT status FROM notification_events WHERE id = ${previousEventId}
+          `;
+          expect(event?.status).toBe('sent');
+        });
+      } finally {
+        enqueue.mockRestore();
+      }
+    }
   });
 
   it('1. patient confirmation notification only after admin confirms', async () => {

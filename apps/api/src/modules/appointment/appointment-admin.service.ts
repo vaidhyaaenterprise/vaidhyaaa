@@ -263,7 +263,7 @@ export class AppointmentAdminService {
       followupOfVisitId = recentVisits[0]?.id ?? null;
     }
 
-    const result = await this.dbService.withTransaction(async (tx) => {
+    const { appointment, notifications } = await this.dbService.withTransaction(async (tx) => {
       const [appointment] = await this.repos.slots.insertAppointment(
         {
           clinicId,
@@ -311,11 +311,11 @@ export class AppointmentAdminService {
         tx,
       );
 
-      await this.whatsapp.created(clinicId, appointment.id, tx);
-      return appointment;
+      const notifications = await this.whatsapp.created(clinicId, appointment.id, tx);
+      return { appointment, notifications };
     });
-    this.whatsapp.kick();
-    return result;
+    this.whatsapp.kick(notifications);
+    return appointment;
   }
 
   async updatePatientName(input: {
