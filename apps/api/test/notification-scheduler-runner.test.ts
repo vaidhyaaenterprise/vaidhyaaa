@@ -8,7 +8,24 @@ const source = readFileSync(
   'utf8',
 );
 const secret = 'runner-test-secret';
-const completed = { skipped: false, remindersQueued: 1, digestsQueued: 0, announcementsQueued: 0 };
+const completed = {
+  skipped: false,
+  reminderLeadHours: 3,
+  remindersQueued: 1,
+  digestsQueued: 0,
+  announcementsQueued: 0,
+  outbox: { queued: 2, failed: 0 },
+};
+const target = { targetHost: 'api.example.test' };
+const completedSummary = {
+  ...target,
+  reminderLeadHours: 3,
+  remindersQueued: 1,
+  digestsQueued: 0,
+  announcementsQueued: 0,
+  outboxQueued: 2,
+  outboxFailed: 0,
+};
 
 async function run(
   input: { body?: unknown; status?: number; env?: Record<string, string>; failure?: Error } = {},
@@ -28,7 +45,7 @@ async function run(
       json: async () => input.body ?? completed,
     };
   });
-  const console = { error: vi.fn(), info: vi.fn() };
+  const console = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
   await runInNewContext(
     `(async () => {\n${source}\n})()`,
     { process, fetch, console, URL, AbortSignal },
@@ -43,8 +60,12 @@ describe('external notification scheduler runner', () => {
     async (body) => {
       const result = await run({ body });
       expect(result.process.exitCode).toBe(0);
-      expect(result.console.info).toHaveBeenCalledWith('Notification scheduler run completed.');
+      expect(result.console.info).toHaveBeenCalledWith(
+        'Notification scheduler run completed.',
+        completedSummary,
+      );
       expect(result.console.error).not.toHaveBeenCalled();
+      expect(result.console.warn).not.toHaveBeenCalled();
       const [url, options] = result.fetch.mock.calls[0]!;
       expect(url.href).toBe('https://api.example.test/internal/jobs/notifications');
       expect(options).toMatchObject({
@@ -55,6 +76,54 @@ describe('external notification scheduler runner', () => {
     },
   );
 
+  it('reports an unreported reminder lead time from an older API', async () => {
+    const result = await run({ body: { skipped: false, remindersQueued: 1 } });
+    expect(result.process.exitCode).toBe(0);
+    expect(result.fetch).toHaveBeenCalledTimes(1);
+    expect(result.console.warn).toHaveBeenCalledWith(
+      'Reminder lead time unreported. Check the API deployment version.',
+      target,
+    );
+    expect(result.console.info).toHaveBeenCalledWith('Notification scheduler run completed.', {
+      ...target,
+      remindersQueued: 1,
+    });
+  });
+
+  it('warns when the API reports a different reminder lead time', async () => {
+    const result = await run({ body: { ...completed, reminderLeadHours: 1 } });
+    expect(result.process.exitCode).toBe(0);
+    expect(result.fetch).toHaveBeenCalledTimes(1);
+    expect(result.console.warn).toHaveBeenCalledWith(
+      'The API reports a different reminder lead time than three hours.',
+      { ...target, reminderLeadHours: 1 },
+    );
+  });
+
+  it('reports a skipped run with its lead time and available counts', async () => {
+    const result = await run({
+      body: { skipped: true, reminderLeadHours: 3, remindersQueued: 0 },
+    });
+    expect(result.process.exitCode).toBe(0);
+    expect(result.console.info).toHaveBeenCalledTimes(1);
+    expect(result.console.info).toHaveBeenCalledWith(
+      'The API skipped this notification scheduler run.',
+      { ...target, reminderLeadHours: 3, remindersQueued: 0 },
+    );
+  });
+
+  it('fails when the API reports a queue handoff failure', async () => {
+    const result = await run({
+      body: { ...completed, outbox: { ...completed.outbox, failed: 1 } },
+    });
+    expect(result.process.exitCode).toBe(1);
+    expect(result.console.info).not.toHaveBeenCalled();
+    expect(result.console.error).toHaveBeenCalledWith(
+      'The API could not queue all pending notifications.',
+      { ...completedSummary, outboxFailed: 1 },
+    );
+  });
+
   it.each([{ disabled: true }, { data: { disabled: true }, meta: { request_id: 'request-1' } }])(
     'fails for disabled scheduling whether direct or enveloped',
     async (body) => {
@@ -62,6 +131,7 @@ describe('external notification scheduler runner', () => {
       expect(result.process.exitCode).toBe(1);
       expect(result.console.error).toHaveBeenCalledWith(
         'Notification scheduling is disabled on the API.',
+        target,
       );
       expect(result.console.info).not.toHaveBeenCalled();
     },
@@ -72,6 +142,7 @@ describe('external notification scheduler runner', () => {
     expect(result.process.exitCode).toBe(1);
     expect(result.console.error).toHaveBeenCalledWith(
       `Notification scheduler request failed (HTTP ${status}).`,
+      target,
     );
     expect(result.console.info).not.toHaveBeenCalled();
   });
@@ -94,19 +165,47 @@ describe('external notification scheduler runner', () => {
     expect(result.console.info).not.toHaveBeenCalled();
     expect(result.console.error).toHaveBeenCalledWith(
       'Notification scheduler request could not be completed.',
+      target,
     );
     expect(JSON.stringify(result.console.error.mock.calls)).not.toContain(secret);
   });
 
-  it.each([{ data: null }, { data: [] }, { error: { message: 'Unexpected API error' } }])(
-    'rejects malformed or error response bodies',
-    async (body) => {
-      const result = await run({ body });
-      expect(result.process.exitCode).toBe(1);
-      expect(result.console.info).not.toHaveBeenCalled();
-      expect(result.console.error).toHaveBeenCalledWith(
-        'Notification scheduler request could not be completed.',
-      );
-    },
-  );
+  it('logs only allowlisted counts and the API hostname', async () => {
+    const result = await run({
+      env: {
+        NOTIFICATION_API_BASE_URL: 'https://api.example.test/preview/api/backend',
+        CRON_SECRET: secret,
+      },
+      body: {
+        data: { ...completed, unexpected: secret, outbox: { ...completed.outbox, error: secret } },
+        meta: { request_id: secret },
+      },
+    });
+    expect(result.console.info).toHaveBeenCalledTimes(1);
+    expect(result.console.info).toHaveBeenCalledWith(
+      'Notification scheduler run completed.',
+      completedSummary,
+    );
+    expect(result.fetch.mock.calls[0]![0].href).toBe(
+      'https://api.example.test/preview/api/backend/internal/jobs/notifications',
+    );
+    expect(JSON.stringify(result.console.info.mock.calls)).not.toContain(secret);
+  });
+
+  it.each([
+    { data: null },
+    { data: [] },
+    { error: { message: 'Unexpected API error' } },
+    { skipped: 'false' },
+    { ...completed, reminderLeadHours: '3' },
+    { skipped: false, remindersQueued: -1 },
+  ])('rejects malformed or error response bodies', async (body) => {
+    const result = await run({ body });
+    expect(result.process.exitCode).toBe(1);
+    expect(result.console.info).not.toHaveBeenCalled();
+    expect(result.console.error).toHaveBeenCalledWith(
+      'Notification scheduler request could not be completed.',
+      target,
+    );
+  });
 });

@@ -148,6 +148,12 @@ export class NotificationOutboxService implements OnModuleDestroy {
     });
   }
 
+  async dispatchCommitted(events: readonly NotificationEventRow[]) {
+    const results = await Promise.allSettled(events.map((event) => this.queueEvent(event)));
+    const failed = results.filter((result) => result.status === 'rejected').length;
+    return { queued: results.length - failed, failed };
+  }
+
   async recoverPending(limit = 25): Promise<{ queued: number; failed: number }> {
     if (this.recovering) return { queued: 0, failed: 0 };
     this.recovering = true;
@@ -158,11 +164,7 @@ export class NotificationOutboxService implements OnModuleDestroy {
       const events = await this.repos.notification.listPendingDue(
         Math.min(100, Math.max(1, limit)),
       );
-      const results = await Promise.allSettled(events.map((event) => this.queueEvent(event)));
-      const counts = {
-        queued: results.filter((result) => result.status === 'fulfilled').length,
-        failed: results.filter((result) => result.status === 'rejected').length,
-      };
+      const counts = await this.dispatchCommitted(events);
       if (counts.queued || counts.failed) {
         const message = JSON.stringify({
           event: 'notification_outbox_recovered',

@@ -7,6 +7,7 @@ import {
   type AppointmentNotificationRecipientRole,
   type Database,
   type DatabaseConnection,
+  type NotificationEventRow,
   type Repositories,
 } from '@vaidya/db';
 import { AppError, type NotificationRecipientType } from '@vaidya/shared';
@@ -65,9 +66,9 @@ export class AppointmentWhatsAppService {
     this.repos = createRepositories(connection.db);
   }
 
-  async created(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
-    if (!this.env.EVOLUTION_ENABLED) return;
-    await this.prepare(clinicId, appointmentId, 'created', tx ? { tx } : {});
+  async created(clinicId: string, appointmentId: string, tx?: Database) {
+    if (!this.env.EVOLUTION_ENABLED) return [];
+    return this.prepare(clinicId, appointmentId, 'created', tx ? { tx } : {});
   }
 
   async confirmed(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
@@ -99,14 +100,14 @@ export class AppointmentWhatsAppService {
     appointmentId: string,
     action: 'reschedule' | 'cancel',
     options: ChangeOptions = {},
-  ): Promise<void> {
-    if (!this.env.EVOLUTION_ENABLED) return;
+  ): Promise<NotificationEventRow[]> {
+    if (!this.env.EVOLUTION_ENABLED) return [];
     await this.repos.whatsappNotifications.cancelPendingAppointmentReminders(
       clinicId,
       appointmentId,
       options.tx,
     );
-    await this.prepare(clinicId, appointmentId, action, options);
+    return this.prepare(clinicId, appointmentId, action, options);
   }
 
   private async prepare(
@@ -114,7 +115,7 @@ export class AppointmentWhatsAppService {
     appointmentId: string,
     action: AppointmentAction,
     options: ChangeOptions | RequestOptions,
-  ): Promise<void> {
+  ): Promise<NotificationEventRow[]> {
     const appointment = await this.repos.whatsappNotifications.findAppointment(
       clinicId,
       appointmentId,
@@ -209,6 +210,7 @@ export class AppointmentWhatsAppService {
         : {}),
     };
     const seen = new Set<string>();
+    const events: NotificationEventRow[] = [];
     for (const recipient of recipients) {
       let phone: string;
       try {
@@ -223,7 +225,7 @@ export class AppointmentWhatsAppService {
       const rolePhone = `${recipient.role}:${phone}`;
       if (seen.has(rolePhone)) continue;
       seen.add(rolePhone);
-      await this.outbox.enqueue(
+      const event = await this.outbox.enqueue(
         {
           clinicId,
           eventType,
@@ -242,7 +244,9 @@ export class AppointmentWhatsAppService {
         },
         { ...(options.tx ? { db: options.tx } : {}), deferQueue: Boolean(options.tx) },
       );
+      if (event) events.push(event);
     }
+    return events;
   }
 
   private templateKey(
@@ -254,12 +258,19 @@ export class AppointmentWhatsAppService {
     return `whatsapp.${action}.${suffix}`;
   }
 
-  kick(): void {
-    if (!this.env.EVOLUTION_ENABLED) return;
-    scheduleBackgroundWork(() =>
-      this.outbox.recoverPending(100).catch(() => {
+  kick(events?: readonly NotificationEventRow[]): void {
+    if (!this.env.EVOLUTION_ENABLED || events?.length === 0) return;
+    scheduleBackgroundWork(async () => {
+      try {
+        if (events) {
+          const { failed } = await this.outbox.dispatchCommitted(events);
+          if (failed) this.logger.warn('Appointment notifications remain pending for retry.');
+        } else {
+          await this.outbox.recoverPending(100);
+        }
+      } catch {
         this.logger.warn('Appointment notification recovery will be retried.');
-      }),
-    );
+      }
+    });
   }
 }
