@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { clinicProfileDetailsSchema } from '@vaidya/shared';
+import { clinicProfileSaveSchema } from '@vaidya/shared';
 import { DigitsInput } from '@/components/ui/DigitsInput';
 
 import type { ClinicProfile, ClinicProfilePatch } from '@/lib/api/clinic-settings';
@@ -103,7 +103,8 @@ export function ClinicProfileEditModal({ profile, onSave, onClose }: ClinicProfi
       return;
     }
 
-    const parsed = clinicProfileDetailsSchema.safeParse(form);
+    const { name, ...contactDetails } = form;
+    const parsed = clinicProfileSaveSchema.safeParse(name === profile.name ? contactDetails : form);
     if (!parsed.success) {
       const errors: Partial<Record<keyof ClinicProfileForm, string>> = {};
       for (const issue of parsed.error.issues) {

@@ -255,7 +255,7 @@ describe('Email verification + password reset (OTP)', () => {
         method: 'POST',
         url: '/v1/auth/register',
         payload: {
-          clinic_name: 'OTP Test Clinic',
+          clinic_name: 'OTP Test Centre',
           clinic_phone: '9000000000',
           address_line1: '1 Test Street',
           city: 'Chennai',
@@ -294,7 +294,7 @@ describe('Email verification + password reset (OTP)', () => {
         method: 'POST',
         url: '/v1/auth/register',
         payload: {
-          clinic_name: 'Verified Clinic',
+          clinic_name: 'Verified Centre',
           clinic_phone: '9111111111',
           address_line1: '2 Test Street',
           city: 'Chennai',

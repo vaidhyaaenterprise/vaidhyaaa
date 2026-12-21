@@ -77,10 +77,31 @@ describe('mandatory clinic profile details', () => {
       />,
     );
     expect(screen.getByLabelText('Phone number')).toHaveValue('9876543210');
-    fireEvent.change(screen.getByLabelText('Clinic name'), { target: { value: ' Care Clinic ' } });
+    fireEvent.change(screen.getByLabelText('Clinic name'), { target: { value: ' Care Centre ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     const { clinic_unique_number: _number, timezone: _timezone, ...details } = profile;
-    expect(onSave).toHaveBeenCalledWith(details);
+    expect(onSave).toHaveBeenCalledWith({ ...details, name: 'Care Centre' });
+  });
+  it('rejects a changed name with a restricted term', () => {
+    const onSave = vi.fn();
+    render(<ClinicProfileEditModal profile={profile} onSave={onSave} onClose={vi.fn()} />);
+    const name = screen.getByLabelText('Clinic name');
+    fireEvent.change(name, { target: { value: 'New HoSpItAl' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(name).toHaveAccessibleDescription('Remove "clinic" or "hospital" from the name.');
+  });
+  it('saves contact details without resubmitting a legacy name', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    render(<ClinicProfileEditModal profile={profile} onSave={onSave} onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText('Address line 1'), { target: { value: '44 Clinic Road' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    const { name: _name, clinic_unique_number: _number, timezone: _timezone, ...details } = profile;
+    expect(onSave).toHaveBeenCalledWith({ ...details, address_line1: '44 Clinic Road' });
   });
 });

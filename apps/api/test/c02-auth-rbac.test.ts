@@ -42,7 +42,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
         role: 'platform_admin',
       }),
       payload: {
-        name: 'C02 Test Clinic',
+        name: 'C02 Test Centre',
         primary_phone: '+919999999901',
         city: 'Chennai',
         admin: {
@@ -61,7 +61,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     };
     createdClinicId = data.clinic.id;
     createdAdminUserId = data.admin_user.id;
-    expect(data.clinic.name).toBe('C02 Test Clinic');
+    expect(data.clinic.name).toBe('C02 Test Centre');
   });
 
   it('2. newly created clinic has agent_enabled=false', async () => {

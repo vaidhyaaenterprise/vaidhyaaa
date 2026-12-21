@@ -162,7 +162,7 @@ describe('C08 web API to DB connectivity', () => {
       url: `/v1/clinics/${SEED.CLINIC_ID}/profile`,
       headers: adminHeaders,
       payload: {
-        name: 'C08 Updated Clinic',
+        name: 'C08 Updated Centre',
         primary_phone: '9876543219',
         address_line1: '42 Connectivity Road',
         address_line2: 'Second Floor',
@@ -189,7 +189,7 @@ describe('C08 web API to DB connectivity', () => {
       };
     };
     expect(patchBody.clinic).toEqual({
-      name: 'C08 Updated Clinic',
+      name: 'C08 Updated Centre',
       clinic_unique_number: before?.unique_number,
       primary_phone: '9876543219',
       address_line1: '42 Connectivity Road',
@@ -234,7 +234,7 @@ describe('C08 web API to DB connectivity', () => {
     expect(updated).toEqual({
       id: before?.id,
       unique_number: before?.unique_number,
-      name: 'C08 Updated Clinic',
+      name: 'C08 Updated Centre',
       primary_phone: '9876543219',
       address_line1: '42 Connectivity Road',
       address_line2: 'Second Floor',
@@ -279,7 +279,7 @@ describe('C08 web API to DB connectivity', () => {
     expect(afterRejectedPatch).toEqual({
       id: before?.id,
       unique_number: before?.unique_number,
-      name: 'C08 Updated Clinic',
+      name: 'C08 Updated Centre',
     });
   });
 

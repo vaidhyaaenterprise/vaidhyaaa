@@ -83,9 +83,11 @@ export {
 } from './clinic-settings';
 
 export {
+  clinicNameSchema,
   clinicProfilePatchSchema,
   clinicProfileDetailsSchema,
   clinicProfileResponseSchema,
+  clinicProfileSaveSchema,
   type ClinicProfilePatchInput,
   type ClinicProfileResponse,
 } from './clinic-profile';

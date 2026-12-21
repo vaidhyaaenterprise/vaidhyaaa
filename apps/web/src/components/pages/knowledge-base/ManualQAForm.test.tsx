@@ -408,13 +408,15 @@ describe('ManualQAForm activation and approval', () => {
   });
 
   it('reactivates an inactive question and lists it under the selected section after approval', async () => {
+    const assignedService = 'Dental Consultation';
+    const revisedAnswer = 'Yes, patients can pay using UPI.';
     mockedFetchTemplate.mockResolvedValue({
       source: 'manual-template',
       sections: [
         {
           key: 'payment',
           title: 'Payment',
-          questions: [templateQuestion()],
+          questions: [templateQuestion({ service_name: assignedService, service_name_required: true })],
         },
       ],
       summary: {
@@ -428,11 +430,14 @@ describe('ManualQAForm activation and approval', () => {
     mockedPatchKnowledgeEntry.mockResolvedValueOnce(knowledgeRow({
       applicable: true,
       status: 'pending_review',
+      service_name: assignedService,
     })).mockResolvedValueOnce(
       knowledgeRow({
+        answer: revisedAnswer,
         applicable: true,
         qa_approved: true,
         status: 'approved',
+        service_name: assignedService,
         embedding_status: 'generated',
         embedding_model: 'gemini-embedding-001',
         embedding_dimensions: 1024,
@@ -460,11 +465,9 @@ describe('ManualQAForm activation and approval', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/Source Notes/i)).not.toBeInTheDocument();
 
-    const serviceSelect = screen.getByRole('combobox', { name: /Service Name/i });
-    expect(
-      within(serviceSelect).getByRole('option', { name: 'General Consultation' }),
-    ).toBeInTheDocument();
-    fireEvent.change(serviceSelect, { target: { value: 'Dental Consultation' } });
+    expect(screen.queryByRole('combobox', { name: /Service Name/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveValue('payment');
+    fireEvent.change(screen.getByLabelText('Answer'), { target: { value: revisedAnswer } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Make active' }));
     await screen.findByText('Question made active and saved automatically.');
@@ -475,14 +478,15 @@ describe('ManualQAForm activation and approval', () => {
       expect(mockedPatchKnowledgeEntry).toHaveBeenCalledWith(
         KNOWLEDGE_ID,
         expect.objectContaining({
+          answer: revisedAnswer,
           applicable: true,
           qa_approved: true,
           status: 'approved',
-          service_name: 'Dental Consultation',
         }),
         CLINIC_ID,
       );
     });
+    expect(mockedPatchKnowledgeEntry.mock.calls[1]?.[1]).not.toHaveProperty('service_name');
     expect(mockedPatchKnowledgeEntry.mock.calls[1]?.[1]).not.toHaveProperty('source_notes');
     const approvedRegion = screen.getByRole('region', {
       name: 'Approved questions in Payment',
@@ -492,6 +496,47 @@ describe('ManualQAForm activation and approval', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('1 question approved successfully.')).toBeInTheDocument();
     expect(onSaved).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows an unassigned service-specific question to be saved as a draft', async () => {
+    const initial = templateQuestion({
+      id: 'template:service-specific',
+      section_key: 'service_specific',
+      template_key: 'service_specific::Preparation',
+      category: 'service_specific',
+      answer: '',
+      applicable: true,
+      exists: false,
+      service_name_required: true,
+      status: 'needs_update',
+      ui_status: 'draft',
+    });
+    mockedFetchTemplate.mockResolvedValue({
+      ...EMPTY_TEMPLATE,
+      sections: [{ key: 'service_specific', title: 'Service Specific', questions: [initial] }],
+    });
+    mockedCreateEntry.mockResolvedValue(knowledgeRow({
+      answer: 'Bring previous reports.',
+      applicable: true,
+      status: 'pending_review',
+    }));
+    render(<ManualQAForm isOpen onClose={vi.fn()} categories={[]} />);
+
+    fireEvent.change(await screen.findByLabelText('Answer'), { target: { value: 'Bring previous reports.' } });
+    expect(screen.queryByRole('combobox', { name: /Service Name/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Approve Edited (1)' }));
+    expect(await screen.findByText(/needs an assigned service before approval/)).toBeInTheDocument();
+    expect(mockedCreateEntry).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Draft (1)' }));
+    await waitFor(() =>
+      expect(mockedCreateEntry).toHaveBeenCalledWith(expect.objectContaining({
+        answer: 'Bring previous reports.',
+        qa_approved: false,
+        status: 'pending_review',
+      })),
+    );
+    expect(mockedCreateEntry.mock.calls[0]?.[0]).not.toHaveProperty('service_name');
   });
 
   it('keeps an edited inactive question disabled instead of approving it', async () => {

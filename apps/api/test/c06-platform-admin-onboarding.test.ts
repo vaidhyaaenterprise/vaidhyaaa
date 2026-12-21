@@ -61,7 +61,7 @@ describe('C06 platform admin onboarding and user management', () => {
       }),
       payload: {
         clinic: {
-          name: 'C06 Nested Clinic',
+          name: 'C06 Nested Centre',
           phone: '+919888888801',
           address_line1: 'Anna Nagar',
           city: 'Chennai',
@@ -96,7 +96,7 @@ describe('C06 platform admin onboarding and user management', () => {
     };
     createdClinicId = data.clinic.id;
     createdAdminUserId = data.admin_user.id;
-    expect(data.clinic.name).toBe('C06 Nested Clinic');
+    expect(data.clinic.name).toBe('C06 Nested Centre');
   });
 
   it('2. clinic created with agent_enabled=false and expected defaults', async () => {
@@ -168,7 +168,7 @@ describe('C06 platform admin onboarding and user management', () => {
 
   it('5. failed onboarding rolls back when subscription plan is invalid', async () => {
     const beforeCount = await sql<{ count: string }[]>`
-      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Clinic'
+      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Centre'
     `;
 
     const response = await app.inject({
@@ -179,7 +179,7 @@ describe('C06 platform admin onboarding and user management', () => {
         role: 'platform_admin',
       }),
       payload: {
-        name: 'C06 Rollback Clinic',
+        name: 'C06 Rollback Centre',
         admin: { name: 'Rollback Admin', email: 'rollback@example.com' },
         plan_key: 'does_not_exist',
       },
@@ -187,7 +187,7 @@ describe('C06 platform admin onboarding and user management', () => {
 
     expect(response.statusCode).toBeGreaterThanOrEqual(400);
     const afterCount = await sql<{ count: string }[]>`
-      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Clinic'
+      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Centre'
     `;
     expect(afterCount[0]?.count).toBe(beforeCount[0]?.count);
   });

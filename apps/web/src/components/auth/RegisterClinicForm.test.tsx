@@ -59,10 +59,10 @@ describe('RegisterClinicForm phone number validation', () => {
     },
   );
 
-  it('keeps registration disabled until both phone numbers have exactly ten digits', async () => {
+  it('requires an allowed clinic name and two ten-digit phone numbers', async () => {
     render(<RegisterClinicForm onRegistered={vi.fn()} />);
 
-    fill('Hospital / Clinic Name', 'Vaidhyaa Clinic');
+    fill('Hospital / Clinic Name', 'Vaidhyaa Health Centre');
     fill('Hospital Phone Number', '987654321');
     fill('Hospital Address', '1 Clinic Street');
     fill('City', 'Chennai');
@@ -90,6 +90,15 @@ describe('RegisterClinicForm phone number validation', () => {
     expect(submit).toBeDisabled();
 
     fill('Mobile Number', '9876543210');
+    expect(submit).toBeEnabled();
+
+    fill('Hospital / Clinic Name', 'Vaidhyaa HoSpItAl');
+    expect(submit).toBeDisabled();
+    expect(screen.getByLabelText('Hospital / Clinic Name')).toHaveAccessibleDescription(
+      'Remove "clinic" or "hospital" from the name.',
+    );
+
+    fill('Hospital / Clinic Name', 'Vaidhyaa Health Centre');
     expect(submit).toBeEnabled();
   });
 });

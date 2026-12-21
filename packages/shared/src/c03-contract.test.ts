@@ -118,7 +118,7 @@ describe('C03 shared DTO contracts', () => {
   it('8. clinic profile patch allows details but rejects clinic identifiers', () => {
     expect(
       clinicProfilePatchSchema.safeParse({
-        name: 'High on Love Clinic',
+        name: 'High on Love',
         primary_phone: '9876543210',
         address_line1: 'Mettukuppam',
         city: 'Chennai',
@@ -127,13 +127,13 @@ describe('C03 shared DTO contracts', () => {
 
     expect(
       clinicProfilePatchSchema.safeParse({
-        name: 'Changed clinic',
+        name: 'High on Care',
         clinic_unique_number: 9999,
       }).success,
     ).toBe(false);
     expect(
       clinicProfilePatchSchema.safeParse({
-        name: 'Changed clinic',
+        name: 'High on Care',
         clinic_id: '00000000-0000-0000-0000-000000000001',
       }).success,
     ).toBe(false);

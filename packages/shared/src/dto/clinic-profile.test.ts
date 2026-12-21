@@ -46,6 +46,9 @@ describe('clinic details validation', () => {
     expect(clinicProfilePatchSchema.parse({ name: 'New name' })).toEqual({ name: 'New name' });
     expect(clinicProfilePatchSchema.safeParse({}).success).toBe(false);
   });
+  it.each(['CareCLINIC', 'Care HoSpItAl'])('rejects renaming a clinic to %s', (name) => {
+    expect(clinicProfilePatchSchema.safeParse({ name }).success).toBe(false);
+  });
   it('still reads legacy incomplete profiles so they can be corrected', () => {
     expect(
       clinicProfileResponseSchema.safeParse({

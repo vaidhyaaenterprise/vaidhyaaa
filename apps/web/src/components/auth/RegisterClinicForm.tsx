@@ -1,5 +1,6 @@
 'use client';
 
+import { clinicNameSchema } from '@vaidya/shared';
 import { useEffect, useMemo, useState } from 'react';
 
 import { DigitsInput } from '@/components/ui/DigitsInput';
@@ -76,11 +77,15 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
   };
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.admin_email.trim());
+  const clinicName = form.clinic_name.trim();
+  const clinicNameResult = clinicNameSchema.safeParse(clinicName);
+  const clinicNameError =
+    clinicName && !clinicNameResult.success ? clinicNameResult.error.issues[0]?.message : undefined;
   const clinicPhoneValid = /^[0-9]{10}$/.test(form.clinic_phone);
   const adminPhoneValid = /^[0-9]{10}$/.test(form.admin_phone);
 
   const canSubmit =
-    form.clinic_name.trim() &&
+    clinicNameResult.success &&
     clinicPhoneValid &&
     form.address_line1.trim() &&
     form.city.trim() &&
@@ -252,7 +257,20 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-clinic-name">
           Hospital / Clinic Name
         </label>
-        <input id="reg-clinic-name" value={form.clinic_name} onChange={update('clinic_name')} placeholder="e.g. Sri Murugan Clinic" className={inputClasses} />
+        <input
+          id="reg-clinic-name"
+          value={form.clinic_name}
+          onChange={update('clinic_name')}
+          placeholder="e.g. Sri Murugan Health Centre"
+          className={inputClasses}
+          aria-invalid={Boolean(clinicNameError)}
+          aria-describedby={clinicNameError ? 'reg-clinic-name-error' : undefined}
+        />
+        {clinicNameError && (
+          <p id="reg-clinic-name-error" className="mt-1 text-xs text-red-700">
+            {clinicNameError}
+          </p>
+        )}
       </div>
       <div>
         <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-clinic-phone">
