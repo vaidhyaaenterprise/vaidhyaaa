@@ -74,7 +74,8 @@ function createHarness(input?: {
       callback: (slot: typeof targetSlot, transaction: typeof tx) => Promise<unknown>,
     ) => callback(targetSlot, tx),
   );
-  const changed = vi.fn().mockResolvedValue(undefined);
+  const notifications = [{ id: 'reschedule-notification' }];
+  const changed = vi.fn().mockResolvedValue(notifications);
   const kick = vi.fn();
   const service = Object.create(
     AppointmentLifecycleService.prototype,
@@ -93,6 +94,7 @@ function createHarness(input?: {
     appointmentLifecycle,
     slots,
     withSlotForUpdate,
+    notifications,
     changed,
     kick,
   };
@@ -214,7 +216,7 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
         tx: harness.tx,
         previousStart: harness.appointment.appointmentStart,
       });
-      expect(harness.kick).toHaveBeenCalledOnce();
+      expect(harness.kick).toHaveBeenCalledWith(harness.notifications);
     },
   );
 

@@ -297,20 +297,20 @@ describe('fixed WhatsApp notification templates', () => {
     ).toContain(`This change was made for the following reason: ${reason}.`);
   });
 
-  it.each([1, 24])('renders the %s-hour patient reminder', (hours) => {
+  it('renders the three-hour patient reminder', () => {
     const result = renderWhatsAppMessage('whatsapp.reminder.patient', {
       ...appointment,
-      reminder_hours: hours,
+      reminder_hours: 3,
     });
     expect(result).toContain(
       'Hi Rajan, this is a reminder that your appointment with Dr. Asha in Care Clinic is scheduled for',
     );
     expect(result).toContain('01/12/2026 at 09:30');
-    expect(result).not.toContain(`in ${hours} hour`);
+    expect(result).not.toContain('in 3 hour');
   });
-  it('rejects additional reminder intervals', () => {
+  it.each([1, 2, 24])('rejects a %s-hour reminder', (hours) => {
     expect(() =>
-      renderWhatsAppMessage('whatsapp.reminder.patient', { ...appointment, reminder_hours: 2 }),
+      renderWhatsAppMessage('whatsapp.reminder.patient', { ...appointment, reminder_hours: hours }),
     ).toThrow();
   });
 
