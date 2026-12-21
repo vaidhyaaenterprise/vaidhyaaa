@@ -42,6 +42,7 @@ function setup(enabled = true) {
   };
   const outbox = {
     enqueue: vi.fn().mockResolvedValue({ id: 'event-1', status: 'pending' }),
+    dispatchCommitted: vi.fn(async (events: unknown[]) => ({ queued: events.length, failed: 0 })),
     recoverPending: vi.fn().mockResolvedValue({ queued: 1, failed: 0 }),
   };
   const appointmentWhatsApp = {
@@ -155,7 +156,42 @@ describe('scheduled WhatsApp notifications', () => {
           reminder_hours: 3,
         }),
       }),
+      { deferQueue: true },
     );
+  });
+
+  it('awaits dispatch of a newly persisted reminder when outbox recovery is skipped', async () => {
+    const h = setup();
+    const reminder = { id: 'saved-reminder', status: 'pending' };
+    h.repository.listReminderCandidates.mockResolvedValue([appointment]);
+    h.outbox.enqueue.mockResolvedValueOnce(reminder);
+    h.outbox.recoverPending.mockResolvedValue({ queued: 0, failed: 0 });
+    let finishDispatch!: (result: { queued: number; failed: number }) => void;
+    h.outbox.dispatchCommitted.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishDispatch = resolve;
+      }),
+    );
+
+    const complete = vi.fn();
+    const run = h.service.run(now);
+    void run.then(complete, complete);
+    await vi.waitFor(() => expect(h.outbox.dispatchCommitted).toHaveBeenCalledWith([reminder]));
+    expect(complete).not.toHaveBeenCalled();
+
+    finishDispatch({ queued: 1, failed: 0 });
+    await expect(run).resolves.toMatchObject({
+      remindersQueued: 1,
+      outbox: { queued: 0, failed: 0 },
+    });
+  });
+
+  it('reports reminder dispatch failure so the scheduler can retry the persisted notification', async () => {
+    const h = setup();
+    h.repository.listReminderCandidates.mockResolvedValue([appointment]);
+    h.outbox.dispatchCommitted.mockResolvedValue({ queued: 0, failed: 1 });
+    await expect(h.service.run(now)).rejects.toThrow('Some scheduled notifications');
+    expect(h.outbox.recoverPending).toHaveBeenCalledWith(100);
   });
 
   it('reuses the reminder key on the next check and permits a revised appointment', async () => {
@@ -198,7 +234,9 @@ describe('scheduled WhatsApp notifications', () => {
     expect(h.outbox.enqueue).toHaveBeenCalledTimes(2);
     expect(h.outbox.enqueue).toHaveBeenLastCalledWith(
       expect.objectContaining({ clinicId: 'other-clinic' }),
+      { deferQueue: true },
     );
+    expect(h.outbox.dispatchCommitted).toHaveBeenCalledWith([{ id: 'event-1', status: 'pending' }]);
     expect(h.outbox.recoverPending).toHaveBeenCalledWith(100);
   });
 
@@ -293,6 +331,7 @@ describe('scheduled WhatsApp notifications', () => {
     });
     expect(h.outbox.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ templateKey: 'whatsapp.reminder.patient' }),
+      { deferQueue: true },
     );
     expect(h.repository.listPendingAnnouncements).not.toHaveBeenCalled();
     expect(h.outbox.recoverPending).toHaveBeenCalledWith(100);
@@ -328,6 +367,7 @@ describe('scheduled WhatsApp notifications', () => {
     expect(run).not.toHaveBeenCalled();
     await expect(controller.run('Bearer scheduler-test-secret')).resolves.toEqual({
       remindersQueued: 1,
+      reminderLeadHours: 3,
     });
     vi.stubEnv('CRON_SECRET', '');
     expect(() => controller.run('Bearer ')).toThrow('A valid cron secret is required');
