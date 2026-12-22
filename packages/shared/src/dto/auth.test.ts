@@ -41,6 +41,25 @@ describe('clinic name validation on creation', () => {
   );
 });
 
+it('accepts a 200-character registration address and rejects a longer one', () => {
+  const address = 'a'.repeat(200);
+  expect(
+    registerClinicAdminSchema.safeParse({ ...validRegistration, address_line1: address }).success,
+  ).toBe(true);
+
+  const result = registerClinicAdminSchema.safeParse({
+    ...validRegistration,
+    address_line1: `${address}a`,
+  });
+  expect(result.success).toBe(false);
+  if (!result.success) {
+    expect(result.error.issues[0]).toMatchObject({
+      path: ['address_line1'],
+      message: 'Hospital address must be 200 characters or fewer.',
+    });
+  }
+});
+
 describe('clinic registration phone validation', () => {
   it('accepts exactly ten digits', () => {
     expect(registerClinicAdminSchema.safeParse(validRegistration).success).toBe(true);

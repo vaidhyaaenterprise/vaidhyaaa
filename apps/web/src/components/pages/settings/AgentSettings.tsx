@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { formatAgentActivationError } from '@/lib/agent-activation';
 import type { AgentLanguage, AgentSettings, BookingMode } from './types';
@@ -12,9 +12,10 @@ function languageLabel(language: AgentLanguage): string {
 interface AgentSettingsProps {
   settings: AgentSettings;
   onUpdateSettings: (settings: Partial<AgentSettings>) => Promise<void>;
+  onRequestNumber: () => Promise<void>;
 }
 
-export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps) {
+export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: AgentSettingsProps) {
   const { effectiveRole } = useAuth();
   const isAdmin = effectiveRole === 'admin';
 
@@ -23,6 +24,31 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
   const [saving, setSaving] = useState(false);
   const saveInProgress = useRef(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [requesting, setRequesting] = useState(false);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const requestInProgress = useRef(false);
+  const sectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (window.location.hash === '#agent-settings') {
+      sectionRef.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, []);
+
+  const handleRequestNumber = async () => {
+    if (requestInProgress.current || settings.agentNumberRequestedAt) return;
+    requestInProgress.current = true;
+    setRequesting(true);
+    setRequestError(null);
+    try {
+      await onRequestNumber();
+    } catch (error) {
+      setRequestError(formatAgentActivationError(error));
+    } finally {
+      requestInProgress.current = false;
+      setRequesting(false);
+    }
+  };
 
   const handleEdit = () => {
     if (saveInProgress.current) return;
@@ -87,7 +113,11 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div
+      id="agent-settings"
+      ref={sectionRef}
+      className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+    >
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-bold text-slate-900">Agent settings</h2>
         {!isEditing && (
@@ -99,6 +129,43 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
           </button>
         )}
       </div>
+
+      {settings.agentNumberRequired ? (
+        <div className="mb-3 rounded-xl border border-brand-200 bg-brand-50 p-4">
+          {settings.agentNumberRequestedAt ? (
+            <div role="status">
+              <p className="text-sm font-bold text-slate-900">Agent number requested</p>
+              <p className="mt-1 text-sm text-slate-600">
+                We’ll email you when your agent number is ready.
+              </p>
+            </div>
+          ) : (
+            <>
+              <p className="text-sm text-slate-600">
+                Request an agent number before enabling the AI Voice Agent.
+              </p>
+              <button
+                type="button"
+                disabled={requesting}
+                onClick={() => void handleRequestNumber()}
+                className="mt-3 rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50"
+              >
+                {requesting ? 'Submitting…' : 'Request agent number'}
+              </button>
+              {requestError && (
+                <p role="alert" className="mt-2 text-sm text-red-700">
+                  {requestError}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      ) : settings.agentPhoneNumber ? (
+        <div className="mb-3 flex justify-between gap-3 rounded-lg bg-slate-50 p-3 text-sm">
+          <span className="font-semibold text-slate-600">Agent number</span>
+          <span className="font-bold text-slate-900">{settings.agentPhoneNumber}</span>
+        </div>
+      ) : null}
 
       {!isEditing ? (
         <div className="space-y-3">
@@ -134,25 +201,27 @@ export function AgentSettings({ settings, onUpdateSettings }: AgentSettingsProps
         </div>
       ) : (
         <div className="space-y-4" aria-busy={saving}>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <label className="flex cursor-pointer items-center gap-3">
-              <input
-                type="checkbox"
-                checked={tempSettings.agentEnabled}
-                onChange={(e) =>
-                  setTempSettings({ ...tempSettings, agentEnabled: e.target.checked })
-                }
-                disabled={saving || !tempSettings.onboardingComplete}
-                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
-              />
-              <div>
-                <span className="text-sm font-bold text-slate-900">Enable voice agent</span>
-                {!tempSettings.onboardingComplete && (
-                  <p className="text-xs text-slate-500">Complete onboarding to enable</p>
-                )}
-              </div>
-            </label>
-          </div>
+          {(!settings.agentNumberRequired || settings.agentEnabled) && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <label className="flex cursor-pointer items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={tempSettings.agentEnabled}
+                  onChange={(e) =>
+                    setTempSettings({ ...tempSettings, agentEnabled: e.target.checked })
+                  }
+                  disabled={saving || !tempSettings.onboardingComplete}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                />
+                <div>
+                  <span className="text-sm font-bold text-slate-900">Enable voice agent</span>
+                  {!tempSettings.onboardingComplete && (
+                    <p className="text-xs text-slate-500">Complete onboarding to enable</p>
+                  )}
+                </div>
+              </label>
+            </div>
+          )}
 
           <div>
             <label

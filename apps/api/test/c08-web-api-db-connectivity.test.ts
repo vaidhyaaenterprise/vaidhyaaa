@@ -10,7 +10,7 @@ import {
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
 import { prepareTestDatabase } from './db-setup';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
 import { SlotReconciliationService } from '../src/modules/slots/slot-reconciliation.service';
@@ -478,6 +478,7 @@ describe('C08 web API to DB connectivity', () => {
     });
     expect(replaceSchedulesResponse.statusCode).toBe(200);
 
+    await waitForRequestWindow();
     const schedulesResponse = await app.inject({
       method: 'GET',
       url: `/v1/clinics/${SEED.CLINIC_ID}/doctors/${createdDoctorId}/schedules`,
@@ -842,6 +843,7 @@ describe('C08 web API to DB connectivity', () => {
     const appointmentsPath = `/v1/clinics/${SEED.CLINIC_ID}/appointments`;
     const reconciliation = await app.inject({ method: 'GET', url: appointmentsPath, headers: adminHeaders });
     expect(reconciliation.statusCode).toBe(200);
+    await waitForRequestWindow();
     const path = `${appointmentsPath}/action-requests`;
     const [pending, withMissed] = await Promise.all([
       app.inject({ method: 'GET', url: path, headers: adminHeaders }),
@@ -1149,6 +1151,7 @@ describe('C08 web API to DB connectivity', () => {
     };
     expect(importBody.result.imported + importBody.result.existing).toBeGreaterThan(0);
 
+    await waitForRequestWindow();
     const secondImportResponse = await app.inject({
       method: 'POST',
       url: '/v1/knowledge/manual-template/import',

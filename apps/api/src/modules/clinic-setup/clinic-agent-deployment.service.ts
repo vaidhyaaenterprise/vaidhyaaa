@@ -25,6 +25,7 @@ type OperationPlan = {
   operation: SarvamDeploymentOperation;
   token: string;
   deploymentId: string | null;
+  agentPhoneNumber: string | null;
   previousState: 'not_created' | 'active' | 'paused';
   previousCertain: boolean;
 };
@@ -74,10 +75,10 @@ export class ClinicAgentDeploymentService {
     let createdId: string | null = null;
     try {
       if (plan.operation === 'create') {
-        if (!clinic) throw new SarvamDeploymentError('invalid_input');
+        if (!clinic || !plan.agentPhoneNumber) throw new SarvamDeploymentError('invalid_input');
         const result = await this.provider.create({
           clinicName: clinic.name,
-          clinicPhone: clinic.primaryPhone ?? '',
+          clinicPhone: plan.agentPhoneNumber,
           timezone: clinic.timezone,
         });
         confirmed = true;
@@ -94,7 +95,7 @@ export class ClinicAgentDeploymentService {
         confirmed = true;
       }
       return await this.dbService.withTransaction(async (tx) => {
-        const current = await this.lockSettings(tx, clinicId);
+        const current = await this.dbService.lockClinicSettings(clinicId, tx);
         const completed = await createRepositories(tx).sarvamDeployments.complete({
           clinicId,
           token: plan.token,
@@ -150,7 +151,7 @@ export class ClinicAgentDeploymentService {
     actorUserId: string,
   ): Promise<Plan> {
     return this.dbService.withTransaction(async (tx): Promise<Plan> => {
-      const current = await this.lockSettings(tx, clinicId);
+      const current = await this.dbService.lockClinicSettings(clinicId, tx);
       const repository = createRepositories(tx).sarvamDeployments;
       const row = await repository.find(clinicId);
       const now = Date.now();
@@ -189,6 +190,11 @@ export class ClinicAgentDeploymentService {
       }
       if (row && !row.deploymentId && row.state !== 'not_created')
         throw uncertain('outcome_uncertain');
+      if (enabled && !row?.deploymentId && !current.agentPhoneNumber) {
+        throw new AppError('CONFLICT', 'Request an agent number before enabling the voice agent.', {
+          reason: 'agent_number_required',
+        });
+      }
       const scope = this.provider.getScope();
       if (
         row &&
@@ -221,6 +227,7 @@ export class ClinicAgentDeploymentService {
         operation,
         token,
         deploymentId: claimed.deploymentId,
+        agentPhoneNumber: current.agentPhoneNumber,
         previousState: row?.deploymentId
           ? row.state === 'active' || row.state === 'paused'
             ? row.state
@@ -235,16 +242,6 @@ export class ClinicAgentDeploymentService {
           row.state === 'paused',
       };
     });
-  }
-  private async lockSettings(tx: Database, clinicId: string): Promise<Settings> {
-    const [current] = await tx
-      .select()
-      .from(clinicSettings)
-      .where(eq(clinicSettings.clinicId, clinicId))
-      .for('update')
-      .limit(1);
-    if (!current) throw new AppError('NOT_FOUND', 'Clinic settings not found.');
-    return current;
   }
   private async saveSettings(
     tx: Database,

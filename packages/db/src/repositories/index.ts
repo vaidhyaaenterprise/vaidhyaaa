@@ -1,4 +1,4 @@
-import { eq, desc, and, isNull, inArray, or, sql } from 'drizzle-orm';
+import { eq, desc, and, isNull, inArray, or, sql, getTableColumns } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -189,6 +189,18 @@ export class ClinicsRepository {
       .select()
       .from(clinics)
       .where(and(inArray(clinics.primaryPhone, [...variants]), eq(clinics.active, true)))
+      .limit(1);
+  }
+
+  findClinicByAgentNumber(phone: string) {
+    const international = /^(\+|00)/.test(phone.trim());
+    const digits = phone.replace(/\D/g, '').replace(/^00/, '');
+    const assignedNumber = !international && digits.length === 10 ? `+91${digits}` : `+${digits}`;
+    return this.db
+      .select(getTableColumns(clinics))
+      .from(clinics)
+      .innerJoin(clinicSettings, eq(clinicSettings.clinicId, clinics.id))
+      .where(eq(clinicSettings.agentPhoneNumber, assignedNumber))
       .limit(1);
   }
 

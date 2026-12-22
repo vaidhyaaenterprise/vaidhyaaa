@@ -353,8 +353,6 @@ describe('A02 booking capacity engine', () => {
     const sessionB = await createConversation(app, '+919222222305');
 
     await sendMessage(app, sessionA, `${findNextBookableDate(TIMEZONE, 12)} evening appointment venum`, 'a02_stale_a1');
-    await sendMessage(app, sessionA, 'Knee pain', 'a02_stale_a2');
-
     const step2 = await sendMessage(app, sessionA, 'Knee pain', 'a02_stale_a2');
     const proposedSlots = step2.session.collected_json.proposed_slots as Array<{
       slot_id: string;

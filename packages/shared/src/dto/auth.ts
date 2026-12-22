@@ -133,13 +133,21 @@ export const inviteClinicAdminSchema = z.object({
   phone: z.string().optional(),
 });
 
+export const CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH = 200;
+
 export const registerClinicAdminSchema = z
   .object({
     clinic_name: clinicNameSchema,
     clinic_phone: z
       .string()
       .regex(/^[0-9]{10}$/, 'Hospital phone number must contain exactly 10 digits.'),
-    address_line1: z.string().min(1),
+    address_line1: z
+      .string()
+      .min(1)
+      .max(
+        CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH,
+        `Hospital address must be ${CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH} characters or fewer.`,
+      ),
     city: z.string().min(1),
     state: z.string().min(1),
     country: z.string().min(1).default('India'),

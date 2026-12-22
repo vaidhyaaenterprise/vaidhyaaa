@@ -9,6 +9,7 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AuthGuard } from './common/guards/auth.guard';
 import { RbacGuard } from './common/guards/rbac.guard';
 import { ApiResponseInterceptor } from './common/interceptors/api-response.interceptor';
+import { RequestDeduplicationInterceptor } from './common/interceptors/request-deduplication.interceptor';
 import { RequestIdInterceptor } from './common/interceptors/request-id.interceptor';
 import { AppLogger } from './common/logger/logger.service';
 import { LoggerModule } from './common/logger/logger.module';
@@ -92,6 +93,10 @@ import { VoiceModule } from './modules/voice/voice.module';
       provide: APP_INTERCEPTOR,
       useFactory: (env: ApiEnv, reflector: Reflector) => new ApiResponseInterceptor(env, reflector),
       inject: [API_ENV, Reflector],
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: RequestDeduplicationInterceptor,
     },
   ],
 })

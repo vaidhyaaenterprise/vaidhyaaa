@@ -24,6 +24,7 @@ import { ClinicSettingsService } from './clinic-settings.service';
 import { ClinicUsersService } from './clinic-users.service';
 import { DoctorHistoryService } from './doctor-history.service';
 import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
+import { ClinicAgentNumberService } from './clinic-agent-number.service';
 
 @Module({
   imports: [DatabaseModule, SlotsModule, NotificationModule],
@@ -40,6 +41,7 @@ import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service'
   providers: [
     SarvamDeploymentProvider,
     ClinicAgentDeploymentService,
+    ClinicAgentNumberService,
     ClinicSettingsService,
     ClinicUsersService,
     ClinicClinicalService,
@@ -48,6 +50,7 @@ import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service'
     ClinicAdminGuard,
   ],
   exports: [
+    ClinicAgentNumberService,
     ClinicSettingsService,
     ClinicUsersService,
     ClinicClinicalService,

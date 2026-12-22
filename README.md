@@ -180,7 +180,7 @@ Apply `packages/db/migrations/029_whatsapp_notifications.sql` before deploying t
 
 ```dotenv
 EVOLUTION_ENABLED=true
-EVOLUTION_API_URL=http://your-evolution-server:8080
+EVOLUTION_API_URL=https://evolution.example.com
 EVOLUTION_API_KEY=<server-api-key>
 EVOLUTION_INSTANCE=vaidhyaa
 WHATSAPP_DEFAULT_COUNTRY_CODE=91
@@ -188,6 +188,8 @@ EVOLUTION_TIMEOUT_MS=10000
 EVOLUTION_WEBHOOK_SECRET=<separate-random-secret-at-least-16-characters>
 CRON_SECRET=<random-scheduler-secret>
 ```
+
+Use the Evolution server’s HTTPS base URL for hosted APIs and workers. After updating `EVOLUTION_API_URL` in Vercel, redeploy the API in the affected environment.
 
 The connected instance sends text through `POST /message/sendText/{instance}` with the `apikey` header. The only supported notifications are:
 

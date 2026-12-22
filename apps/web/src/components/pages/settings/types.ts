@@ -12,6 +12,9 @@ export type SubscriptionStatus =
 
 export interface AgentSettings {
   agentEnabled: boolean;
+  agentPhoneNumber: string | null;
+  agentNumberRequired: boolean;
+  agentNumberRequestedAt: string | null;
   bookingMode: BookingMode;
   language: AgentLanguage;
   onboardingComplete: boolean;

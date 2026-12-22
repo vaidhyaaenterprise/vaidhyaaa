@@ -8,9 +8,11 @@ import type { Database } from '../client';
 import { slotConfigurationReady } from './slot-configuration-ready';
 import { slotMatchesEffectiveRule } from './slot-effective-rule';
 import {
+  apiRequestWindows,
   appointmentSlots,
   auditLogs,
   clinicServices,
+  clinicSettings,
   clinics,
   doctorServices,
   doctors,
@@ -71,6 +73,44 @@ export class DatabaseService {
 
   async withTransaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => fn(tx));
+  }
+
+  async lockClinicSettings(clinicId: string, tx: Database) {
+    const [settings] = await tx
+      .select()
+      .from(clinicSettings)
+      .where(eq(clinicSettings.clinicId, clinicId))
+      .for('update')
+      .limit(1);
+    if (!settings) throw new AppError('NOT_FOUND', 'Clinic settings not found.');
+    return settings;
+  }
+
+  async claimApiRequest(requestKey: string): Promise<boolean> {
+    // The unique row serializes identical requests across instances. A rejected
+    // request leaves the first request's expiry in place.
+    const [result] = await this.db.execute<{ accepted: boolean }>(drizzleSql`
+      WITH claimed AS (
+        INSERT INTO ${apiRequestWindows} (request_key, expires_at)
+        VALUES (${requestKey}, statement_timestamp() + interval '1 second')
+        ON CONFLICT (request_key) DO UPDATE SET expires_at = excluded.expires_at
+        WHERE ${apiRequestWindows.expiresAt} <= statement_timestamp()
+        RETURNING 1
+      ), expired AS (
+        DELETE FROM ${apiRequestWindows}
+        WHERE request_key IN (
+          SELECT request_key FROM ${apiRequestWindows}
+          WHERE expires_at <= statement_timestamp()
+            AND request_key <> ${requestKey}
+            AND EXISTS (SELECT 1 FROM claimed)
+          ORDER BY expires_at
+          LIMIT 32
+          FOR UPDATE SKIP LOCKED
+        )
+      )
+      SELECT EXISTS (SELECT 1 FROM claimed) AS accepted
+    `);
+    return result?.accepted === true;
   }
 
   async getClinicScopedRecordOrThrow<T extends Record<string, unknown>>(

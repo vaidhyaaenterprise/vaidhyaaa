@@ -786,7 +786,7 @@ describe('A06 expanded notifications, jobs, and workers', () => {
         payload: { status: 'rejected' },
       });
     const responses = await Promise.all([reject(), reject()]);
-    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 400]);
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 429]);
 
     await vi.waitFor(
       async () => {

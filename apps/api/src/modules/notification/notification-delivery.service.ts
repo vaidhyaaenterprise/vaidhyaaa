@@ -88,6 +88,14 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
     'User management update',
     'A user-management change was saved in your clinic portal.',
   ],
+  'clinic.agent_number_requested': [
+    'New AI Voice Agent number requested',
+    'This clinic has requested a new number for its AI Voice Agent.',
+  ],
+  'clinic.agent_number_assigned': [
+    'Your AI Voice Agent number is ready',
+    'Your agent number is ready. Open Agent settings to enable the AI Voice Agent.',
+  ],
 };
 
 function escapeHtml(value: string): string {
@@ -130,6 +138,20 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
     const value = payload[key];
     return typeof value === 'string' && value.trim() ? [[label, value.trim()] as const] : [];
   });
+  if (
+    templateKey === 'clinic.agent_number_requested' ||
+    templateKey === 'clinic.agent_number_assigned'
+  ) {
+    for (const [key, label] of [
+      ['clinic_number', 'Clinic number'],
+      ['clinic_id', 'Clinic ID'],
+      ['requester_email', 'Requested by'],
+      ['agent_phone_number', 'Agent number'],
+    ] as const) {
+      const value = payload[key];
+      if (typeof value === 'string' && value.trim()) details.push([label, value.trim()]);
+    }
+  }
   if (templateKey === 'portal.major_update' || userManagement) {
     if (payload.actorRole === 'doctor') details.push(['Role', 'Doctor']);
     if (payload.actorRole === 'clinic_admin') details.push(['Role', 'Clinic admin']);

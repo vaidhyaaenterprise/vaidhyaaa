@@ -5,9 +5,10 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
 import { prepareTestDatabase } from './db-setup';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
 import { SarvamDeploymentProvider } from '../src/common/adapters/sarvam-deployment.provider';
+import { EmailService } from '../src/modules/email/email.service';
 
 describe('C06 platform admin onboarding and user management', () => {
   let app: NestFastifyApplication;
@@ -338,17 +339,72 @@ describe('C06 platform admin onboarding and user management', () => {
     expect(body.error.code).toBe('CLINIC_SETUP_INCOMPLETE');
   });
 
-  it('12. agent enable succeeds after setup readiness is satisfied on seed clinic', async () => {
-    const response = await app.inject({
-      method: 'PATCH',
-      url: `/v1/clinics/${SEED.CLINIC_ID}/settings`,
-      headers: devAuthHeaders({
-        userId: SEED.CLINIC_ADMIN_ID,
-        clinicId: SEED.CLINIC_ID,
-        role: 'clinic_admin',
-      }),
-      payload: { agent_enabled: true },
+  it('12. requests and assigns a number before creating a voice deployment', async () => {
+    const headers = devAuthHeaders({
+      userId: SEED.CLINIC_ADMIN_ID,
+      clinicId: SEED.CLINIC_ID,
+      role: 'clinic_admin',
     });
+    const provider = app.get(SarvamDeploymentProvider);
+    const email = vi.spyOn(app.get(EmailService), 'sendNotificationEmail')
+      .mockResolvedValue({ messageId: 'test-agent-number-email' });
+    const settingsUrl = `/v1/clinics/${SEED.CLINIC_ID}/settings`;
+    const enable = () => app.inject({
+      method: 'PATCH', url: settingsUrl, headers, payload: { agent_enabled: true },
+    });
+    const blocked = await enable();
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toMatchObject({ error: { details: { reason: 'agent_number_required' } } });
+    expect(provider.create).not.toHaveBeenCalled();
+
+    const request = () => app.inject({
+      method: 'POST', url: `${settingsUrl}/agent-number-request`, headers,
+    });
+    const pending = await request();
+    expect(pending.statusCode).toBe(200);
+    expect(pending.json()).toMatchObject({ data: { settings: {
+      agent_phone_number: null,
+      agent_number_required: true,
+      agent_number_requested_at: expect.any(String),
+    } } });
+    await waitForRequestWindow();
+    expect((await request()).statusCode).toBe(200);
+    expect(email.mock.calls.filter(([input]) => input.to === 'vaidhyaaenterprise@gmail.com'))
+      .toEqual([[expect.objectContaining({
+        subject: 'New AI Voice Agent number requested',
+        text: expect.stringContaining(SEED.CLINIC_ID),
+      })]]);
+
+    const phone = '+918064264948';
+    const assignmentUrl = `/internal/platform/clinics/${SEED.CLINIC_ID}/agent-number`;
+    const payload = { agent_phone_number: phone };
+    expect((await app.inject({ method: 'PATCH', url: assignmentUrl, headers, payload })).statusCode)
+      .toBe(403);
+    const platformHeaders = devAuthHeaders({ userId: SEED.PLATFORM_ADMIN_ID, role: 'platform_admin' });
+    const assigned = await app.inject({ method: 'PATCH', url: assignmentUrl, headers: platformHeaders, payload });
+    expect(assigned.statusCode).toBe(200);
+    expect(assigned.json()).toMatchObject({ data: { agent_number: {
+      agent_phone_number: phone, agent_number_required: false,
+    } } });
+    const taken = await app.inject({
+      method: 'PATCH', url: `/internal/platform/clinics/${createdClinicId}/agent-number`,
+      headers: platformHeaders, payload,
+    });
+    expect(taken.statusCode).toBe(409);
+    await vi.waitFor(() => expect(email).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'admin@sri-murugan.local',
+      subject: 'Your AI Voice Agent number is ready',
+      text: expect.stringContaining(phone),
+    })));
+
+    const routed = await app.inject({
+      method: 'GET',
+      url: `/v1/api/tools/clinic-by-phone?clinic_phone=${encodeURIComponent(phone)}`,
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
+    });
+    expect(routed.json()).toMatchObject({ found: true, clinicId: SEED.CLINIC_ID });
+
+    const response = await enable();
 
     expect(response.statusCode).toBe(200);
     const body = apiSuccessBodySchema.parse(response.json());
@@ -360,8 +416,8 @@ describe('C06 platform admin onboarding and user management', () => {
       SELECT deployment_id, state FROM clinic_agent_deployments WHERE clinic_id = ${SEED.CLINIC_ID}::uuid
     `;
     expect(deployment).toMatchObject({ deployment_id: 'c06-seed-deployment', state: 'active' });
-    const provider = app.get(SarvamDeploymentProvider);
     for (const enabled of [false, true, false]) {
+      await waitForRequestWindow();
       const changed = await app.inject({
         method: 'PATCH',
         url: `/v1/clinics/${SEED.CLINIC_ID}/settings`,
@@ -375,6 +431,7 @@ describe('C06 platform admin onboarding and user management', () => {
       expect(changed.statusCode).toBe(200);
     }
     expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(provider.create).toHaveBeenCalledWith(expect.objectContaining({ clinicPhone: phone }));
     expect(vi.mocked(provider.setStatus).mock.calls).toEqual([
       ['c06-seed-deployment', 'pause'],
       ['c06-seed-deployment', 'resume'],

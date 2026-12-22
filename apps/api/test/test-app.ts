@@ -1,6 +1,7 @@
 import { Controller, Get, Module, RequestMethod } from '@nestjs/common';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test, TestingModule } from '@nestjs/testing';
+import { setTimeout } from 'node:timers/promises';
 
 import { AppError } from '@vaidya/shared';
 
@@ -41,4 +42,8 @@ export async function createTestApp(): Promise<NestFastifyApplication> {
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   return app;
+}
+
+export function waitForRequestWindow(): Promise<void> {
+  return setTimeout(1_050);
 }

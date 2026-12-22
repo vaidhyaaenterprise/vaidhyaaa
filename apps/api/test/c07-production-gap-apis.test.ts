@@ -12,7 +12,7 @@ import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
 import { prepareTestDatabase } from './db-setup';
 import { devAuthHeaders, SEED } from './test-constants';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
 import { SlotReconciliationService } from '../src/modules/slots/slot-reconciliation.service';
 
@@ -324,6 +324,7 @@ describe('C07 production gap APIs', () => {
     };
     const mappingId = createdMappingBody.doctor_service.id;
 
+    await waitForRequestWindow();
     const listAfterCreate = await app.inject({
       method: 'GET',
       url: `/v1/clinics/${SEED.CLINIC_ID}/booking-rules`,
@@ -355,6 +356,7 @@ describe('C07 production gap APIs', () => {
     });
     expect(deactivateMapping.statusCode).toBe(200);
 
+    await waitForRequestWindow();
     const listAfterDeactivate = await app.inject({
       method: 'GET',
       url: `/v1/clinics/${SEED.CLINIC_ID}/booking-rules`,
@@ -450,6 +452,7 @@ describe('C07 production gap APIs', () => {
       expect(listed?.doctor_ids ?? []).toContain(SEED.DOCTOR_MURUGAN_ID);
 
       await app.get(SlotReconciliationService).drain(SEED.CLINIC_ID);
+      await waitForRequestWindow();
       const afterMurugan = await app.inject({
         method: 'GET',
         url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/available-slots?doctor_id=${SEED.DOCTOR_MURUGAN_ID}&clinic_service_id=${SEED.GENERAL_SERVICE_ID}&date=${holidayDate}`,

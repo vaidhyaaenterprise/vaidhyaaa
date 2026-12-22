@@ -8,6 +8,12 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 
 afterEach(cleanup);
 
+const assignedAgent = {
+  agentPhoneNumber: '+918064264948',
+  agentNumberRequired: false,
+  agentNumberRequestedAt: null,
+};
+
 function deferred() {
   let resolve!: () => void;
   let reject!: (error: unknown) => void;
@@ -24,12 +30,14 @@ describe('AgentSettings', () => {
     render(
       <AgentSettings
         settings={{
+          ...assignedAgent,
           agentEnabled: true,
           bookingMode: 'pending_confirmation',
           language: 'english',
           onboardingComplete: true,
         }}
         onUpdateSettings={onUpdateSettings}
+        onRequestNumber={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -48,12 +56,14 @@ describe('AgentSettings', () => {
     render(
       <AgentSettings
         settings={{
+          ...assignedAgent,
           agentEnabled: false,
           bookingMode: 'pending_confirmation',
           language: 'ta_tanglish',
           onboardingComplete: true,
         }}
         onUpdateSettings={onUpdateSettings}
+        onRequestNumber={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -87,12 +97,14 @@ describe('AgentSettings', () => {
       render(
         <AgentSettings
           settings={{
+            ...assignedAgent,
             agentEnabled: enabled,
             bookingMode: 'pending_confirmation',
             language: 'ta_tanglish',
             onboardingComplete: true,
           }}
           onUpdateSettings={onUpdateSettings}
+          onRequestNumber={vi.fn()}
         />,
       );
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -131,12 +143,14 @@ describe('AgentSettings', () => {
     render(
       <AgentSettings
         settings={{
+          ...assignedAgent,
           agentEnabled: false,
           bookingMode: 'pending_confirmation',
           language: 'ta_tanglish',
           onboardingComplete: true,
         }}
         onUpdateSettings={onUpdateSettings}
+        onRequestNumber={vi.fn()}
       />,
     );
 
@@ -163,6 +177,7 @@ describe('AgentSettings', () => {
 
     await waitFor(() => {
       expect(onUpdateSettings).toHaveBeenCalledWith({
+        ...assignedAgent,
         agentEnabled: true,
         bookingMode: 'auto_confirm',
         language: 'english',

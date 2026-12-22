@@ -2,10 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   clinicUsers,
+  clinics,
   closeDatabaseConnection,
   createDatabaseConnection,
   createRepositories,
   DatabaseService,
+  eq,
   users,
   type OtpPurpose,
 } from '@vaidya/db';
@@ -313,6 +315,55 @@ describe('Email verification + password reset (OTP)', () => {
       const data = body.data as { email: string; clinic_unique_number: number };
       expect(data.email).toBe(email);
       expect(Number(data.clinic_unique_number)).toBeGreaterThanOrEqual(1000);
+    });
+
+    it('reports an existing admin WhatsApp number and leaves registration open for a correction', async () => {
+      const existingEmail = uniqueEmail('existing-phone');
+      const newEmail = uniqueEmail('duplicate-phone');
+      await seedKnownToken(app, existingEmail, 'EMAIL_VERIFICATION', '123456', { verified: true });
+      await seedKnownToken(app, newEmail, 'EMAIL_VERIFICATION', '123456', { verified: true });
+
+      const payload = {
+        clinic_name: 'New Health Centre',
+        clinic_phone: '9300000300',
+        address_line1: '3 Test Street',
+        city: 'Chennai',
+        state: 'Tamil Nadu',
+        country: 'India',
+        zip_code: '600003',
+        admin_name: 'Test Admin',
+        admin_email: newEmail,
+        admin_phone: '9300000301',
+        password: 'secret123',
+        confirm_password: 'secret123',
+      };
+      const register = (body: typeof payload) =>
+        app.inject({ method: 'POST', url: '/v1/auth/register', payload: body });
+      const existing = await register({
+        ...payload,
+        clinic_name: 'Existing Health Centre',
+        clinic_phone: '9300000303',
+        admin_email: existingEmail,
+      });
+      expect(existing.statusCode).toBe(201);
+
+      const duplicate = await register(payload);
+      expect(duplicate.statusCode).toBe(409);
+      expect(apiErrorBodySchema.parse(duplicate.json()).error).toMatchObject({
+        code: 'CONFLICT',
+        message: 'This WhatsApp number is already registered. Enter a different number.',
+        details: { field: 'admin_phone' },
+      });
+
+      const { database } = app.get(DatabaseService);
+      const savedClinics = await database
+        .select({ id: clinics.id })
+        .from(clinics)
+        .where(eq(clinics.name, payload.clinic_name));
+      expect(savedClinics).toHaveLength(0);
+
+      const corrected = await register({ ...payload, admin_phone: '9300000302' });
+      expect(corrected.statusCode).toBe(201);
     });
   });
 

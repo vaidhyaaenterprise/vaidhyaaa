@@ -1,4 +1,5 @@
-import { apiGet, apiPost } from '@/lib/api/client';
+import type { AgentNumberStatus } from '@vaidya/shared';
+import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
 
 export type PlatformClinicRow = {
   id: string;
@@ -9,11 +10,11 @@ export type PlatformClinicRow = {
 
 export type PlatformOnboardingResponse = {
   clinic: Record<string, unknown>;
-  settings: {
+  settings: (Partial<AgentNumberStatus> & {
     agent_enabled: boolean;
     answering_mode: string;
     booking_mode: string;
-  } | null;
+  }) | null;
   checklist: Record<string, boolean> | null;
   languages: unknown[];
   subscription: unknown;
@@ -40,4 +41,12 @@ export async function suspendPlatformClinic(clinicId: string) {
 
 export async function activatePlatformClinic(clinicId: string) {
   return apiPost<{ clinic: PlatformClinicRow }>(`/internal/platform/clinics/${clinicId}/activate`);
+}
+
+export async function assignClinicAgentNumber(clinicId: string, phone: string) {
+  const data = await apiPatch<{ agent_number: AgentNumberStatus }>(
+    `/internal/platform/clinics/${clinicId}/agent-number`,
+    { agent_phone_number: phone },
+  );
+  return data.agent_number;
 }

@@ -133,6 +133,7 @@ vi.mock('@/lib/api/clinic-settings', () => ({
   fetchClinicSettings: vi.fn(),
   fetchClinicProfile: vi.fn(),
   patchClinicSettings: vi.fn(),
+  requestClinicAgentNumber: vi.fn(),
   subscribeClinicSettings: vi.fn(() => () => undefined),
 }));
 
@@ -333,9 +334,7 @@ describe('HomePage dashboard', () => {
     const saved = await mockedFetchClinicSettings(CLINIC_ID);
     render(<HomePageContent />);
     await screen.findByText('Agent: inactive');
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeEnabled(),
-    );
+    expect(await screen.findByRole('button', { name: 'Request agent number' })).toBeEnabled();
     act(() => {
       for (const listener of listeners) listener(CLINIC_ID, { ...saved, agent_enabled: true });
     });
@@ -944,6 +943,7 @@ describe('New clinic welcome', () => {
     expect(
       await screen.findByRole('heading', { name: 'Welcome to your clinic' }),
     ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Request agent number' })).toBeEnabled();
     expect(
       screen
         .getAllByRole('link')

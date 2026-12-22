@@ -149,10 +149,15 @@ export class ClinicRegistrationService {
           passwordSalt: salt,
           active: true,
         })
+        .onConflictDoNothing({ target: users.phone })
         .returning();
 
       if (!adminUser) {
-        throw new AppError('INTERNAL_ERROR', 'Failed to create clinic admin user.');
+        throw new AppError(
+          'CONFLICT',
+          'This WhatsApp number is already registered. Enter a different number.',
+          { field: 'admin_phone' },
+        );
       }
 
       await tx.insert(clinicUsers).values({

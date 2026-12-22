@@ -792,7 +792,7 @@ export function HomePageContent() {
             ? 'A few steps to get your clinic ready for bookings.'
             : 'What the receptionist or doctor needs to act on now.'
         }
-        showAgentToggle={!showSetupWelcome}
+        showAgentToggle
         actions={
           isAdmin && (
             <button

@@ -1,4 +1,13 @@
-import { integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { index, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+
+export const apiRequestWindows = pgTable(
+  'api_request_windows',
+  {
+    requestKey: text('request_key').primaryKey(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({ expiryIndex: index('idx_api_request_windows_expiry').on(table.expiresAt) }),
+).enableRLS();
 
 export const notificationEvents = pgTable('notification_events', {
   id: uuid('id').primaryKey().defaultRandom(),

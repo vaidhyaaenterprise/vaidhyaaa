@@ -1,8 +1,8 @@
 import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
 
-import type { ClinicProfilePatchInput, ClinicProfileResponse } from '@vaidya/shared';
+import type { AgentNumberStatus, ClinicProfilePatchInput, ClinicProfileResponse } from '@vaidya/shared';
 
-export type ClinicSettingsResponse = {
+export type ClinicSettingsResponse = Partial<AgentNumberStatus> & {
   clinic_id: string;
   agent_enabled: boolean;
   answering_mode: string;
@@ -57,6 +57,14 @@ export async function patchClinicSettings(
   const data = await apiPatch<{ settings: ClinicSettingsResponse }>(
     `/v1/clinics/${clinicId}/settings`,
     patch,
+  );
+  for (const listener of settingsListeners) listener(clinicId, data.settings);
+  return data.settings;
+}
+
+export async function requestClinicAgentNumber(clinicId: string) {
+  const data = await apiPost<{ settings: ClinicSettingsResponse }>(
+    `/v1/clinics/${clinicId}/settings/agent-number-request`,
   );
   for (const listener of settingsListeners) listener(clinicId, data.settings);
   return data.settings;

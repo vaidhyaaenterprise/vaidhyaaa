@@ -17,6 +17,7 @@ export {
 } from './conversation-api';
 
 export {
+  CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH,
   createPlatformClinicNestedSchema,
   createPlatformClinicSchema,
   disableUserSchema,
@@ -71,6 +72,7 @@ export {
 } from './clinic-users';
 
 export {
+  agentNumberAssignmentSchema,
   clinicSettingsPatchSchema,
   clinicSettingsPutSchema,
   clinicSettingsResponseSchema,
@@ -80,6 +82,7 @@ export {
   type ClinicSettingsPutInput,
   type ClinicSettingsResponse,
   type ClinicSettingsSummary,
+  type AgentNumberStatus,
 } from './clinic-settings';
 
 export {

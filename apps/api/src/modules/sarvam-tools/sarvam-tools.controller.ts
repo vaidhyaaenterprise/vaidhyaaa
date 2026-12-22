@@ -51,6 +51,7 @@ import {
   type DoctorAvailability,
 } from './sarvam-availability';
 import { normalizePatientLookupName } from './sarvam-patient-lookup';
+import type { SarvamToolHeaderParameter } from './sarvam-tool-headers';
 
 const CLINIC_INFO_TOPICS = [
   'services',
@@ -92,11 +93,14 @@ function readString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
-function readParam(b: Record<string, unknown>, req: FastifyRequest, name: string): string | null {
+function readParam(
+  b: Record<string, unknown>,
+  req: FastifyRequest,
+  name: SarvamToolHeaderParameter,
+): string | null {
   return (
     readString(b[name]) ??
     readString(req.headers[name]) ??
-    readString(req.headers[name.toLowerCase()]) ??
     readString(req.headers[name.replace(/_/g, '-')]) ??
     null
   );
@@ -303,8 +307,9 @@ export class SarvamToolsController {
     const phone = readString(phoneParam);
     if (!phone) return { error: 'clinic_phone_required' };
 
-    const [clinic] = await this.repos.clinics.findClinicByPhone(phone);
-    if (!clinic) return { found: false, error: 'clinic_not_found' };
+    const [assignedClinic] = await this.repos.clinics.findClinicByAgentNumber(phone);
+    const clinic = assignedClinic ?? (await this.repos.clinics.findClinicByPhone(phone))[0];
+    if (!clinic?.active) return { found: false, error: 'clinic_not_found' };
 
     const timezone = clinic.timezone ?? 'Asia/Kolkata';
     const hours = await this.repos.slots.listClinicHours(clinic.id);

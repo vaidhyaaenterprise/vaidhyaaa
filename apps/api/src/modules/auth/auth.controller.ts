@@ -45,10 +45,14 @@ export class AuthController {
   async registerClinic(@Body() body: unknown) {
     const parsed = registerClinicAdminSchema.safeParse(body);
     if (!parsed.success) {
-      const nameIssue = parsed.error.issues.find((issue) => issue.path[0] === 'clinic_name');
+      const fieldIssue = parsed.error.issues.find(
+        (issue) =>
+          issue.path[0] === 'clinic_name' ||
+          (issue.path[0] === 'address_line1' && issue.code === 'too_big'),
+      );
       throw new AppError(
         'VALIDATION_ERROR',
-        nameIssue?.message ?? 'Invalid clinic registration payload.',
+        fieldIssue?.message ?? 'Invalid clinic registration payload.',
       );
     }
 

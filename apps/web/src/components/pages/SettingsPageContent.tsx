@@ -20,6 +20,7 @@ import {
 import {
   fetchClinicSettings,
   patchClinicSettings,
+  requestClinicAgentNumber,
   subscribeClinicSettings,
   type ClinicSettingsResponse,
 } from '@/lib/api/clinic-settings';
@@ -40,6 +41,10 @@ function mapSettingsToAgent(
 ): AgentSettingsType {
   return {
     agentEnabled: settings.agent_enabled,
+    agentPhoneNumber: settings.agent_phone_number ?? null,
+    agentNumberRequired:
+      settings.agent_number_required ?? (!settings.agent_phone_number && !settings.agent_enabled),
+    agentNumberRequestedAt: settings.agent_number_requested_at ?? null,
     bookingMode: settings.booking_mode as AgentSettingsType['bookingMode'],
     language,
     onboardingComplete: true,
@@ -161,6 +166,40 @@ export function SettingsPageContent() {
       }
     });
   }, [clinicId, isAdmin]);
+
+  const waitingForNumber = Boolean(
+    agentSettings?.agentNumberRequired && agentSettings.agentNumberRequestedAt,
+  );
+  useEffect(() => {
+    if (!isAdmin || !clinicId || !waitingForNumber) return;
+    const controller = new AbortController();
+    const refreshNumber = () => {
+      void fetchClinicSettings(clinicId, controller.signal)
+        .then((saved) => {
+          if (controller.signal.aborted || activeClinicIdRef.current !== clinicId) return;
+          setAgentSettings((previous) =>
+            previous?.agentNumberRequired
+              ? {
+                  ...previous,
+                  agentPhoneNumber: saved.agent_phone_number ?? null,
+                  agentNumberRequired: saved.agent_number_required ?? !saved.agent_phone_number,
+                  agentNumberRequestedAt: saved.agent_number_requested_at ?? null,
+                }
+              : previous,
+          );
+        })
+        .catch(() => {
+          // Keep the most recent state when a background refresh fails.
+        });
+    };
+    const interval = window.setInterval(refreshNumber, 30_000);
+    window.addEventListener('focus', refreshNumber);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshNumber);
+    };
+  }, [clinicId, isAdmin, waitingForNumber]);
 
   const loadSettings = useCallback(async () => {
     activeLoadControllerRef.current?.abort();
@@ -409,7 +448,20 @@ export function SettingsPageContent() {
         {!isAdmin && <PersonalNotificationPreferences />}
         {isAdmin && agentSettings && (
           <>
-            <AgentSettings settings={agentSettings} onUpdateSettings={handleUpdateAgentSettings} />
+            <AgentSettings
+              key={clinicId}
+              settings={agentSettings}
+              onUpdateSettings={handleUpdateAgentSettings}
+              onRequestNumber={async () => {
+                if (!clinicId) return;
+                const saved = await requestClinicAgentNumber(clinicId);
+                if (mountedRef.current && activeClinicIdRef.current === clinicId) {
+                  setAgentSettings((previous) =>
+                    previous ? mapSettingsToAgent(saved, previous.language) : previous,
+                  );
+                }
+              }}
+            />
             <NotificationSettings>
               <PersonalNotificationPreferences embedded />
             </NotificationSettings>

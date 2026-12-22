@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   role: 'admin' as 'admin' | 'doctor',
   fetch: vi.fn(),
   patch: vi.fn(),
+  requestNumber: vi.fn(),
   subscribe: vi.fn(),
 }));
 const listeners = new Set<(clinicId: string, settings: ClinicSettingsResponse) => void>();
@@ -22,6 +23,7 @@ vi.mock('@/hooks/useActiveClinicId', () => ({ useActiveClinicId: () => state.cli
 vi.mock('@/lib/api/clinic-settings', () => ({
   fetchClinicSettings: state.fetch,
   patchClinicSettings: state.patch,
+  requestClinicAgentNumber: state.requestNumber,
   subscribeClinicSettings: state.subscribe,
 }));
 vi.mock('@/lib/agent-activation', () => ({
@@ -34,6 +36,8 @@ function settings(enabled: boolean, clinicId = FIRST): ClinicSettingsResponse {
   return {
     clinic_id: clinicId,
     agent_enabled: enabled,
+    agent_phone_number: '+918064264948',
+    agent_number_required: false,
     answering_mode: 'off',
     fallback_phone: '9876543210',
     overflow_after_rings: null,
@@ -64,6 +68,7 @@ beforeEach(() => {
   state.role = 'admin';
   state.fetch.mockReset().mockResolvedValue(settings(false));
   state.patch.mockReset().mockResolvedValue(settings(true));
+  state.requestNumber.mockReset();
   state.subscribe.mockReset().mockImplementation((listener) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -75,13 +80,15 @@ afterEach(() => {
 });
 
 describe('AgentToggle', () => {
-  it('loads the current clinic status and exposes a working switch', async () => {
+  it('links inactive agents to the Agent settings section to enable them', async () => {
     render(<AgentToggle />);
     await screen.findByText('Inactive');
     expect(state.fetch).toHaveBeenCalledWith(FIRST, expect.any(AbortSignal));
-    expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeEnabled();
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
-    expect(screen.queryByLabelText(/coming soon/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Enable in settings' })).toHaveAttribute(
+      'href',
+      '/settings#agent-settings',
+    );
+    expect(state.patch).not.toHaveBeenCalled();
   });
 
   it('shows an unknown loading status instead of a false Inactive state', async () => {
@@ -96,67 +103,85 @@ describe('AgentToggle', () => {
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('sends agent_enabled only, blocks duplicate clicks, and waits for activation acknowledgement', async () => {
+  it('sends one pause request and waits for acknowledgement', async () => {
+    state.fetch.mockResolvedValue(settings(true));
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
     render(<AgentToggle />);
-    await screen.findByText('Inactive');
+    await screen.findByText('Active');
     const toggle = screen.getByRole('switch');
     act(() => {
       fireEvent.click(toggle);
       fireEvent.click(toggle);
     });
     expect(state.patch).toHaveBeenCalledOnce();
-    expect(state.patch).toHaveBeenCalledWith(FIRST, { agent_enabled: true });
+    expect(state.patch).toHaveBeenCalledWith(FIRST, { agent_enabled: false });
     expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText('Enabling…')).toBeInTheDocument();
-    expect(screen.queryByText('Active')).not.toBeInTheDocument();
-    await act(async () => change.resolve(settings(true)));
-    expect(screen.getByText('Active')).toBeInTheDocument();
     expect(toggle).toHaveAttribute('aria-checked', 'true');
-    expect(toggle).toBeEnabled();
+    expect(screen.getByText('Pausing…')).toBeInTheDocument();
+    await act(async () => change.resolve(settings(false)));
+    expect(screen.getByText('Inactive')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Enable in settings' })).toBeInTheDocument();
   });
 
-  it('pauses the existing active deployment through the same settings endpoint', async () => {
+  it('requests a number from the Home card and waits for acknowledgement', async () => {
+    const unassigned = {
+      ...settings(false),
+      agent_phone_number: null,
+      agent_number_required: true,
+    };
+    state.fetch.mockResolvedValue(unassigned);
+    const request = deferred<ClinicSettingsResponse>();
+    state.requestNumber.mockReturnValue(request.promise);
+    render(<AgentToggle />);
+
+    const button = await screen.findByRole('button', { name: 'Request agent number' });
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(state.requestNumber).toHaveBeenCalledOnce();
+    expect(state.requestNumber).toHaveBeenCalledWith(FIRST);
+    expect(state.patch).not.toHaveBeenCalled();
+    expect(button).toBeDisabled();
+    await act(async () =>
+      request.resolve({
+        ...unassigned,
+        agent_number_requested_at: '2026-12-21T16:00:00.000Z',
+      }),
+    );
+    expect(await screen.findByText('Number requested')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Agent settings' })).toHaveAttribute(
+      'href',
+      '/settings#agent-settings',
+    );
+  });
+
+  it('keeps the pending action label when the settings event arrives before the request resolves', async () => {
     state.fetch.mockResolvedValue(settings(true));
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
     render(<AgentToggle />);
     await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
-    expect(state.patch).toHaveBeenCalledWith(FIRST, { agent_enabled: false });
+    act(() => listeners.forEach((listener) => listener(FIRST, settings(false))));
     expect(screen.getByText('Pausing…')).toBeInTheDocument();
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
     await act(async () => change.resolve(settings(false)));
     expect(screen.getByText('Inactive')).toBeInTheDocument();
   });
 
-  it('keeps the pending action label when the settings event arrives before the request resolves', async () => {
-    const change = deferred<ClinicSettingsResponse>();
-    state.patch.mockReturnValue(change.promise);
-    render(<AgentToggle />);
-    await screen.findByText('Inactive');
-    fireEvent.click(screen.getByRole('switch'));
-    act(() => listeners.forEach((listener) => listener(FIRST, settings(true))));
-    expect(screen.getByText('Enabling…')).toBeInTheDocument();
-    expect(screen.queryByText('Pausing…')).not.toBeInTheDocument();
-    await act(async () => change.resolve(settings(true)));
-    expect(screen.getByText('Active')).toBeInTheDocument();
-  });
-
-  it.each([false, true])('retains the saved %s state after a failed change', async (enabled) => {
-    const failure = new Error('Configure a fallback phone in Settings before enabling the agent.');
-    state.fetch.mockResolvedValue(settings(enabled));
+  it('retains the active state after a failed pause', async () => {
+    const failure = new Error('Could not pause the agent.');
+    state.fetch.mockResolvedValue(settings(true));
     state.patch.mockRejectedValue(failure);
     render(<AgentToggle />);
-    await screen.findByText(enabled ? 'Active' : 'Inactive');
+    await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
     expect(await screen.findByRole('alert')).toHaveTextContent(failure.message);
     expect(formatAgentActivationError).toHaveBeenCalledWith(failure);
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', String(enabled));
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('switch')).toBeEnabled();
-    expect(screen.getByText(enabled ? 'Active' : 'Inactive')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
   });
 
   it('allows retrying a failed status read without making a mutation', async () => {
@@ -220,30 +245,32 @@ describe('AgentToggle', () => {
     await screen.findByText('Inactive');
     await act(async () => oldRead.resolve(settings(true)));
     expect(screen.getByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('link', { name: 'Enable in settings' })).toBeInTheDocument();
   });
 
   it('ignores a previous clinic mutation response and allows the next clinic to be controlled', async () => {
+    state.fetch.mockResolvedValue(settings(true));
     const oldChange = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(oldChange.promise);
     const view = render(<AgentToggle />);
-    await screen.findByText('Inactive');
+    await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
     state.clinicId = SECOND;
-    state.fetch.mockResolvedValue(settings(false, SECOND));
+    state.fetch.mockResolvedValue(settings(true, SECOND));
     view.rerender(<AgentToggle />);
-    await screen.findByText('Inactive');
-    await act(async () => oldChange.resolve(settings(true)));
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    await screen.findByText('Active');
+    await act(async () => oldChange.resolve(settings(false)));
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('switch')).toBeEnabled();
-    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    expect(screen.queryByText('Inactive')).not.toBeInTheDocument();
   });
 
   it('unsubscribes and ignores in-flight changes after unmount', async () => {
+    state.fetch.mockResolvedValue(settings(true));
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
     const view = render(<AgentToggle />);
-    await screen.findByText('Inactive');
+    await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
     view.unmount();
     expect(listeners.size).toBe(0);

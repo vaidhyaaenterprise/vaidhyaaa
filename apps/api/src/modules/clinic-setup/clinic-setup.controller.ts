@@ -16,6 +16,7 @@ import {
   AppError,
   clinicProfilePatchSchema,
   clinicSettingsPatchSchema,
+  type AgentNumberStatus,
   type AuthContext,
 } from '@vaidya/shared';
 
@@ -30,26 +31,31 @@ import {
 } from '../platform/platform.schemas';
 
 import { ClinicSettingsService } from './clinic-settings.service';
+import { ClinicAgentNumberService } from './clinic-agent-number.service';
 import { ClinicUsersService } from './clinic-users.service';
 
-function mapSettingsResponse(settings: {
-  clinicId: string;
-  agentEnabled: boolean;
-  answeringMode: string;
-  fallbackPhone: string | null;
-  overflowAfterRings: number | null;
-  bookingMode: string;
-  maxConcurrentCalls: number;
-  recordingRetentionDays: number;
-  transcriptRetentionDays: number;
-  notifyStaffOnPendingAppointment: boolean;
-  pendingAppointmentNotificationChannel: string | null;
-  allowDoctorServiceEdit: boolean;
-  allowPatientAutoCancel: boolean;
-}) {
+function mapSettingsResponse(
+  settings: {
+    clinicId: string;
+    agentEnabled: boolean;
+    answeringMode: string;
+    fallbackPhone: string | null;
+    overflowAfterRings: number | null;
+    bookingMode: string;
+    maxConcurrentCalls: number;
+    recordingRetentionDays: number;
+    transcriptRetentionDays: number;
+    notifyStaffOnPendingAppointment: boolean;
+    pendingAppointmentNotificationChannel: string | null;
+    allowDoctorServiceEdit: boolean;
+    allowPatientAutoCancel: boolean;
+  },
+  agentNumber: AgentNumberStatus,
+) {
   return {
     clinic_id: settings.clinicId,
     agent_enabled: settings.agentEnabled,
+    ...agentNumber,
     answering_mode: settings.answeringMode,
     fallback_phone: settings.fallbackPhone,
     overflow_after_rings: settings.overflowAfterRings,
@@ -165,13 +171,22 @@ export class ClinicProfileController {
 export class ClinicSettingsController {
   constructor(
     @Inject(ClinicSettingsService) private readonly settingsService: ClinicSettingsService,
+    @Inject(ClinicAgentNumberService) private readonly agentNumbers: ClinicAgentNumberService,
   ) {}
 
   @Get()
   @ClinicAdmin()
   async getSettings(@Param('clinicId') clinicId: string) {
     const settings = await this.settingsService.getSettings(clinicId);
-    return { settings: mapSettingsResponse(settings) };
+    return { settings: mapSettingsResponse(settings, await this.agentNumbers.status(settings)) };
+  }
+
+  @Post('agent-number-request')
+  @ClinicAdmin()
+  @HttpCode(200)
+  async requestAgentNumber(@Param('clinicId') clinicId: string, @Req() request: FastifyRequest) {
+    const settings = await this.agentNumbers.request(clinicId, getAuthContext(request).userId);
+    return { settings: mapSettingsResponse(settings, await this.agentNumbers.status(settings)) };
   }
 
   @Patch()
@@ -190,7 +205,7 @@ export class ClinicSettingsController {
 
     const auth = getAuthContext(request);
     const settings = await this.settingsService.patchSettings(clinicId, parsed.data, auth.userId);
-    return { settings: mapSettingsResponse(settings) };
+    return { settings: mapSettingsResponse(settings, await this.agentNumbers.status(settings)) };
   }
 }
 

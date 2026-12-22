@@ -1,26 +1,41 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import {
   fetchClinicSettings,
   patchClinicSettings,
+  requestClinicAgentNumber,
   subscribeClinicSettings,
+  type ClinicSettingsResponse,
 } from '@/lib/api/clinic-settings';
 import { formatAgentActivationError } from '@/lib/agent-activation';
 import { canToggleAgent } from '@/lib/navigation';
 
-type AgentSnapshot = { clinicId: string; enabled: boolean };
+type AgentAction = 'pause' | 'request-number';
+
+const actionClassName =
+  'rounded-full bg-brand-700 px-3 py-1.5 text-center text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50';
+
+function agentSnapshot(clinicId: string, settings: ClinicSettingsResponse) {
+  return {
+    clinicId,
+    enabled: settings.agent_enabled,
+    numberRequired:
+      settings.agent_number_required ?? (!settings.agent_phone_number && !settings.agent_enabled),
+    numberRequested: Boolean(settings.agent_number_requested_at),
+  };
+}
 
 export function AgentToggle() {
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = canToggleAgent(effectiveRole);
-  const [snapshot, setSnapshot] = useState<AgentSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<ReturnType<typeof agentSnapshot> | null>(null);
   const [loading, setLoading] = useState(true);
-  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
-  const saving = pendingEnabled !== null;
+  const [pendingAction, setPendingAction] = useState<AgentAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
   const mountedRef = useRef(true);
@@ -42,7 +57,7 @@ export function AgentToggle() {
     let receivedUpdate = false;
     pendingMutationRef.current = null;
     setSnapshot(null);
-    setPendingEnabled(null);
+    setPendingAction(null);
     setError(null);
     if (!isAdmin || !clinicId) {
       setLoading(false);
@@ -59,14 +74,14 @@ export function AgentToggle() {
       if (updatedClinicId !== targetClinicId || !isCurrent()) return;
       receivedUpdate = true;
       controller.abort();
-      setSnapshot({ clinicId: targetClinicId, enabled: settings.agent_enabled });
+      setSnapshot(agentSnapshot(targetClinicId, settings));
       setLoading(false);
       setError(null);
     });
     void fetchClinicSettings(targetClinicId, controller.signal)
       .then((settings) => {
         if (!isCurrent() || receivedUpdate) return;
-        setSnapshot({ clinicId: targetClinicId, enabled: settings.agent_enabled });
+        setSnapshot(agentSnapshot(targetClinicId, settings));
       })
       .catch((cause: unknown) => {
         if (!isCurrent() || receivedUpdate || controller.signal.aborted) return;
@@ -84,30 +99,35 @@ export function AgentToggle() {
 
   const saved = snapshot?.clinicId === clinicId ? snapshot : null;
   const enabled = saved?.enabled ?? false;
-  const handleToggle = async () => {
+  const canRequestNumber = saved?.numberRequired && !saved.numberRequested && !enabled;
+  const saving = pendingAction !== null;
+  const handleAction = async (action: AgentAction) => {
     if (!isAdmin || !clinicId || !saved || loading || pendingMutationRef.current) return;
+    if (action === 'request-number' ? !canRequestNumber : !enabled) return;
     const targetClinicId = clinicId;
     const token = Symbol('agent-change');
-    const nextEnabled = !saved.enabled;
     pendingMutationRef.current = token;
     const isCurrent = () =>
       mountedRef.current &&
       pendingMutationRef.current === token &&
       scopeRef.current.isAdmin &&
       scopeRef.current.clinicId === targetClinicId;
-    setPendingEnabled(nextEnabled);
+    setPendingAction(action);
     setError(null);
     try {
-      const settings = await patchClinicSettings(targetClinicId, { agent_enabled: nextEnabled });
+      const settings =
+        action === 'request-number'
+          ? await requestClinicAgentNumber(targetClinicId)
+          : await patchClinicSettings(targetClinicId, { agent_enabled: false });
       if (isCurrent()) {
-        setSnapshot({ clinicId: targetClinicId, enabled: settings.agent_enabled });
+        setSnapshot(agentSnapshot(targetClinicId, settings));
       }
     } catch (cause) {
       if (isCurrent()) setError(formatAgentActivationError(cause));
     } finally {
       if (isCurrent()) {
         pendingMutationRef.current = null;
-        setPendingEnabled(null);
+        setPendingAction(null);
       }
     }
   };
@@ -116,17 +136,19 @@ export function AgentToggle() {
 
   const status = !clinicId
     ? 'Select a clinic'
-    : saving
-      ? pendingEnabled
-        ? 'Enabling…'
-        : 'Pausing…'
+    : pendingAction === 'pause'
+      ? 'Pausing…'
       : loading
         ? 'Loading…'
         : !saved
           ? 'Unavailable'
           : enabled
             ? 'Active'
-            : 'Inactive';
+            : saved.numberRequired
+              ? saved.numberRequested
+                ? 'Number requested'
+                : 'Agent number needed'
+              : 'Inactive';
 
   return (
     <div className="flex flex-col items-start gap-2">
@@ -137,9 +159,7 @@ export function AgentToggle() {
         aria-label="AI Voice Agent status"
         aria-busy={loading || saving}
       >
-        <span
-          className={`h-2.5 w-2.5 rounded-full ${enabled ? 'bg-brand-700' : 'bg-slate-400'}`}
-        />
+        <span className={`h-2.5 w-2.5 rounded-full ${enabled ? 'bg-brand-700' : 'bg-slate-400'}`} />
         <div className="mr-2">
           <p className="text-sm font-bold text-slate-900">AI Voice Agent</p>
           <p
@@ -149,24 +169,39 @@ export function AgentToggle() {
             {status}
           </p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-label="AI Voice Agent"
-          aria-checked={enabled}
-          disabled={!clinicId || !saved || loading || saving}
-          onClick={() => void handleToggle()}
-          className={`relative h-[26px] w-[46px] rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-            enabled ? 'bg-brand-700' : 'bg-slate-400'
-          }`}
-          title={enabled ? 'Pause AI voice agent' : 'Enable AI voice agent'}
-        >
-          <span
-            className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow-sm ${
-              enabled ? 'right-[3px]' : 'left-[3px]'
+        {canRequestNumber || pendingAction === 'request-number' ? (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleAction('request-number')}
+            className={actionClassName}
+          >
+            {saving ? 'Submitting…' : 'Request agent number'}
+          </button>
+        ) : saved && !enabled && !saving && !loading ? (
+          <Link href="/settings#agent-settings" className={actionClassName}>
+            {saved.numberRequired ? 'Agent settings' : 'Enable in settings'}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            role="switch"
+            aria-label="AI Voice Agent"
+            aria-checked={enabled}
+            disabled={!clinicId || !saved || loading || saving}
+            onClick={() => void handleAction('pause')}
+            className={`relative h-[26px] w-[46px] rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+              enabled ? 'bg-brand-700' : 'bg-slate-400'
             }`}
-          />
-        </button>
+            title="Pause AI voice agent"
+          >
+            <span
+              className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow-sm ${
+                enabled ? 'right-[3px]' : 'left-[3px]'
+              }`}
+            />
+          </button>
+        )}
       </div>
       {error && (
         <p role="alert" className="max-w-md text-xs font-semibold text-red-600">

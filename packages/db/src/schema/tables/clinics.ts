@@ -30,6 +30,8 @@ export const clinics = pgTable('clinics', {
 export const clinicSettings = pgTable('clinic_settings', {
   clinicId: uuid('clinic_id').primaryKey(),
   agentEnabled: boolean('agent_enabled').notNull().default(false),
+  agentPhoneNumber: text('agent_phone_number').unique('clinic_settings_agent_phone_number_key'),
+  agentNumberRequestedAt: timestamp('agent_number_requested_at', { withTimezone: true }),
   answeringMode: text('answering_mode').notNull().default('off'),
   fallbackPhone: text('fallback_phone'),
   overflowAfterRings: integer('overflow_after_rings'),

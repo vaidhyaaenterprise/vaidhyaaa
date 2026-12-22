@@ -39,6 +39,8 @@ export const NOTIFICATION_EVENT_TYPES = [
   'patient.otp',
   'clinic.daily_digest',
   'clinic.user_management_updated',
+  'clinic.agent_number_requested',
+  'clinic.agent_number_assigned',
   'app.major_update',
   'portal.major_update',
 ] as const;

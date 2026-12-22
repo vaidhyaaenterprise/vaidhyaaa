@@ -11,7 +11,7 @@ import { ConversationService } from '../src/modules/conversation/conversation.se
 import { slotHour } from '../src/modules/booking/booking-field-extractor';
 
 import { prepareTestDatabase } from './db-setup';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 import { SEED } from './test-constants';
 
 const TIMEZONE = 'Asia/Kolkata';
@@ -220,12 +220,16 @@ describe('A05 cancel, reschedule, handoff, and emergency', () => {
             new_time: eveningSlotTime(target!.start_time),
           },
         });
-      const [first, retry] = await Promise.all([submit(), submit()]);
+      const responses = await Promise.all([submit(), submit()]);
+      expect(responses.map((response) => response.statusCode).sort()).toEqual([201, 429]);
+      const first = responses.find((response) => response.statusCode === 201)!;
       expect(first.json()).toMatchObject({
         submitted: true,
         actionRequestId: expect.any(String),
         holdId: expect.any(String),
       });
+      await waitForRequestWindow();
+      const retry = await submit();
       expect(retry.json()).toEqual(first.json());
       const [stored] = await sql`
         SELECT

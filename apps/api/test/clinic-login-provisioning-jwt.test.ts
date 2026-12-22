@@ -7,7 +7,7 @@ import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
 import { AuthService } from '../src/modules/auth/auth.service';
 import { prepareTestDatabase } from './db-setup';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 import { SEED } from './test-constants';
 
 type ClinicContext = {
@@ -69,13 +69,16 @@ describe('clinic login provisioning with JWT authentication', () => {
       UPDATE auth_portal_sessions SET expires_at = now() + interval '1 minute'
       WHERE token_hash = ${tokenHash}
     `);
+    await waitForRequestWindow();
     expect(expiry(await me())).toBeLessThanOrEqual(60_000);
     expect((await activity(-1)).statusCode).toBe(400);
+    await waitForRequestWindow();
     expect(expiry(await me())).toBeLessThanOrEqual(60_000);
 
     const renewed = await activity(10_000);
     expect(renewed.statusCode).toBe(200);
     expect(expiry(renewed)).toBe(timeoutMs - 10_000);
+    await waitForRequestWindow();
     expect(expiry(await me())).toBeGreaterThan(timeoutMs - 15_000);
 
     await database.execute(sql`
@@ -236,6 +239,7 @@ describe('clinic login provisioning with JWT authentication', () => {
       doctorId: freshDoctorId,
     });
 
+    await waitForRequestWindow();
     const doctorsAfterLogin = await app.inject({
       method: 'GET',
       url: `/v1/clinics/${SEED.CLINIC_ID}/doctors`,

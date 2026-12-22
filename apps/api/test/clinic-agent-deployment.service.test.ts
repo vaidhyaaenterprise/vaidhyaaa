@@ -6,7 +6,7 @@ import {
   clinicSettings,
   type Database,
   type DatabaseConnection,
-  type DatabaseService,
+  DatabaseService,
   type SarvamDeploymentClaim,
   type SarvamDeploymentRow,
 } from '@vaidya/db';
@@ -46,6 +46,7 @@ function settings(clinicId = CLINIC, enabled = false): Settings {
   return {
     clinicId,
     agentEnabled: enabled,
+    agentPhoneNumber: '+918064264948',
     bookingMode: 'pending_confirmation',
     updatedAt: NOW,
   } as Settings;
@@ -307,6 +308,7 @@ function harness(enabled = false, initialDeployment?: SarvamDeploymentRow) {
   };
   const dbService = {
     withTransaction,
+    lockClinicSettings: DatabaseService.prototype.lockClinicSettings,
     findClinicById: vi.fn(async (clinicId: string) => ({
       id: clinicId,
       name: clinicId === CLINIC ? 'First Clinic' : 'Second Clinic',
@@ -339,7 +341,7 @@ describe('clinic voice deployment orchestration', () => {
     });
     expect(h.provider.create).toHaveBeenCalledWith({
       clinicName: 'First Clinic',
-      clinicPhone: '9876543210',
+      clinicPhone: '+918064264948',
       timezone: 'Asia/Kolkata',
     });
     expect(h.provider.create).toHaveBeenCalledOnce();
@@ -369,9 +371,10 @@ describe('clinic voice deployment orchestration', () => {
     { enabled: false, from: 'active' as const, operation: 'pause', to: 'paused' },
     { enabled: true, from: 'paused' as const, operation: 'resume', to: 'active' },
   ])(
-    'uses the stored ID to $operation without another create',
+    'uses the stored ID to $operation an existing deployment without an assigned number',
     async ({ enabled, from, operation, to }) => {
       const h = harness(!enabled, deployment({ state: from }));
+      h.state.store.settings.get(CLINIC)!.agentPhoneNumber = null;
       await h.service.apply(CLINIC, enabled, {}, ACTOR);
       expect(h.provider.setStatus).toHaveBeenCalledWith('deployment-1', operation);
       expect(h.provider.create).not.toHaveBeenCalled();

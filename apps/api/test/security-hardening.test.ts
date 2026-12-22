@@ -68,8 +68,9 @@ describe('portal security controls on the migrated database', () => {
 
     const logout = () => app.inject({ method: 'POST', url: '/v1/auth/logout', headers });
     const results = await Promise.all([logout(), logout()]);
-    expect(results.some((result) => result.statusCode === 201)).toBe(true);
-    expect(results.every((result) => [201, 401].includes(result.statusCode))).toBe(true);
+    const statuses = results.map((result) => result.statusCode).sort();
+    expect(statuses[0]).toBe(201);
+    expect([401, 429]).toContain(statuses[1]);
     await expect(signOutRows()).resolves.toEqual([{ actor_role: role, doctor_id: doctorId }]);
     await expect(auth.authenticateBearerToken(first)).rejects.toMatchObject({
       code: 'UNAUTHORIZED',
