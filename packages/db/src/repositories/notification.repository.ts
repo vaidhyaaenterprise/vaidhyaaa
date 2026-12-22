@@ -3,6 +3,7 @@ import { and, eq, inArray, lte, ne, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import { notificationEvents, whatsappProviderReceipts } from '../schema';
+import { clinicNotDeleted } from './clinic-deletion';
 
 export type NotificationEventRow = typeof notificationEvents.$inferSelect;
 type ProviderReceiptStatus = typeof whatsappProviderReceipts.$inferSelect.status;
@@ -52,6 +53,10 @@ export class NotificationRepository {
   }
 
   async insertWithDedup(values: typeof notificationEvents.$inferInsert, db: Database = this.db) {
+    const [clinic] = await db.execute<{ allowed: boolean }>(sql`
+      SELECT ${clinicNotDeleted(values.clinicId)} AS allowed
+    `);
+    if (!clinic?.allowed) return [];
     if (!values.deduplicationKey) return db.insert(notificationEvents).values(values).returning();
     // The baseline partial unique index arbitrates concurrent publishers. A
     // separate preflight SELECT alone cannot prevent duplicate inserts.
@@ -82,6 +87,7 @@ export class NotificationRepository {
           eq(notificationEvents.clinicId, clinicId),
           eq(notificationEvents.id, notificationEventId),
           inArray(notificationEvents.status, ['pending', 'failed']),
+          clinicNotDeleted(notificationEvents.clinicId),
           lte(notificationEvents.scheduledAt, new Date()),
           sql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
         ),
@@ -89,6 +95,24 @@ export class NotificationRepository {
       .returning();
 
     return row ?? null;
+  }
+
+  async ownsDeliveryLease(event: NotificationEventRow): Promise<boolean> {
+    if (!event.deliveryLeaseToken) return false;
+    const [row] = await this.db
+      .select({ id: notificationEvents.id })
+      .from(notificationEvents)
+      .where(
+        and(
+          eq(notificationEvents.clinicId, event.clinicId),
+          eq(notificationEvents.id, event.id),
+          eq(notificationEvents.status, 'processing'),
+          eq(notificationEvents.deliveryLeaseToken, event.deliveryLeaseToken),
+          clinicNotDeleted(notificationEvents.clinicId),
+        ),
+      )
+      .limit(1);
+    return Boolean(row);
   }
 
   async markSent(
@@ -153,7 +177,10 @@ export class NotificationRepository {
           eq(notificationEvents.clinicId, clinicId),
           eq(notificationEvents.id, notificationEventId),
           or(
-            ne(notificationEvents.channel, 'whatsapp'),
+            and(
+              ne(notificationEvents.channel, 'whatsapp'),
+              eq(notificationEvents.status, 'processing'),
+            ),
             and(
               inArray(notificationEvents.status, ['processing', 'uncertain']),
               eq(
@@ -199,6 +226,7 @@ export class NotificationRepository {
         and(
           eq(notificationEvents.clinicId, input.clinicId),
           eq(notificationEvents.id, input.notificationEventId),
+          clinicNotDeleted(notificationEvents.clinicId),
           or(
             ne(notificationEvents.channel, 'whatsapp'),
             and(
@@ -252,6 +280,7 @@ export class NotificationRepository {
           eq(notificationEvents.clinicId, clinicId),
           eq(notificationEvents.id, notificationEventId),
           inArray(notificationEvents.status, ['failed', 'pending']),
+          clinicNotDeleted(notificationEvents.clinicId),
         ),
       )
       .returning();
@@ -263,7 +292,7 @@ export class NotificationRepository {
     return this.db
       .select()
       .from(notificationEvents)
-      .where(eq(notificationEvents.id, notificationEventId))
+      .where(and(eq(notificationEvents.id, notificationEventId), clinicNotDeleted(notificationEvents.clinicId)))
       .limit(1);
   }
 
@@ -274,6 +303,7 @@ export class NotificationRepository {
       .where(
         and(
           inArray(notificationEvents.status, ['pending', 'failed']),
+          clinicNotDeleted(notificationEvents.clinicId),
           lte(notificationEvents.scheduledAt, new Date()),
           sql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
         ),
@@ -290,6 +320,7 @@ export class NotificationRepository {
         and(
           eq(notificationEvents.status, 'processing'),
           ne(notificationEvents.channel, 'whatsapp'),
+          clinicNotDeleted(notificationEvents.clinicId),
           lte(notificationEvents.updatedAt, olderThan),
           sql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
         ),
@@ -339,6 +370,7 @@ export class NotificationRepository {
         and(
           eq(notificationEvents.channel, 'whatsapp'),
           eq(notificationEvents.status, 'processing'),
+          clinicNotDeleted(notificationEvents.clinicId),
           or(
             lte(notificationEvents.deliveryLeaseExpiresAt, new Date()),
             lte(notificationEvents.updatedAt, olderThan),
@@ -417,6 +449,7 @@ export class NotificationRepository {
         and(
           eq(notificationEvents.channel, 'whatsapp'),
           eq(notificationEvents.providerMessageId, input.providerMessageId),
+          clinicNotDeleted(notificationEvents.clinicId),
           // Ignore late acknowledgements which would move delivered/read backwards.
           sql`CASE ${notificationEvents.providerStatus} WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'failed' THEN 3 WHEN 'sent' THEN 2 WHEN 'accepted' THEN 1 ELSE 0 END
         <= ${input.status === 'read' ? 4 : input.status === 'delivered' ? 3 : input.status === 'sent' || input.status === 'failed' ? 2 : 1}`,

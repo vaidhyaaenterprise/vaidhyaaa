@@ -850,6 +850,32 @@ export class ClinicClinicalService {
     };
   }
 
+  async confirmBookingRule(
+    clinicId: string,
+    ruleId: string,
+    input: { slot_duration_minutes: number; capacity_per_slot: number },
+  ) {
+    return this.slotReconciliation.withClinicScheduleLock(clinicId, async (repos) => {
+      const [rule] = await repos.slots.findBookingRule(clinicId, ruleId);
+      if (!rule?.active) throw new AppError('NOT_FOUND', 'Active booking rule not found.');
+      if (
+        rule.slotDurationMinutes !== input.slot_duration_minutes ||
+        rule.capacityPerSlot !== input.capacity_per_slot
+      ) {
+        throw new AppError('CONFLICT', 'Booking rules changed. Reload and review the saved values.');
+      }
+      if (rule.effectiveTo) {
+        const [clinic] = await repos.slots.findClinicTimezone(clinicId);
+        const today = formatDateInTimezone(new Date(), clinic?.timezone ?? 'Asia/Kolkata');
+        if (rule.effectiveTo < today) {
+          throw new AppError('VALIDATION_ERROR', 'Review a current or upcoming booking rule.');
+        }
+      }
+      await repos.clinics.confirmBookingRules(clinicId);
+      return { booking_rules_confirmed: true };
+    });
+  }
+
   async listClinicHours(clinicId: string) {
     const rows = await this.repos.clinicalSetup.listClinicHours(clinicId);
     return rows.map(mapClinicHoursRow);

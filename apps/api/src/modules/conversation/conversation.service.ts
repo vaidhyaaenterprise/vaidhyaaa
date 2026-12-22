@@ -89,7 +89,7 @@ export class ConversationService {
     inboundCallerPhone?: string,
   ): Promise<ConversationSessionResponse> {
     const [clinic] = await this.repos.clinics.findClinicById(input.clinic_id);
-    if (!clinic || (input.channel === 'voice_call' && !clinic.active)) {
+    if (!clinic || clinic.deletedAt || (input.channel === 'voice_call' && !clinic.active)) {
       throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
     }
 
@@ -199,7 +199,7 @@ export class ConversationService {
     assistant_message: ConversationMessageResponse;
   }> {
     const [clinic] = await this.repos.clinics.findClinicById(session.clinicId);
-    if (!clinic) {
+    if (!clinic || clinic.deletedAt) {
       throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
     }
 

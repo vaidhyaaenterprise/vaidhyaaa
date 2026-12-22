@@ -17,7 +17,6 @@ type ClinicProfileForm = {
   name: string;
   primary_phone: string;
   address_line1: string;
-  address_line2: string;
   city: string;
   state: string;
   postal_code: string;
@@ -35,7 +34,6 @@ function formFromProfile(profile: ClinicProfile): ClinicProfileForm {
       },
     ),
     address_line1: profile.address_line1 ?? '',
-    address_line2: profile.address_line2 ?? '',
     city: profile.city ?? '',
     state: profile.state ?? '',
     postal_code: profile.postal_code ?? '',
@@ -216,7 +214,7 @@ export function ClinicProfileEditModal({ profile, onSave, onClose }: ClinicProfi
 
           <div>
             <label htmlFor="clinic-profile-address-line-1" className={labelClassName}>
-              Address line 1
+              Address
             </label>
             <input
               {...fieldAttributes('address_line1')}
@@ -230,24 +228,6 @@ export function ClinicProfileEditModal({ profile, onSave, onClose }: ClinicProfi
               disabled={isSaving}
             />
             {fieldError('address_line1')}
-          </div>
-
-          <div>
-            <label htmlFor="clinic-profile-address-line-2" className={labelClassName}>
-              Address line 2
-            </label>
-            <input
-              {...fieldAttributes('address_line2')}
-              id="clinic-profile-address-line-2"
-              type="text"
-              value={form.address_line2}
-              onChange={(event) => updateField('address_line2', event.target.value)}
-              className={inputClassName}
-              autoComplete="address-line2"
-              maxLength={255}
-              disabled={isSaving}
-            />
-            {fieldError('address_line2')}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

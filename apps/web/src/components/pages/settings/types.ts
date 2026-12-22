@@ -17,7 +17,7 @@ export interface AgentSettings {
   agentNumberRequestedAt: string | null;
   bookingMode: BookingMode;
   language: AgentLanguage;
-  onboardingComplete: boolean;
+  bookingRulesConfirmed: boolean;
 }
 
 export interface NotificationSettings {

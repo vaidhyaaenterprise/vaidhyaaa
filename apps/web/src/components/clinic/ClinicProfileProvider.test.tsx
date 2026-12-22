@@ -59,7 +59,6 @@ const UPDATED_CLINIC: ClinicProfile = {
   name: 'High on care',
   primary_phone: '9000000000',
   address_line1: '42 Clinic Road',
-  address_line2: 'Near the bus stand',
   city: 'Coimbatore',
   postal_code: '641001',
 };
@@ -160,10 +159,8 @@ describe('ClinicProfileProvider', () => {
       'High on love',
     );
     expect(within(dialog).getByRole('textbox', { name: 'Phone number' })).toHaveValue('9876543211');
-    expect(within(dialog).getByRole('textbox', { name: 'Address line 1' })).toHaveValue(
-      'Mettukuppam',
-    );
-    expect(within(dialog).getByRole('textbox', { name: 'Address line 2' })).toHaveValue('');
+    expect(within(dialog).getByRole('textbox', { name: 'Address' })).toHaveValue('Mettukuppam');
+    expect(within(dialog).queryByRole('textbox', { name: 'Address line 2' })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('textbox', { name: 'City' })).toHaveValue('Chennai');
     expect(within(dialog).getByRole('textbox', { name: 'State' })).toHaveValue('Tamil Nadu');
     expect(within(dialog).getByRole('textbox', { name: 'Postal code' })).toHaveValue('600097');
@@ -218,11 +215,8 @@ describe('ClinicProfileProvider', () => {
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Phone number' }), {
       target: { value: '9000000000' },
     });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Address line 1' }), {
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Address' }), {
       target: { value: '  42 Clinic Road  ' },
-    });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Address line 2' }), {
-      target: { value: '  Near the bus stand  ' },
     });
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'City' }), {
       target: { value: '  Coimbatore  ' },
@@ -245,7 +239,6 @@ describe('ClinicProfileProvider', () => {
           name: 'High on care',
           primary_phone: '9000000000',
           address_line1: '42 Clinic Road',
-          address_line2: 'Near the bus stand',
           city: 'Coimbatore',
           state: 'Tamil Nadu',
           postal_code: '641001',
@@ -254,9 +247,7 @@ describe('ClinicProfileProvider', () => {
       );
     });
     expect(await screen.findByText('High on care')).toBeInTheDocument();
-    expect(
-      screen.getByText('42 Clinic Road, Near the bus stand, Coimbatore, Tamil Nadu, 641001'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('42 Clinic Road, Coimbatore, Tamil Nadu, 641001')).toBeInTheDocument();
     expect(screen.getByText('Clinic line: 9000000000')).toBeInTheDocument();
     expect(screen.getByText('#1003')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Edit clinic details' })).not.toBeInTheDocument();

@@ -605,7 +605,7 @@ export class AuthService {
   async verifyPasswordResetCode(input: VerifyPasswordResetCodeInput): Promise<{ ok: true }> {
     const email = this.normalizeEmail(input.email);
     const [latest] = await this.repos.otp.findLatestForEmail(email, 'PASSWORD_RESET');
-    const [user] = await this.repos.auth.findUserByEmail(email);
+    const [user] = await this.repos.auth.findUserForPasswordReset(email);
     if (!user?.active) throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
     await this.verifyOtpToken(latest, input.otp, {
       consumeOnSuccess: false,
@@ -620,7 +620,7 @@ export class AuthService {
     if (!latest) {
       throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
     }
-    const [user] = await this.repos.auth.findUserByEmail(email);
+    const [user] = await this.repos.auth.findUserForPasswordReset(email);
     if (!user || !user.active) {
       throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
     }
@@ -688,7 +688,7 @@ export class AuthService {
   }
 
   private async issuePasswordResetCode(email: string): Promise<void> {
-    const [user] = await this.repos.auth.findUserByEmail(email);
+    const [user] = await this.repos.auth.findUserForPasswordReset(email);
     if (!user || !user.active) {
       await this.throttleUnknownReset(email);
       return;

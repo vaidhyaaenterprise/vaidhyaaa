@@ -108,7 +108,7 @@ async function mockApi(context: BrowserContext) {
       else if (path.endsWith('/doctor-services')) data = { doctor_services: [] };
       else if (path.endsWith('/services')) data = { services: [] };
       else if (path.endsWith('/booking-rules')) data = { booking_rules: [] };
-      else if (path.endsWith('/setup-guide')) data = { setup_guide: { completed_once: true } };
+      else if (path.endsWith('/setup-guide')) data = { setup_guide: { completed_once: true, booking_rules_confirmed: true } };
       else if (path.endsWith('/callback-requests')) data = { callback_requests: [] };
       else if (path.endsWith('/slot-reconciliation/status'))
         data = { state: 'ready', remaining: 0, failed: 0 };

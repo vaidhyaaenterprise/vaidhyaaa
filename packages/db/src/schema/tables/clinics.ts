@@ -8,6 +8,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { users } from './auth';
+
 export const clinics = pgTable('clinics', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
@@ -23,6 +25,8 @@ export const clinics = pgTable('clinics', {
   defaultLanguageCode: text('default_language_code').notNull().default('ta_tanglish'),
   active: boolean('active').notNull().default(true),
   onboardingStatus: text('onboarding_status').notNull().default('setup_pending'),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  deletedByUserId: uuid('deleted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -60,6 +64,7 @@ export const clinicOnboardingChecklist = pgTable('clinic_onboarding_checklist', 
   doctorServiceMappingDone: boolean('doctor_service_mapping_done').notNull().default(false),
   doctorSchedulesDone: boolean('doctor_schedules_done').notNull().default(false),
   bookingRulesDone: boolean('booking_rules_done').notNull().default(false),
+  bookingRulesConfirmedAt: timestamp('booking_rules_confirmed_at', { withTimezone: true }),
   knowledgeBaseDone: boolean('knowledge_base_done').notNull().default(false),
   notificationSetupDone: boolean('notification_setup_done').notNull().default(false),
   telephonySetupDone: boolean('telephony_setup_done').notNull().default(false),

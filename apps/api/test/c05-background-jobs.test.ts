@@ -1,8 +1,9 @@
 import { Test } from '@nestjs/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { EnvValidationError, parseApiEnv } from '@vaidya/config';
+import type { DatabaseService, Repositories } from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
   ALL_QUEUE_NAMES,
@@ -34,10 +35,14 @@ function waitForInlineJob(ms = 100): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const activeClinicDatabase = {
+  isClinicDeleted: async () => false,
+} as unknown as DatabaseService;
+
 describe('C05 background job foundation', () => {
   describe('unit behaviors', () => {
     it('1. inline queue executes job handler in local mode', async () => {
-      const registry = new JobRegistryService();
+      const registry = new JobRegistryService(activeClinicDatabase);
       let executed = false;
       registry.register(JOB_TYPES.SEND_NOTIFICATION, async () => {
         executed = true;
@@ -117,7 +122,7 @@ describe('C05 background job foundation', () => {
     });
 
     it('validates job payload before enqueue and rejects bad payload', async () => {
-      const registry = new JobRegistryService();
+      const registry = new JobRegistryService(activeClinicDatabase);
       const moduleRef = await Test.createTestingModule({
         imports: [LoggerModule, ApiConfigModule],
         providers: [
@@ -141,7 +146,7 @@ describe('C05 background job foundation', () => {
     });
 
     it('retries notification job with backoff and succeeds without duplicate side effects', async () => {
-      const registry = new JobRegistryService();
+      const registry = new JobRegistryService(activeClinicDatabase);
       let attempts = 0;
       let sendCount = 0;
 
@@ -211,6 +216,14 @@ describe('C05 background job foundation', () => {
 
     it('3. queue service can enqueue notification job payload', async () => {
       const queue = app.get<QueueService>(ADAPTER_TOKENS.QueueService);
+      const { notification } = app.get<Repositories>('REPOSITORIES');
+      const [event] = await notification.insertWithDedup({
+        clinicId: SEED.CLINIC_ID,
+        eventType: 'appointment.created',
+        recipientType: 'clinic_admin',
+        channel: 'dashboard',
+        templateKey: 'booking.created_pending',
+      });
       const jobId = await queue.enqueue({
         queue: JOB_QUEUE_MAP[JOB_TYPES.SEND_NOTIFICATION],
         jobType: JOB_TYPES.SEND_NOTIFICATION,
@@ -218,7 +231,7 @@ describe('C05 background job foundation', () => {
         correlationId: 'req_test_job',
         payload: {
           clinic_id: SEED.CLINIC_ID,
-          notification_event_id: '00000000-0000-0000-0000-000000000503',
+          notification_event_id: event!.id,
           channel: 'dashboard',
           recipient: 'staff',
           template_key: 'booking.created_pending',
@@ -226,6 +239,10 @@ describe('C05 background job foundation', () => {
       });
 
       expect(jobId).toMatch(/^[0-9a-f-]{36}$/i);
+      await vi.waitFor(async () => {
+        const [saved] = await notification.findById(SEED.CLINIC_ID, event!.id);
+        expect(saved?.status).toBe('sent');
+      });
     });
 
     it('5. API starts with QUEUE_MODE=inline and no Redis', async () => {
@@ -312,9 +329,10 @@ describe('C05 worker module bootstrap', () => {
     const { ApiConfigModule } = await import('../src/config/api-config.module');
     const { JobInfrastructureModule } = await import('../src/common/jobs/job-infrastructure.module');
     const { LoggerModule } = await import('../src/common/logger/logger.module');
+    const { DatabaseModule } = await import('../src/modules/database/database.module');
 
     @Module({
-      imports: [ApiConfigModule, LoggerModule, JobInfrastructureModule],
+      imports: [ApiConfigModule, LoggerModule, DatabaseModule, JobInfrastructureModule],
     })
     class WorkerAppModule {}
 

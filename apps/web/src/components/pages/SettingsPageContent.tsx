@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { AgentSettings } from '@/components/pages/settings/AgentSettings';
+import { ClinicAccountSettings } from '@/components/pages/settings/ClinicAccountSettings';
 import { NotificationSettings } from '@/components/pages/settings/NotificationSettings';
 import { PersonalNotificationPreferences } from '@/components/pages/settings/PersonalNotificationPreferences';
 import { PlatformSubscriptionManager } from '@/components/pages/settings/PlatformSubscriptionManager';
@@ -47,7 +48,7 @@ function mapSettingsToAgent(
     agentNumberRequestedAt: settings.agent_number_requested_at ?? null,
     bookingMode: settings.booking_mode as AgentSettingsType['bookingMode'],
     language,
-    onboardingComplete: true,
+    bookingRulesConfirmed: settings.booking_rules_confirmed ?? false,
   };
 }
 
@@ -121,7 +122,7 @@ const DEFAULT_SUBSCRIPTION: SubscriptionPlan = {
 };
 
 export function SettingsPageContent() {
-  const { effectiveRole } = useAuth();
+  const { effectiveRole, clinicRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
   const isDoctor = effectiveRole === 'doctor';
@@ -184,6 +185,8 @@ export function SettingsPageContent() {
                   agentPhoneNumber: saved.agent_phone_number ?? null,
                   agentNumberRequired: saved.agent_number_required ?? !saved.agent_phone_number,
                   agentNumberRequestedAt: saved.agent_number_requested_at ?? null,
+                  bookingRulesConfirmed:
+                    saved.booking_rules_confirmed ?? previous.bookingRulesConfirmed,
                 }
               : previous,
           );
@@ -473,6 +476,9 @@ export function SettingsPageContent() {
             subscription={subscription}
             onPlanChange={handlePlanChange}
           />
+        )}
+        {clinicId && clinicRole?.role === 'clinic_admin' && (
+          <ClinicAccountSettings key={clinicId} clinicId={clinicId} />
         )}
       </div>
     </>

@@ -25,8 +25,8 @@ export const clinicProfileDetailsSchema = z
       /^[0-9]{10}$/,
       'Enter a 10-digit clinic phone number without +91 or other characters.',
     ),
-    address_line1: requiredText('Address line 1', 255),
-    address_line2: requiredText('Address line 2', 255),
+    address_line1: requiredText('Address', 255),
+    address_line2: z.string().nullish(),
     city: requiredText('City', 120),
     state: requiredText('State', 120),
     postal_code: requiredText('PIN code', 6).regex(
@@ -39,6 +39,7 @@ export const clinicProfileDetailsSchema = z
 
 export const clinicProfileSaveSchema = clinicProfileDetailsSchema.extend({
   name: clinicProfileDetailsSchema.shape.name.pipe(clinicNameSchema).optional(),
+  address_line2: requiredText('Address line 2', 255).optional(),
 });
 
 // Responses remain nullable so existing incomplete profiles can still be opened and corrected.

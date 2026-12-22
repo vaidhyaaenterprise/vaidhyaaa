@@ -300,6 +300,7 @@ export class NotificationDeliveryService {
         }
       }
 
+      if (!(await this.repos.notification.ownsDeliveryLease(claimed))) return null;
       const providerResult = await this.sendViaChannel(
         claimed.channel as NotificationChannel,
         recipient,

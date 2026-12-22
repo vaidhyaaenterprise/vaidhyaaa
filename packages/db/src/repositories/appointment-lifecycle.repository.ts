@@ -143,6 +143,7 @@ export class AppointmentLifecycleRepository {
         SET status = 'no_show', updated_at = now()
         FROM clinics AS c
         WHERE a.clinic_id = c.id
+          AND c.deleted_at IS NULL
           AND a.status = 'confirmed'
           AND a.appointment_start < (now() AT TIME ZONE c.timezone)::date
           AND NOT EXISTS (

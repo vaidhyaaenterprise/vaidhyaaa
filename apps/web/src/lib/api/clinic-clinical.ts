@@ -286,6 +286,17 @@ export async function patchBookingRule(
   return data.booking_rule;
 }
 
+export function confirmBookingRule(
+  clinicId: string,
+  ruleId: string,
+  values: { slot_duration_minutes: number; capacity_per_slot: number },
+) {
+  return apiPost<{ booking_rules_confirmed: boolean }>(
+    clinicPath(clinicId, `/booking-rules/${ruleId}/confirm`),
+    values,
+  );
+}
+
 export async function fetchClinicHours(clinicId: string, signal?: AbortSignal) {
   const data = await apiGet<{ hours: ClinicHoursApiRow[] }>(clinicPath(clinicId, '/hours'), signal);
   return data.hours.filter((row) => row.active);

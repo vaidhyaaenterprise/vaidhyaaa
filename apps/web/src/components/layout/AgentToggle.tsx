@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import {
@@ -14,7 +14,8 @@ import {
 import { formatAgentActivationError } from '@/lib/agent-activation';
 import { canToggleAgent } from '@/lib/navigation';
 
-type AgentAction = 'pause' | 'request-number';
+type AgentAction = 'enable' | 'pause' | 'request-number';
+type SetupStatus = 'loading' | 'complete' | 'incomplete' | 'error';
 
 const actionClassName =
   'rounded-full bg-brand-700 px-3 py-1.5 text-center text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50';
@@ -29,7 +30,13 @@ function agentSnapshot(clinicId: string, settings: ClinicSettingsResponse) {
   };
 }
 
-export function AgentToggle() {
+export function AgentToggle({
+  setupStatus,
+  onRetrySetup,
+}: {
+  setupStatus: SetupStatus;
+  onRetrySetup?: () => void;
+}) {
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = canToggleAgent(effectiveRole);
@@ -41,6 +48,7 @@ export function AgentToggle() {
   const mountedRef = useRef(true);
   const scopeRef = useRef({ clinicId, isAdmin });
   const pendingMutationRef = useRef<symbol | null>(null);
+  const setupMessageId = useId();
   scopeRef.current = { clinicId, isAdmin };
 
   useEffect(() => {
@@ -100,10 +108,46 @@ export function AgentToggle() {
   const saved = snapshot?.clinicId === clinicId ? snapshot : null;
   const enabled = saved?.enabled ?? false;
   const canRequestNumber = saved?.numberRequired && !saved.numberRequested && !enabled;
+  const waitingForNumber = Boolean(saved?.numberRequired && saved.numberRequested && !enabled);
+  const needsActivation = Boolean(saved && !enabled && !saved.numberRequired);
+  const canEnable = needsActivation && setupStatus === 'complete';
   const saving = pendingAction !== null;
+
+  useEffect(() => {
+    if (!isAdmin || !clinicId || !waitingForNumber) return;
+    const controller = new AbortController();
+    const refreshNumber = async () => {
+      try {
+        const settings = await fetchClinicSettings(clinicId, controller.signal);
+        if (
+          controller.signal.aborted ||
+          scopeRef.current.clinicId !== clinicId ||
+          !scopeRef.current.isAdmin
+        )
+          return;
+        setSnapshot((previous) =>
+          previous?.clinicId === clinicId && previous.numberRequired && previous.numberRequested
+            ? agentSnapshot(clinicId, settings)
+            : previous,
+        );
+      } catch {
+        // Keep the request state visible and try again on the next refresh.
+      }
+    };
+    window.addEventListener('focus', refreshNumber);
+    const interval = window.setInterval(refreshNumber, 30_000);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refreshNumber);
+      window.clearInterval(interval);
+    };
+  }, [clinicId, isAdmin, waitingForNumber]);
+
   const handleAction = async (action: AgentAction) => {
     if (!isAdmin || !clinicId || !saved || loading || pendingMutationRef.current) return;
-    if (action === 'request-number' ? !canRequestNumber : !enabled) return;
+    if (action === 'request-number' && !canRequestNumber) return;
+    if (action === 'enable' && !canEnable) return;
+    if (action === 'pause' && !enabled) return;
     const targetClinicId = clinicId;
     const token = Symbol('agent-change');
     pendingMutationRef.current = token;
@@ -118,7 +162,7 @@ export function AgentToggle() {
       const settings =
         action === 'request-number'
           ? await requestClinicAgentNumber(targetClinicId)
-          : await patchClinicSettings(targetClinicId, { agent_enabled: false });
+          : await patchClinicSettings(targetClinicId, { agent_enabled: action === 'enable' });
       if (isCurrent()) {
         setSnapshot(agentSnapshot(targetClinicId, settings));
       }
@@ -136,19 +180,22 @@ export function AgentToggle() {
 
   const status = !clinicId
     ? 'Select a clinic'
-    : pendingAction === 'pause'
-      ? 'Pausing…'
-      : loading
-        ? 'Loading…'
-        : !saved
-          ? 'Unavailable'
-          : enabled
-            ? 'Active'
-            : saved.numberRequired
-              ? saved.numberRequested
-                ? 'Number requested'
-                : 'Agent number needed'
-              : 'Inactive';
+    : pendingAction === 'enable'
+      ? 'Enabling…'
+      : pendingAction === 'pause'
+        ? 'Pausing…'
+        : loading
+          ? 'Loading…'
+          : !saved
+            ? 'Unavailable'
+            : enabled
+              ? 'Active'
+              : saved.numberRequired
+                ? saved.numberRequested
+                  ? 'Number requested'
+                  : 'Agent number needed'
+                : 'Inactive';
+  const showSetupMessage = needsActivation && !loading && !saving && setupStatus !== 'complete';
 
   return (
     <div className="flex flex-col items-start gap-2">
@@ -178,9 +225,19 @@ export function AgentToggle() {
           >
             {saving ? 'Submitting…' : 'Request agent number'}
           </button>
-        ) : saved && !enabled && !saving && !loading ? (
+        ) : pendingAction === 'enable' || (needsActivation && !saving && !loading) ? (
+          <button
+            type="button"
+            disabled={!canEnable || saving}
+            aria-describedby={showSetupMessage ? setupMessageId : undefined}
+            onClick={() => void handleAction('enable')}
+            className={actionClassName}
+          >
+            Enable
+          </button>
+        ) : waitingForNumber && !saving && !loading ? (
           <Link href="/settings#agent-settings" className={actionClassName}>
-            {saved.numberRequired ? 'Agent settings' : 'Enable in settings'}
+            Agent settings
           </Link>
         ) : (
           <button
@@ -203,6 +260,28 @@ export function AgentToggle() {
           </button>
         )}
       </div>
+      {showSetupMessage && (
+        <p
+          id={setupMessageId}
+          className="max-w-xs text-xs font-semibold text-slate-600"
+          role="status"
+        >
+          {setupStatus === 'incomplete'
+            ? 'Complete the setup steps below to enable the voice agent.'
+            : setupStatus === 'error'
+              ? 'Could not check clinic setup.'
+              : 'Checking clinic setup…'}
+          {setupStatus === 'error' && onRetrySetup && (
+            <button
+              type="button"
+              onClick={onRetrySetup}
+              className="ml-2 font-bold text-brand-700 underline"
+            >
+              Retry
+            </button>
+          )}
+        </p>
+      )}
       {error && (
         <p role="alert" className="max-w-md text-xs font-semibold text-red-600">
           {error}

@@ -2,6 +2,7 @@ import { and, asc, desc, eq, getTableColumns, gte, inArray, lt, lte, sql } from 
 import { CALL_HISTORY_RETENTION_DAYS } from '@vaidya/shared';
 
 import type { Database } from '../client';
+import { clinicNotDeleted } from './clinic-deletion';
 import {
   appointmentActionRequests,
   appointmentRequests,
@@ -128,6 +129,7 @@ export class CallInboxRepository {
       .where(
         and(
           lt(callOccurredAt, sql.param(cutoff, calls.createdAt)),
+          clinicNotDeleted(calls.clinicId),
           ...(clinicId ? [eq(calls.clinicId, clinicId)] : []),
         ),
       )
@@ -169,6 +171,7 @@ export class CallInboxRepository {
         from ${conversationSessions}
         left join ${clinicSettings} on ${clinicSettings.clinicId} = ${conversationSessions.clinicId}
         where ${conversationSessions.channel} = 'voice_call'
+          and ${clinicNotDeleted(conversationSessions.clinicId)}
           ${clinicId ? sql`and ${conversationSessions.clinicId} = ${clinicId}` : sql``}
           and ${voiceSessionTranscriptExpiry(fallbackDays)} <= ${now.toISOString()}::timestamptz
           and (
@@ -241,6 +244,7 @@ export class CallInboxRepository {
         eq(calls.clinicId, clinicId),
         eq(calls.id, callId),
         lt(callOccurredAt, sql.param(cutoff, calls.createdAt)),
+        clinicNotDeleted(calls.clinicId),
       );
       const [expired] = await tx
         .select({ id: calls.id })

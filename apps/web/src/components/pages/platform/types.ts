@@ -19,6 +19,7 @@ export interface Clinic {
   onboardingStatus: OnboardingStatus;
   agentEnabled: boolean;
   createdAt: string;
+  deletedAt?: string | null;
   adminName?: string;
   adminPhone?: string;
   adminEmail?: string;

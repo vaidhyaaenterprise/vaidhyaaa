@@ -44,7 +44,8 @@ function completedClinicSetupOnce(checklist: OnboardingChecklist | undefined): b
     checklist.servicesDone &&
     checklist.doctorServiceMappingDone &&
     checklist.doctorSchedulesDone &&
-    checklist.bookingRulesDone,
+    checklist.bookingRulesDone &&
+    checklist.bookingRulesConfirmedAt,
   );
 }
 
@@ -82,11 +83,21 @@ export class ClinicSettingsService {
   async getSetupGuide(clinicId: string) {
     await this.dbService.findClinicById(clinicId);
     const [checklist] = await this.repos.clinics.findOnboardingChecklist(clinicId);
-    return { completedOnce: completedClinicSetupOnce(checklist) };
+    return {
+      completedOnce: completedClinicSetupOnce(checklist),
+      bookingRulesConfirmed: Boolean(checklist?.bookingRulesConfirmedAt),
+    };
   }
 
   async completeSetupGuide(clinicId: string, actorUserId: string) {
-    await this.dbService.findClinicById(clinicId);
+    const guide = await this.getSetupGuide(clinicId);
+    if (guide.completedOnce) return guide;
+    const readiness = await this.assessAgentReadiness(clinicId);
+    if (!readiness.ready) {
+      throw new AppError('CLINIC_SETUP_INCOMPLETE', 'Complete each clinic setup step.', {
+        missing: readiness.missing,
+      });
+    }
     const result = await this.repos.clinics.completeClinicSetupGuide(clinicId);
     if (!result.checklist || !completedClinicSetupOnce(result.checklist)) {
       throw new AppError('INTERNAL_ERROR', 'Failed to save clinic setup completion.');
@@ -104,7 +115,7 @@ export class ClinicSettingsService {
         source: 'clinic_setup',
       });
     }
-    return { completedOnce: true };
+    return { completedOnce: true, bookingRulesConfirmed: true };
   }
 
   async patchClinicProfile(clinicId: string, patch: ClinicProfilePatchInput, actorUserId: string) {
@@ -216,6 +227,10 @@ export class ClinicSettingsService {
     if (activeRules.length === 0) {
       missing.push('booking_rule');
     }
+    const [checklist] = await this.repos.clinics.findOnboardingChecklist(clinicId);
+    if (!checklist?.bookingRulesConfirmedAt) {
+      missing.push('booking_rules_confirmation');
+    }
 
     const [hours] = await db
       .select({ id: clinicHours.id })
@@ -229,8 +244,14 @@ export class ClinicSettingsService {
       .where(and(eq(doctorSchedules.clinicId, clinicId), eq(doctorSchedules.active, true)))
       .limit(1);
 
-    if (!hours && !schedule) {
-      missing.push('clinic_hours_or_doctor_schedules');
+    if (!hours || !schedule) {
+      const deployment = await this.repos.sarvamDeployments.find(clinicId);
+      if (!deployment?.deploymentId) {
+        if (!hours) missing.push('clinic_hours');
+        if (!schedule) missing.push('doctor_schedules');
+      } else if (!hours && !schedule) {
+        missing.push('clinic_hours_or_doctor_schedules');
+      }
     }
 
     const [futureSlot] = await db

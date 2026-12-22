@@ -6,6 +6,7 @@ export type PlatformClinicRow = {
   name: string;
   active: boolean;
   onboarding_status: string;
+  deleted_at?: string | null;
 };
 
 export type PlatformOnboardingResponse = {

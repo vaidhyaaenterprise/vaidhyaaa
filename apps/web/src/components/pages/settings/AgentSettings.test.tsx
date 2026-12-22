@@ -34,7 +34,7 @@ describe('AgentSettings', () => {
           agentEnabled: true,
           bookingMode: 'pending_confirmation',
           language: 'english',
-          onboardingComplete: true,
+          bookingRulesConfirmed: true,
         }}
         onUpdateSettings={onUpdateSettings}
         onRequestNumber={vi.fn()}
@@ -60,7 +60,7 @@ describe('AgentSettings', () => {
           agentEnabled: false,
           bookingMode: 'pending_confirmation',
           language: 'ta_tanglish',
-          onboardingComplete: true,
+          bookingRulesConfirmed: true,
         }}
         onUpdateSettings={onUpdateSettings}
         onRequestNumber={vi.fn()}
@@ -101,7 +101,7 @@ describe('AgentSettings', () => {
             agentEnabled: enabled,
             bookingMode: 'pending_confirmation',
             language: 'ta_tanglish',
-            onboardingComplete: true,
+            bookingRulesConfirmed: true,
           }}
           onUpdateSettings={onUpdateSettings}
           onRequestNumber={vi.fn()}
@@ -147,7 +147,7 @@ describe('AgentSettings', () => {
           agentEnabled: false,
           bookingMode: 'pending_confirmation',
           language: 'ta_tanglish',
-          onboardingComplete: true,
+          bookingRulesConfirmed: true,
         }}
         onUpdateSettings={onUpdateSettings}
         onRequestNumber={vi.fn()}
@@ -181,7 +181,7 @@ describe('AgentSettings', () => {
         agentEnabled: true,
         bookingMode: 'auto_confirm',
         language: 'english',
-        onboardingComplete: true,
+        bookingRulesConfirmed: true,
       });
     });
   });

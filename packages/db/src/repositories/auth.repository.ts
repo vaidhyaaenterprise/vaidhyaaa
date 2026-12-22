@@ -130,6 +130,28 @@ export class AuthRepository {
     return this.db.select().from(users).where(eq(users.email, email)).limit(1);
   }
 
+  findUserForPasswordReset(email: string) {
+    return this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, email), this.passwordResetAllowed()))
+      .limit(1);
+  }
+
+  private passwordResetAllowed() {
+    return sql<boolean>`(
+      ${users.platformRole} IN ('platform_admin', 'support')
+      OR NOT EXISTS (
+        SELECT 1 FROM clinic_users cu JOIN clinics c ON c.id = cu.clinic_id
+        WHERE cu.user_id = ${users.id} AND c.deleted_at IS NOT NULL
+      )
+      OR EXISTS (
+        SELECT 1 FROM clinic_users cu JOIN clinics c ON c.id = cu.clinic_id
+        WHERE cu.user_id = ${users.id} AND cu.active AND cu.deleted_at IS NULL AND c.active
+      )
+    )`;
+  }
+
   lockOtpAccount(userId: string, email: string, sessionVersion: number, otpFactorVersion: number) {
     return this.db
       .select({ id: users.id })
@@ -139,6 +161,7 @@ export class AuthRepository {
           eq(users.id, userId),
           eq(users.email, email),
           eq(users.active, true),
+          this.passwordResetAllowed(),
           eq(users.sessionVersion, sessionVersion),
           eq(users.otpFactorVersion, otpFactorVersion),
         ),
@@ -200,7 +223,13 @@ export class AuthRepository {
             this.db
               .select({ id: clinics.id })
               .from(clinics)
-              .where(and(eq(clinics.id, clinicUsers.clinicId), eq(clinics.active, true))),
+              .where(
+                and(
+                  eq(clinics.id, clinicUsers.clinicId),
+                  eq(clinics.active, true),
+                  isNull(clinics.deletedAt),
+                ),
+              ),
           ),
         ),
       );

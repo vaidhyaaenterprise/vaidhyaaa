@@ -9,7 +9,6 @@ const valid = {
   name: 'Care Clinic',
   primary_phone: '9876543210',
   address_line1: '42 Clinic Road',
-  address_line2: 'Near the park',
   city: 'Chennai',
   state: 'Tamil Nadu',
   postal_code: '600097',
@@ -17,7 +16,7 @@ const valid = {
 };
 
 describe('clinic details validation', () => {
-  it.each(Object.keys(valid))('requires %s, including address line 2', (field) => {
+  it.each(Object.keys(valid))('requires %s', (field) => {
     for (const value of ['', '   ', null, undefined]) {
       expect(clinicProfileDetailsSchema.safeParse({ ...valid, [field]: value }).success).toBe(
         false,
@@ -45,6 +44,15 @@ describe('clinic details validation', () => {
     );
     expect(clinicProfilePatchSchema.parse({ name: 'New name' })).toEqual({ name: 'New name' });
     expect(clinicProfilePatchSchema.safeParse({}).success).toBe(false);
+  });
+  it('accepts a single-line address and supports a second line from existing API clients', () => {
+    expect(clinicProfileDetailsSchema.parse(valid)).toEqual(valid);
+    expect(clinicProfileDetailsSchema.parse({ ...valid, address_line2: null })).toMatchObject({
+      address_line2: null,
+    });
+    expect(clinicProfilePatchSchema.parse({ address_line2: ' Near the park ' })).toEqual({
+      address_line2: 'Near the park',
+    });
   });
   it.each(['CareCLINIC', 'Care HoSpItAl'])('rejects renaming a clinic to %s', (name) => {
     expect(clinicProfilePatchSchema.safeParse({ name }).success).toBe(false);

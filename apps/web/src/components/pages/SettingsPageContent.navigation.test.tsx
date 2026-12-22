@@ -48,6 +48,7 @@ function clinicSettings(clinicId: string): ClinicSettingsResponse {
   return {
     clinic_id: clinicId,
     agent_enabled: true,
+    booking_rules_confirmed: true,
     agent_phone_number: '+918064264948',
     agent_number_required: false,
     answering_mode: 'always',
@@ -182,6 +183,21 @@ describe('SettingsPageContent navigation safety', () => {
     expect(await screen.findByText('+918064264948')).toBeInTheDocument();
     expect(screen.queryByText('Agent number requested')).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Enable voice agent' })).toBeEnabled();
+  });
+
+  it('keeps activation disabled for an assigned number until booking rules are confirmed', async () => {
+    mockedFetchClinicSettings.mockResolvedValue({
+      ...clinicSettings(FIRST_CLINIC_ID),
+      agent_enabled: false,
+      booking_rules_confirmed: false,
+    });
+    render(<SettingsPageContent />);
+    expect(await screen.findByRole('link', { name: 'Go to booking rules' })).toHaveAttribute(
+      'href',
+      '/clinic-setup?section=booking',
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    expect(screen.getByRole('checkbox', { name: 'Enable voice agent' })).toBeDisabled();
   });
 
   it('activates with no saved staff contact and sends only the agent change', async () => {

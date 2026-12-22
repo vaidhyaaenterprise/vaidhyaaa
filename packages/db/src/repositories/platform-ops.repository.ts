@@ -2,6 +2,7 @@ import { and, asc, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import { callTranscripts, calls, clinicKnowledgeBase, clinicSettings, knowledgeFiles } from '../schema';
+import { clinicNotDeleted } from './clinic-deletion';
 
 export class PlatformOpsRepository {
   constructor(private readonly db: Database) {}
@@ -10,6 +11,7 @@ export class PlatformOpsRepository {
     const expiry = sql`coalesce(${calls.recordingExpiresAt}, least(${calls.startedAt}, ${calls.createdAt})
       + make_interval(days => coalesce(${clinicSettings.recordingRetentionDays}, ${fallbackDays})))`;
     const conditions = [
+      clinicNotDeleted(calls.clinicId),
       or(isNotNull(calls.recordingStorageKey), isNotNull(calls.recordingUrl)),
       or(isNotNull(calls.recordingDeletedAt), sql`${expiry} <= ${now.toISOString()}::timestamptz`),
     ];
@@ -44,6 +46,7 @@ export class PlatformOpsRepository {
       .where(and(
         eq(calls.clinicId, call.clinicId),
         eq(calls.id, call.id),
+        clinicNotDeleted(calls.clinicId),
         sql`${calls.recordingStorageKey} is not distinct from ${call.recordingStorageKey}`,
         sql`${calls.recordingUrl} is not distinct from ${call.recordingUrl}`,
       ))
@@ -54,6 +57,7 @@ export class PlatformOpsRepository {
     const expiry = sql`coalesce(${calls.transcriptExpiresAt}, ${callTranscripts.createdAt}
       + make_interval(days => coalesce(${clinicSettings.transcriptRetentionDays}, ${retentionDays})))`;
     const conditions = [
+      clinicNotDeleted(callTranscripts.clinicId),
       ne(callTranscripts.transcriptText, '[redacted]'),
       lte(expiry, sql`${now.toISOString()}::timestamptz`),
     ];
@@ -77,7 +81,11 @@ export class PlatformOpsRepository {
       .set({
         transcriptText: '[redacted]',
       })
-      .where(and(eq(callTranscripts.clinicId, clinicId), eq(callTranscripts.id, transcriptId)))
+      .where(and(
+        eq(callTranscripts.clinicId, clinicId),
+        eq(callTranscripts.id, transcriptId),
+        clinicNotDeleted(callTranscripts.clinicId),
+      ))
       .returning();
   }
 

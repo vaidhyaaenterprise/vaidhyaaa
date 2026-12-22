@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import type { ApiEnv } from '@vaidya/config';
-import { createRepositories, type Repositories } from '@vaidya/db';
+import { createRepositories, DatabaseService, type Repositories } from '@vaidya/db';
 import { ADAPTER_TOKENS, type ObjectStorageProvider } from '@vaidya/shared';
 
 import type { DatabaseConnection } from '@vaidya/db';
@@ -19,6 +19,7 @@ export class RecordingCleanupService {
     @Inject(ADAPTER_TOKENS.ObjectStorageProvider)
     private readonly objectStorage: ObjectStorageProvider,
     @Inject(API_ENV) private readonly env: ApiEnv,
+    @Inject(DatabaseService) private readonly db: DatabaseService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -33,6 +34,7 @@ export class RecordingCleanupService {
 
     let deleted = 0;
     for (const call of rows) {
+      if (await this.db.isClinicDeleted(call.clinicId)) continue;
       if (
         call.recordingStorageKey && !call.recordingDeletedAt &&
         isManagedCallRecordingKey(call.recordingStorageKey, call.clinicId, call.id)

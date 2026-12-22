@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { normalizeCallInboxOutcome } from '@vaidya/shared';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
@@ -516,22 +515,7 @@ export function CallInboxPageContent() {
               title="Your next call will appear here"
               description="Review post-call summaries and call outcomes from the last 30 days after your voice assistant handles a call."
               features={['Post-call summaries', 'Appointment outcomes', 'Caller details']}
-            >
-              <div className="flex flex-wrap justify-center gap-3">
-                <Link
-                  href="/settings"
-                  className="rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800"
-                >
-                  Review voice assistant settings
-                </Link>
-                <Link
-                  href="/knowledge-base"
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  Add clinic answers
-                </Link>
-              </div>
-            </WorkspaceEmptyState>
+            />
           )}
           {clinicSetup.status === 'error' ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-600">

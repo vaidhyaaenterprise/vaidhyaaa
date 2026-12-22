@@ -309,6 +309,7 @@ function harness(enabled = false, initialDeployment?: SarvamDeploymentRow) {
   const dbService = {
     withTransaction,
     lockClinicSettings: DatabaseService.prototype.lockClinicSettings,
+    isClinicDeleted: vi.fn(async () => false),
     findClinicById: vi.fn(async (clinicId: string) => ({
       id: clinicId,
       name: clinicId === CLINIC ? 'First Clinic' : 'Second Clinic',

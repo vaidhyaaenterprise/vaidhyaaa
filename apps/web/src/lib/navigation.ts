@@ -20,14 +20,14 @@ export type PortalNavItem = {
 
 export const PORTAL_NAV_ITEMS: PortalNavItem[] = [
   { id: 'home', label: 'Home', href: '/' },
-  { id: 'call-inbox', label: 'Call inbox', href: '/call-inbox', adminOnly: true },
   { id: 'appointments', label: 'Appointments', href: '/appointments' },
-  { id: 'patient-history', label: 'Patient History', href: '/patient-history', adminOnly: true },
+  { id: 'call-inbox', label: 'Call Inbox', href: '/call-inbox', adminOnly: true },
   { id: 'clinic-setup', label: 'Clinic setup', href: '/clinic-setup' },
-  { id: 'analytics', label: 'Analytics', href: '/analytics', adminOnly: true },
   { id: 'settings', label: 'Settings', href: '/settings' },
-  { id: 'activity-log', label: 'Activity Log', href: '/activity-log', adminOnly: true },
   { id: 'knowledge-base', label: 'Knowledge base', href: '/knowledge-base', adminOnly: true },
+  { id: 'patient-history', label: 'Patient History', href: '/patient-history', adminOnly: true },
+  { id: 'analytics', label: 'Analytics', href: '/analytics', adminOnly: true },
+  { id: 'activity-log', label: 'Activity Log', href: '/activity-log', adminOnly: true },
 ];
 
 export type EffectiveRole = 'admin' | 'doctor';

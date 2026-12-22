@@ -45,6 +45,10 @@ const agentNumberStatusSchema = z.object({
 
 export type AgentNumberStatus = z.infer<typeof agentNumberStatusSchema>;
 
+const clinicSettingsReadOnlySchema = agentNumberStatusSchema
+  .extend({ booking_rules_confirmed: z.boolean() })
+  .partial();
+
 const clinicSettingsFieldsSchema = z.object({
   clinic_id: uuidSchema,
   agent_enabled: z.boolean(),
@@ -64,7 +68,7 @@ const clinicSettingsFieldsSchema = z.object({
 
 export const clinicSettingsResponseSchema = clinicSettingsFieldsSchema
   .merge(auditTimestampsSchema)
-  .merge(agentNumberStatusSchema.partial());
+  .merge(clinicSettingsReadOnlySchema);
 
 export const clinicSettingsPatchSchema = clinicSettingsFieldsSchema
   .omit({ clinic_id: true, updated_by_user_id: true })
@@ -83,6 +87,6 @@ export type ClinicSettingsPutInput = z.infer<typeof clinicSettingsPutSchema>;
 /** Convenience alias for API responses that omit audit timestamps. */
 export const clinicSettingsSummarySchema = clinicSettingsFieldsSchema
   .omit({ updated_by_user_id: true })
-  .merge(agentNumberStatusSchema.partial());
+  .merge(clinicSettingsReadOnlySchema);
 
 export type ClinicSettingsSummary = z.infer<typeof clinicSettingsSummarySchema>;

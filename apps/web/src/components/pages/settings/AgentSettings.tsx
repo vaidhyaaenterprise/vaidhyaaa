@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { formatAgentActivationError } from '@/lib/agent-activation';
@@ -18,6 +19,7 @@ interface AgentSettingsProps {
 export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: AgentSettingsProps) {
   const { effectiveRole } = useAuth();
   const isAdmin = effectiveRole === 'admin';
+  const bookingRulesRequired = !settings.bookingRulesConfirmed && !settings.agentEnabled;
 
   const [isEditing, setIsEditing] = useState(false);
   const [tempSettings, setTempSettings] = useState<AgentSettings>(settings);
@@ -167,6 +169,15 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
         </div>
       ) : null}
 
+      {bookingRulesRequired && (
+        <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>Review and save your booking rules before enabling the voice agent.</p>
+          <Link href="/clinic-setup?section=booking" className="mt-1 inline-block font-bold underline">
+            Go to booking rules
+          </Link>
+        </div>
+      )}
+
       {!isEditing ? (
         <div className="space-y-3">
           <div className="flex justify-between rounded-lg bg-slate-50 p-3">
@@ -191,13 +202,6 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
               {languageLabel(settings.language)}
             </span>
           </div>
-          {!settings.onboardingComplete && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
-              <p className="text-xs font-bold text-amber-800">
-                ⚠ Onboarding incomplete. Agent cannot be enabled until clinic setup is complete.
-              </p>
-            </div>
-          )}
         </div>
       ) : (
         <div className="space-y-4" aria-busy={saving}>
@@ -210,14 +214,11 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
                   onChange={(e) =>
                     setTempSettings({ ...tempSettings, agentEnabled: e.target.checked })
                   }
-                  disabled={saving || !tempSettings.onboardingComplete}
+                  disabled={saving || bookingRulesRequired}
                   className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                 />
                 <div>
                   <span className="text-sm font-bold text-slate-900">Enable voice agent</span>
-                  {!tempSettings.onboardingComplete && (
-                    <p className="text-xs text-slate-500">Complete onboarding to enable</p>
-                  )}
                 </div>
               </label>
             </div>

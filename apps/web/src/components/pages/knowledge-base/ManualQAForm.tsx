@@ -20,7 +20,7 @@ import {
 } from '@/lib/api/knowledge';
 
 import type { Category } from './types';
-import { RemovalConfirmation } from './RemovalConfirmation';
+import { RemovalConfirmation } from '@/components/ui/RemovalConfirmation';
 
 type SaveMode = 'draft' | 'approve';
 type RemovalTarget =

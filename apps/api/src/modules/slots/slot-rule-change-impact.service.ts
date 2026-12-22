@@ -247,6 +247,13 @@ export class SlotRuleChangeImpactService {
             : {}),
         });
         if (!updated) throw new AppError('NOT_FOUND', 'Booking rule not found.');
+        if (
+          activityActor?.role === 'clinic_admin' &&
+          updated.active &&
+          (!updated.effectiveTo || updated.effectiveTo >= today)
+        ) {
+          await repos.clinics.confirmBookingRules(clinicId);
+        }
         await recordDoctorRuleActivity(repos, clinicId, updated, activityActor);
         return updated;
       },

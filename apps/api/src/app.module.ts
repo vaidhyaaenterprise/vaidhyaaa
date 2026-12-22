@@ -8,6 +8,7 @@ import { AdaptersModule } from './common/adapters/adapters.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AuthGuard } from './common/guards/auth.guard';
 import { RbacGuard } from './common/guards/rbac.guard';
+import { ClinicAccountGuard } from './common/guards/clinic-account.guard';
 import { ApiResponseInterceptor } from './common/interceptors/api-response.interceptor';
 import { RequestDeduplicationInterceptor } from './common/interceptors/request-deduplication.interceptor';
 import { RequestIdInterceptor } from './common/interceptors/request-id.interceptor';
@@ -80,6 +81,7 @@ import { VoiceModule } from './modules/voice/voice.module';
       useFactory: (reflector: Reflector) => new RbacGuard(reflector),
       inject: [Reflector],
     },
+    { provide: APP_GUARD, useClass: ClinicAccountGuard },
     {
       provide: APP_PIPE,
       useFactory: (reflector: Reflector) => new ZodValidationPipe(reflector),

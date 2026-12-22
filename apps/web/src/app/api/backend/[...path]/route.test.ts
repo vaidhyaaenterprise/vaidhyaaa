@@ -145,6 +145,23 @@ describe('API proxy route', () => {
     );
   });
 
+  it('forwards booking rule confirmation without starting slot reconciliation', async () => {
+    vi.stubEnv('API_BASE_URL', 'https://api.example.test');
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ data: { booking_rules_confirmed: true } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const path = ['v1', 'clinics', 'clinic-1', 'booking-rules', 'rule-1', 'confirm'];
+    const response = await POST(
+      new NextRequest(`https://web.example.test/api/backend/${path.join('/')}`, {
+        method: 'POST',
+        body: JSON.stringify({ slot_duration_minutes: 15, capacity_per_slot: 3 }),
+      }),
+      { params: Promise.resolve({ path }) },
+    );
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(after).not.toHaveBeenCalled();
+  });
+
   it('uses the same-server API default outside Vercel and returns structured failures', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('API_BASE_URL', '');

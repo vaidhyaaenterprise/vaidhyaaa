@@ -1,10 +1,11 @@
-import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
+import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api/client';
 
 import type { AgentNumberStatus, ClinicProfilePatchInput, ClinicProfileResponse } from '@vaidya/shared';
 
 export type ClinicSettingsResponse = Partial<AgentNumberStatus> & {
   clinic_id: string;
   agent_enabled: boolean;
+  booking_rules_confirmed?: boolean;
   answering_mode: string;
   fallback_phone: string | null;
   overflow_after_rings: number | null;
@@ -72,6 +73,7 @@ export async function requestClinicAgentNumber(clinicId: string) {
 
 export type ClinicSetupGuideStatus = {
   completed_once: boolean;
+  booking_rules_confirmed: boolean;
 };
 
 export async function fetchClinicSetupGuideStatus(clinicId: string, signal?: AbortSignal) {
@@ -89,4 +91,8 @@ export async function completeClinicSetupGuide(clinicId: string) {
     { retryTransient: true },
   );
   return data.setup_guide;
+}
+
+export function deleteClinicAccount(clinicId: string) {
+  return apiDelete<{ deleted: true }>(`/v1/clinics/${clinicId}/settings/account`);
 }

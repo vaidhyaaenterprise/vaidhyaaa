@@ -339,7 +339,7 @@ describe('C06 platform admin onboarding and user management', () => {
     expect(body.error.code).toBe('CLINIC_SETUP_INCOMPLETE');
   });
 
-  it('12. requests and assigns a number before creating a voice deployment', async () => {
+  it('12. requires admin-confirmed booking rules and an assigned number for the first deployment', async () => {
     const headers = devAuthHeaders({
       userId: SEED.CLINIC_ADMIN_ID,
       clinicId: SEED.CLINIC_ID,
@@ -354,8 +354,54 @@ describe('C06 platform admin onboarding and user management', () => {
     });
     const blocked = await enable();
     expect(blocked.statusCode).toBe(409);
-    expect(blocked.json()).toMatchObject({ error: { details: { reason: 'agent_number_required' } } });
+    expect(blocked.json()).toMatchObject({
+      error: { code: 'CLINIC_SETUP_INCOMPLETE', details: { missing: ['booking_rules_confirmation'] } },
+    });
     expect(provider.create).not.toHaveBeenCalled();
+
+    const guideUrl = `/v1/clinics/${SEED.CLINIC_ID}/setup-guide`;
+    const guide = await app.inject({ method: 'GET', url: guideUrl, headers });
+    expect(guide.json()).toMatchObject({
+      data: { setup_guide: { completed_once: false, booking_rules_confirmed: false } },
+    });
+    expect((await app.inject({ method: 'POST', url: guideUrl, headers })).statusCode).toBe(409);
+
+    const [rule] = await sql<{
+      id: string; slot_duration_minutes: number; capacity_per_slot: number; version: number;
+    }[]>`
+      SELECT id, slot_duration_minutes, capacity_per_slot, version
+      FROM doctor_service_booking_rules
+      WHERE clinic_id = ${SEED.CLINIC_ID}::uuid AND doctor_id = ${SEED.DOCTOR_PRIYA_ID}::uuid
+      ORDER BY version DESC LIMIT 1
+    `;
+    expect(rule).toBeDefined();
+    const confirmUrl = `/v1/clinics/${SEED.CLINIC_ID}/booking-rules/${rule!.id}/confirm`;
+    const values = {
+      slot_duration_minutes: rule!.slot_duration_minutes,
+      capacity_per_slot: rule!.capacity_per_slot,
+    };
+    const doctorConfirmation = await app.inject({
+      method: 'POST', url: confirmUrl, payload: values,
+      headers: devAuthHeaders({
+        userId: SEED.DOCTOR_PRIYA_USER_ID, clinicId: SEED.CLINIC_ID,
+        role: 'doctor', doctorId: SEED.DOCTOR_PRIYA_ID,
+      }),
+    });
+    expect(doctorConfirmation.statusCode).toBe(403);
+    const confirmed = await app.inject({ method: 'POST', url: confirmUrl, payload: values, headers });
+    expect(confirmed.statusCode).toBe(200);
+    const [savedRule] = await sql<{ version: number }[]>`
+      SELECT version FROM doctor_service_booking_rules WHERE id = ${rule!.id}::uuid
+    `;
+    expect(savedRule?.version).toBe(rule!.version);
+    await waitForRequestWindow();
+    const completed = await app.inject({ method: 'POST', url: guideUrl, headers });
+    expect(completed.json()).toMatchObject({
+      data: { setup_guide: { completed_once: true, booking_rules_confirmed: true } },
+    });
+    const noNumber = await enable();
+    expect(noNumber.statusCode).toBe(409);
+    expect(noNumber.json()).toMatchObject({ error: { details: { reason: 'agent_number_required' } } });
 
     const request = () => app.inject({
       method: 'POST', url: `${settingsUrl}/agent-number-request`, headers,

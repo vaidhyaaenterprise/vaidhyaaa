@@ -94,7 +94,7 @@ test('View patient history opens the appointment patient automatically when a fa
     } else if (path === `/v1/clinics/${CLINIC_ID}/settings`) {
       data = { settings: { clinic_id: CLINIC_ID, allow_doctor_service_edit: false } };
     } else if (path === `/v1/clinics/${CLINIC_ID}/setup-guide`) {
-      data = { setup_guide: { completed_once: true } };
+      data = { setup_guide: { completed_once: true, booking_rules_confirmed: true } };
     } else if (path === `/v1/clinics/${CLINIC_ID}/doctors`) {
       data = { doctors: [{ id: DOCTOR_ID, name: 'History Doctor', active: true }] };
     } else if (path === `/v1/clinics/${CLINIC_ID}/services`) {

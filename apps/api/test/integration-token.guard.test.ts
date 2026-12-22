@@ -112,6 +112,7 @@ describe('integration authentication over real HTTP routes', () => {
     hold: { id: 'hold-1' },
   });
   const patientNames = vi.fn().mockResolvedValue([{ patientName: 'Patient' }]);
+  const findClinicById = vi.fn().mockResolvedValue([{ id: clinicId, deletedAt: null }]);
   const upsert = vi.fn().mockResolvedValue([{ id: 'patient-1' }]);
   const logger = { error: vi.fn(), warn: vi.fn() };
   const env = {
@@ -176,6 +177,7 @@ describe('integration authentication over real HTTP routes', () => {
     app.useGlobalFilters(new AllExceptionsFilter(logger as unknown as AppLogger));
     Object.defineProperty(app.get(SarvamToolsController), 'repos', {
       value: {
+        clinics: { findClinicById },
         patients: { listNamesByPhoneAndService: patientNames, upsertByPhone: upsert },
         conversationSessions: {
           findById: vi.fn().mockResolvedValue([
@@ -301,6 +303,17 @@ describe('integration authentication over real HTTP routes', () => {
       env.APP_ENV = previousAppEnv;
       delete env.INTEGRATION_API_SCOPES;
     }
+  });
+
+  it('blocks tool access for a deleted clinic even with a valid integration token', async () => {
+    findClinicById.mockResolvedValueOnce([{ id: clinicId, deletedAt: new Date() }]);
+    const response = await app.inject({
+      method: 'GET',
+      url: `/v1/api/tools/patient-names?clinic_id=${clinicId}&session_id=${callerSessionId}&phone=9876543210&service_key=general_consultation`,
+      headers: { 'x-api-key': TOKEN },
+    });
+    expect(response.statusCode, response.body).toBe(404);
+    expect(patientNames).not.toHaveBeenCalled();
   });
 
   it('allows an authorized booking using a bearer integration token', async () => {

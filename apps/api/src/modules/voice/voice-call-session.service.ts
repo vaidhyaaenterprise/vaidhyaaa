@@ -69,7 +69,7 @@ export class VoiceCallSessionServiceImpl implements VoiceCallSessionService {
       this.repos.clinics.findClinicSettings(clinicId),
       this.repos.clinics.findClinicById(clinicId),
     ]);
-    if (!settings || !clinic) {
+    if (!settings || !clinic || clinic.deletedAt) {
       throw new AppError('NOT_FOUND', 'Clinic settings not found.');
     }
 

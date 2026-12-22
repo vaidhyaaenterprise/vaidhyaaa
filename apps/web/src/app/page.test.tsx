@@ -23,6 +23,7 @@ import {
 import {
   fetchClinicProfile,
   fetchClinicSettings,
+  patchClinicSettings,
   subscribeClinicSettings,
 } from '@/lib/api/clinic-settings';
 import { ApiRequestError } from '@/lib/api/client';
@@ -956,21 +957,48 @@ describe('New clinic welcome', () => {
     ).toBeInTheDocument();
   });
 
-  it('does not hide existing dashboard appointments behind onboarding', async () => {
+  it('shows the remaining setup step with existing bookings and enables directly after setup', async () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
     mockedFetchAppointments.mockResolvedValue([
       appointmentRow('existing', 'Existing patient', today, '09:00', 'confirmed'),
     ]);
+    const inactiveAgent = {
+      ...(await mockedFetchClinicSettings(CLINIC_ID)),
+      agent_phone_number: '+918000000001',
+      agent_number_required: false,
+    };
+    mockedFetchClinicSettings.mockResolvedValue(inactiveAgent);
     vi.mocked(useClinicSetupStatus).mockReturnValue({
       status: 'ready',
-      data: emptySetup,
+      data: {
+        ...completedSetup,
+        complete: false,
+        guidanceComplete: false,
+        completedCount: 3,
+        steps: completedSetup.steps.map((step) => ({ ...step, complete: step.id !== 'booking' })),
+      },
       error: null,
       refresh: refreshSetup,
     });
-    render(<HomePageContent />);
+    const view = render(<HomePageContent />);
     expect(await screen.findAllByText('Existing patient')).not.toHaveLength(0);
-    expect(
-      screen.queryByRole('heading', { name: 'Welcome to your clinic' }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText('3 of 4 steps saved')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Set booking rules' })).toHaveAttribute(
+      'href',
+      '/clinic-setup?section=booking',
+    );
+    const enable = await screen.findByRole('button', { name: 'Enable' });
+    expect(enable).toBeDisabled();
+    expect(patchClinicSettings).not.toHaveBeenCalled();
+
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready', data: completedSetup, error: null, refresh: refreshSetup,
+    });
+    vi.mocked(patchClinicSettings).mockResolvedValue({ ...inactiveAgent, agent_enabled: true });
+    view.rerender(<HomePageContent />);
+    expect(screen.queryByText('3 of 4 steps saved')).not.toBeInTheDocument();
+    fireEvent.click(enable);
+    expect(patchClinicSettings).toHaveBeenCalledWith(CLINIC_ID, { agent_enabled: true });
+    expect(await screen.findByRole('switch', { name: 'AI Voice Agent' })).toBeChecked();
   });
 });

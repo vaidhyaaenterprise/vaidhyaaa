@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Inject,
   Param,
   Patch,
@@ -40,6 +41,11 @@ const createClinicServiceSchema = z.object({
   service_key: z.string().optional(),
   active: z.boolean().optional(),
 });
+
+const confirmBookingRuleSchema = updateBookingRuleSchema
+  .pick({ slot_duration_minutes: true, capacity_per_slot: true })
+  .required()
+  .strict();
 
 type ClinicalRequest = FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext };
 
@@ -221,6 +227,19 @@ export class ClinicClinicalController {
       ...doctorActivityArgs(request, clinicId),
     );
     return { booking_rule };
+  }
+
+  @Post('booking-rules/:ruleId/confirm')
+  @HttpCode(200)
+  @Roles('clinic_admin')
+  async confirmBookingRule(
+    @Param('clinicId') clinicId: string,
+    @Param('ruleId') ruleId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = confirmBookingRuleSchema.safeParse(body);
+    if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
+    return this.clinicalService.confirmBookingRule(clinicId, ruleId, parsed.data);
   }
 
   @Post('booking-rules/:ruleId/preview')

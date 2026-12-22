@@ -72,6 +72,7 @@ const setupReaders = [
   fetchBookingRules,
 ];
 const readers = [...setupReaders, fetchClinicSetupGuideStatus];
+const confirmedRules = { completed_once: false, booking_rules_confirmed: true };
 const doctor = { id: 'doctor-1', name: 'Doctor', qualification: null, user_id: null, active: true };
 const schedule = {
   id: 'schedule-1',
@@ -93,7 +94,9 @@ beforeEach(() => {
   profile.clinicId = null;
   profile.refresh.mockReset();
   readers.forEach((read) => vi.mocked(read).mockReset());
-  vi.mocked(completeClinicSetupGuide).mockReset().mockResolvedValue({ completed_once: true });
+  vi.mocked(completeClinicSetupGuide)
+    .mockReset()
+    .mockResolvedValue({ ...confirmedRules, completed_once: true });
   vi.mocked(fetchDoctors).mockResolvedValue([doctor]);
   vi.mocked(fetchServices).mockResolvedValue([
     {
@@ -127,7 +130,7 @@ beforeEach(() => {
       active: true,
     },
   ]);
-  vi.mocked(fetchClinicSetupGuideStatus).mockResolvedValue({ completed_once: false });
+  vi.mocked(fetchClinicSetupGuideStatus).mockResolvedValue(confirmedRules);
 });
 afterEach(() => {
   cleanup();
@@ -198,9 +201,26 @@ describe('useClinicSetupStatus', () => {
     expect(completeClinicSetupGuide).toHaveBeenCalledWith('clinic-a');
   });
 
+  it('keeps booking rules pending until an admin save is reported by the API', async () => {
+    vi.mocked(fetchClinicSetupGuideStatus).mockResolvedValueOnce({
+      completed_once: false,
+      booking_rules_confirmed: false,
+    });
+    const { result } = renderHook(() => useClinicSetupStatus());
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.data).toMatchObject({ completedCount: 3, guidanceComplete: false });
+    expect(completeClinicSetupGuide).not.toHaveBeenCalled();
+
+    act(() => window.dispatchEvent(new CustomEvent(CLINIC_SETUP_UPDATED_EVENT, {
+      detail: { clinicId: auth.clinicId },
+    })));
+    await waitFor(() => expect(result.current.data?.completedCount).toBe(4));
+    expect(completeClinicSetupGuide).toHaveBeenCalledOnce();
+  });
+
   it('keeps first-use guidance complete after the live setup becomes empty', async () => {
     setupReaders.forEach((read) => vi.mocked(read).mockResolvedValue([]));
-    vi.mocked(fetchClinicSetupGuideStatus).mockResolvedValue({ completed_once: true });
+    vi.mocked(fetchClinicSetupGuideStatus).mockResolvedValue({ ...confirmedRules, completed_once: true });
 
     const { result } = renderHook(() => useClinicSetupStatus());
 

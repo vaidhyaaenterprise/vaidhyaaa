@@ -10,6 +10,7 @@ import { DigitsInput } from '@/components/ui/DigitsInput';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { ApiRequestError } from '@/lib/api/client';
 import {
+  confirmBookingRule,
   fetchBookingRules,
   fetchDoctors,
   patchBookingRule,
@@ -349,6 +350,11 @@ export function BookingRules() {
           return updated ? { ...row, ...updated } : row;
         }),
       );
+    } else if (isAdmin) {
+      await confirmBookingRule(clinicId, rules.ruleId, {
+        slot_duration_minutes: rules.slotDurationMinutes,
+        capacity_per_slot: rules.capacityPerSlot,
+      });
     }
 
     if (!isActive()) {

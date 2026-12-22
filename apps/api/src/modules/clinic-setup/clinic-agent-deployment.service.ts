@@ -20,6 +20,7 @@ import { DATABASE_CONNECTION } from '../database/database.module';
 
 type Settings = typeof clinicSettings.$inferSelect;
 type SettingsPatch = Partial<typeof clinicSettings.$inferInsert>;
+type FinalizeSettings = (tx: Database) => Promise<void>;
 type OperationPlan = {
   kind: 'operation';
   operation: SarvamDeploymentOperation;
@@ -66,9 +67,10 @@ export class ClinicAgentDeploymentService {
     enabled: boolean,
     patch: SettingsPatch,
     actorUserId: string,
+    finalize?: FinalizeSettings,
   ): Promise<Settings> {
     const clinic = enabled ? await this.dbService.findClinicById(clinicId) : null;
-    const plan = await this.prepare(clinicId, enabled, patch, actorUserId);
+    const plan = await this.prepare(clinicId, enabled, patch, actorUserId, finalize);
     if (plan.kind === 'saved') return plan.settings;
     if (plan.kind === 'uncertain') throw uncertain('outcome_uncertain');
     let confirmed = false;
@@ -102,7 +104,7 @@ export class ClinicAgentDeploymentService {
           state: enabled ? 'active' : 'paused',
         });
         if (!completed) throw busy();
-        return this.saveSettings(
+        const settings = await this.saveSettings(
           tx,
           current,
           patch,
@@ -110,6 +112,8 @@ export class ClinicAgentDeploymentService {
           actorUserId,
           plan.operation === 'create',
         );
+        await finalize?.(tx);
+        return settings;
       });
     } catch (error) {
       // Re-linking a known ID/token is safe; repeating a provider POST is not.
@@ -144,11 +148,19 @@ export class ClinicAgentDeploymentService {
       throw uncertain('outcome_uncertain', Boolean(plan.deploymentId));
     }
   }
+
+  async deleteClinicAccount(clinicId: string, actorUserId: string): Promise<void> {
+    await this.apply(clinicId, false, { answeringMode: 'off' }, actorUserId, (tx) =>
+      this.dbService.softDeleteClinicAccount(clinicId, actorUserId, tx),
+    );
+  }
+
   private async prepare(
     clinicId: string,
     enabled: boolean,
     patch: SettingsPatch,
     actorUserId: string,
+    finalize?: FinalizeSettings,
   ): Promise<Plan> {
     return this.dbService.withTransaction(async (tx): Promise<Plan> => {
       const current = await this.dbService.lockClinicSettings(clinicId, tx);
@@ -172,21 +184,16 @@ export class ClinicAgentDeploymentService {
         }
         return { kind: 'uncertain' };
       }
-      if (!enabled && (!row || (!row.deploymentId && row.state === 'not_created'))) {
-        return {
-          kind: 'saved',
-          settings: await this.saveSettings(tx, current, patch, false, actorUserId),
-        };
-      }
-      if (
+      const noDeploymentToPause =
+        !enabled && (!row || (!row.deploymentId && row.state === 'not_created'));
+      const alreadyInDesiredState =
         row?.deploymentId &&
         row.state === (enabled ? 'active' : 'paused') &&
-        !row.operationToken
-      ) {
-        return {
-          kind: 'saved',
-          settings: await this.saveSettings(tx, current, patch, enabled, actorUserId),
-        };
+        !row.operationToken;
+      if (noDeploymentToPause || alreadyInDesiredState) {
+        const settings = await this.saveSettings(tx, current, patch, enabled, actorUserId);
+        await finalize?.(tx);
+        return { kind: 'saved', settings };
       }
       if (row && !row.deploymentId && row.state !== 'not_created')
         throw uncertain('outcome_uncertain');

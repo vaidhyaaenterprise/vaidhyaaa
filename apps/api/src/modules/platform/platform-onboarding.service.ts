@@ -226,7 +226,7 @@ export class PlatformOnboardingService {
 
   async setClinicActive(clinicId: string, active: boolean, actorUserId: string) {
     const [clinic] = await this.repos.clinics.findClinicById(clinicId);
-    if (!clinic) {
+    if (!clinic || clinic.deletedAt) {
       throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.', { clinic_id: clinicId });
     }
 
@@ -234,6 +234,7 @@ export class PlatformOnboardingService {
       active,
       onboardingStatus: active ? clinic.onboardingStatus : 'suspended',
     });
+    if (!updated) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
 
     await this.dbService.insertAuditLog({
       clinicId,

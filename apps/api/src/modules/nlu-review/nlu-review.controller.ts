@@ -4,11 +4,13 @@ import { FastifyRequest } from 'fastify';
 import { AppError, patchNluReviewItemSchema, type AuthContext } from '@vaidya/shared';
 
 import { Roles } from '../../common/decorators/roles.decorator';
+import { ClinicScoped } from '../../common/decorators/clinic-scoped.decorator';
 import { AUTH_CONTEXT_KEY, getAuthContext } from '../../common/guards/auth.guard';
 
 import { NluReviewAdminService } from './nlu-review-admin.service';
 
 @Controller('internal/nlu-review')
+@ClinicScoped()
 export class NluReviewController {
   constructor(@Inject(NluReviewAdminService) private readonly nluReviewAdmin: NluReviewAdminService) {}
 

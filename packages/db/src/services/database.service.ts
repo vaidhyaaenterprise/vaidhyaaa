@@ -1,4 +1,4 @@
-import { and, eq, gt, sql as drizzleSql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, sql as drizzleSql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 import { AppError, type ApiErrorCode } from '@vaidya/shared';
@@ -11,11 +11,15 @@ import {
   apiRequestWindows,
   appointmentSlots,
   auditLogs,
+  backgroundJobs,
   clinicServices,
   clinicSettings,
+  clinicTelephonySettings,
+  clinicUsers,
   clinics,
   doctorServices,
   doctors,
+  notificationEvents,
 } from '../schema';
 
 type ClinicScopedTable = PgTable & {
@@ -83,7 +87,91 @@ export class DatabaseService {
       .for('update')
       .limit(1);
     if (!settings) throw new AppError('NOT_FOUND', 'Clinic settings not found.');
+    if (await this.isClinicDeleted(clinicId, tx)) {
+      throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+    }
     return settings;
+  }
+
+  async isClinicDeleted(clinicId: string, db: Database = this.db): Promise<boolean> {
+    const [clinic] = await db
+      .select({ id: clinics.id })
+      .from(clinics)
+      .where(and(eq(clinics.id, clinicId), isNotNull(clinics.deletedAt)))
+      .limit(1);
+    return Boolean(clinic);
+  }
+
+  async softDeleteClinicAccount(clinicId: string, actorUserId: string, tx: Database) {
+    // Use the slot generator's lock so it completes before the clinic is archived.
+    await tx.execute(
+      drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`clinic-schedule:${clinicId}`}))`,
+    );
+    const now = new Date();
+    const [clinic] = await tx
+      .update(clinics)
+      .set({
+        active: false,
+        onboardingStatus: 'archived',
+        deletedAt: now,
+        deletedByUserId: actorUserId,
+        updatedAt: now,
+      })
+      .where(and(eq(clinics.id, clinicId), isNull(clinics.deletedAt)))
+      .returning({ id: clinics.id });
+    if (!clinic) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+
+    await tx
+      .update(clinicUsers)
+      .set({ active: false, updatedAt: now })
+      .where(and(eq(clinicUsers.clinicId, clinicId), eq(clinicUsers.active, true)));
+    await tx
+      .update(clinicTelephonySettings)
+      .set({ active: false, updatedAt: now })
+      .where(
+        and(eq(clinicTelephonySettings.clinicId, clinicId), eq(clinicTelephonySettings.active, true)),
+      );
+    await tx
+      .update(backgroundJobs)
+      .set({ status: 'cancelled', lockedAt: null, lockedBy: null, updatedAt: now })
+      .where(
+        and(eq(backgroundJobs.clinicId, clinicId), inArray(backgroundJobs.status, ['pending', 'processing'])),
+      );
+    const deletionError = drizzleSql`CASE WHEN ${notificationEvents.channel} = 'whatsapp'
+      THEN 'whatsapp_clinic_account_deleted' ELSE 'clinic_account_deleted' END`;
+    await tx
+      .update(notificationEvents)
+      .set({ status: 'cancelled', lastError: deletionError, updatedAt: now })
+      .where(
+        and(
+          eq(notificationEvents.clinicId, clinicId),
+          inArray(notificationEvents.status, ['pending', 'failed']),
+          drizzleSql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
+        ),
+      );
+    // A worker may already have handed a processing notification to its provider.
+    await tx
+      .update(notificationEvents)
+      .set({
+        status: 'uncertain',
+        lastError: deletionError,
+        deliveryLeaseExpiresAt: null,
+        updatedAt: now,
+      })
+      .where(
+        and(eq(notificationEvents.clinicId, clinicId), eq(notificationEvents.status, 'processing')),
+      );
+
+    await tx.insert(auditLogs).values({
+      clinicId,
+      actorUserId,
+      actorType: 'clinic_admin',
+      eventType: 'clinic.account.deleted',
+      entityType: 'clinic',
+      entityId: clinicId,
+      newValuesJson: { deleted_at: now.toISOString(), active: false },
+      source: 'clinic_settings',
+    });
   }
 
   async claimApiRequest(requestKey: string): Promise<boolean> {

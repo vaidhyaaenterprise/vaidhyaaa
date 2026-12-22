@@ -35,6 +35,7 @@ function mapClinic(row: PlatformClinicRow): Clinic {
       row.onboarding_status === 'ready_for_agent' ? 'complete' : 'in_progress',
     agentEnabled: false,
     createdAt: new Date().toISOString(),
+    deletedAt: row.deleted_at ?? null,
     adminName: '',
     adminPhone: '',
     adminEmail: '',
@@ -315,25 +316,40 @@ export function PlatformClinicsList() {
               {clinics.map((clinic) => (
                 <tr key={clinic.id} className="border-b border-slate-100 hover:bg-slate-50">
                   <td className="px-4 py-3 text-sm font-semibold text-slate-900">{clinic.name}</td>
-                  <td className="px-4 py-3 text-sm text-slate-700">{clinic.onboardingStatus}</td>
-                  <td className="px-4 py-3 text-sm text-slate-700">{clinic.status}</td>
+                  <td className="px-4 py-3 text-sm text-slate-700">
+                    {clinic.deletedAt ? 'Archived' : clinic.onboardingStatus}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-slate-700">
+                    {clinic.deletedAt ? (
+                      <>
+                        Deleted{' '}
+                        <time dateTime={clinic.deletedAt}>
+                          {new Date(clinic.deletedAt).toLocaleDateString()}
+                        </time>
+                      </>
+                    ) : (
+                      clinic.status
+                    )}
+                  </td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleViewOnboarding(clinic)}
-                        className="rounded-lg border border-blue-300 bg-blue-50 px-2 py-1 text-xs font-bold text-blue-700"
-                      >
-                        Onboarding
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleStatus(clinic.id, clinic.status === 'active')}
-                        className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700"
-                      >
-                        {clinic.status === 'active' ? 'Suspend' : 'Activate'}
-                      </button>
-                    </div>
+                    {!clinic.deletedAt && (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleViewOnboarding(clinic)}
+                          className="rounded-lg border border-blue-300 bg-blue-50 px-2 py-1 text-xs font-bold text-blue-700"
+                        >
+                          Onboarding
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleStatus(clinic.id, clinic.status === 'active')}
+                          className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700"
+                        >
+                          {clinic.status === 'active' ? 'Suspend' : 'Activate'}
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

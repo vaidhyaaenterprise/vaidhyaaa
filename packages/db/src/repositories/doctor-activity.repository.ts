@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, gte, inArray, lt, not, or } from 'drizzle-orm';
 
 import type { Database } from '../client';
+import { clinicNotDeleted } from './clinic-deletion';
 import { portalActivityLogs as doctorActivityLogs } from '../schema/tables/doctor-activity';
 import { assertPortalActivityCanBeRecorded, IGNORED_PORTAL_ACTIVITY_ACTIONS } from './portal-activity-policy';
 
@@ -76,13 +77,14 @@ export class DoctorActivityRepository {
 
   deleteExpired(cutoff: Date, limit = 500) {
     const expired = this.db.select({ id: doctorActivityLogs.id }).from(doctorActivityLogs)
-      .where(lt(doctorActivityLogs.createdAt, cutoff))
+      .where(and(lt(doctorActivityLogs.createdAt, cutoff), clinicNotDeleted(doctorActivityLogs.clinicId)))
       .orderBy(asc(doctorActivityLogs.createdAt), asc(doctorActivityLogs.id))
       .limit(Math.max(1, Math.min(limit, 1000)))
       .for('update', { skipLocked: true });
     return this.db.delete(doctorActivityLogs).where(and(
       inArray(doctorActivityLogs.id, expired),
       lt(doctorActivityLogs.createdAt, cutoff),
+      clinicNotDeleted(doctorActivityLogs.clinicId),
     )).returning({ id: doctorActivityLogs.id });
   }
 }

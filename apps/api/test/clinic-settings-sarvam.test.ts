@@ -43,6 +43,7 @@ function actualReadinessSetup(fallbackPhone: string | null) {
   query.where.mockReturnValue(query);
   const database = { select: vi.fn().mockReturnValue(query) };
   const findClinicSettings = vi.fn().mockResolvedValue([current]);
+  const findOnboardingChecklist = vi.fn().mockResolvedValue([{ bookingRulesConfirmedAt: new Date() }]);
   const updateClinicSettings = vi.fn();
   const insertAuditLog = vi.fn().mockResolvedValue(undefined);
   const apply = vi
@@ -54,7 +55,7 @@ function actualReadinessSetup(fallbackPhone: string | null) {
     { apply } as unknown as ClinicAgentDeploymentService,
   );
   Object.defineProperty(service, 'repos', {
-    value: { clinics: { findClinicSettings, updateClinicSettings } },
+    value: { clinics: { findClinicSettings, updateClinicSettings, findOnboardingChecklist } },
   });
   return { service, current, limit, apply, updateClinicSettings, insertAuditLog };
 }

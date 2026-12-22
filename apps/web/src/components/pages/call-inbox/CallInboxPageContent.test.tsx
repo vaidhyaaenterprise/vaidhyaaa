@@ -411,20 +411,16 @@ describe('CallInboxPageContent', () => {
     },
   );
 
-  it('explains what will appear for a configured clinic and links to assistant settings', async () => {
+  it('explains what will appear for a configured clinic with an empty inbox', async () => {
     mockedFetchCallInbox.mockResolvedValue([]);
     render(<CallInboxPageContent />);
     expect(
       await screen.findByRole('heading', { name: 'Your next call will appear here' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Review voice assistant settings' })).toHaveAttribute(
-      'href',
-      '/settings',
-    );
-    expect(screen.getByRole('link', { name: 'Add clinic answers' })).toHaveAttribute(
-      'href',
-      '/knowledge-base',
-    );
+    expect(
+      screen.queryByRole('link', { name: 'Review voice assistant settings' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add clinic answers' })).not.toBeInTheDocument();
     expect(screen.getByText('Post-call summaries')).toBeInTheDocument();
     expect(screen.queryByText('Callback requests')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Call list' })).not.toBeInTheDocument();

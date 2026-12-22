@@ -70,6 +70,7 @@ export class PlatformClinicsController {
         name: clinic.name,
         active: clinic.active,
         onboarding_status: clinic.onboardingStatus,
+        deleted_at: clinic.deletedAt?.toISOString() ?? null,
       })),
     };
   }

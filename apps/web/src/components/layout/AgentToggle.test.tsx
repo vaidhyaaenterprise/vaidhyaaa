@@ -80,21 +80,45 @@ afterEach(() => {
 });
 
 describe('AgentToggle', () => {
-  it('links inactive agents to the Agent settings section to enable them', async () => {
-    render(<AgentToggle />);
-    await screen.findByText('Inactive');
+  it('enables the voice agent from Home and waits for acknowledgement', async () => {
+    const change = deferred<ClinicSettingsResponse>();
+    state.patch.mockReturnValue(change.promise);
+    render(<AgentToggle setupStatus="complete" />);
+    const enable = await screen.findByRole('button', { name: 'Enable' });
     expect(state.fetch).toHaveBeenCalledWith(FIRST, expect.any(AbortSignal));
-    expect(screen.getByRole('link', { name: 'Enable in settings' })).toHaveAttribute(
-      'href',
-      '/settings#agent-settings',
+    act(() => {
+      fireEvent.click(enable);
+      fireEvent.click(enable);
+    });
+    expect(state.patch).toHaveBeenCalledOnce();
+    expect(state.patch).toHaveBeenCalledWith(FIRST, { agent_enabled: true });
+    expect(enable).toBeDisabled();
+    expect(screen.getByText('Enabling…')).toBeInTheDocument();
+    await act(async () => change.resolve(settings(true)));
+    expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeChecked();
+  });
+
+  it('keeps enable disabled until the four-step clinic setup is complete', async () => {
+    const view = render(<AgentToggle setupStatus="incomplete" />);
+    const enable = await screen.findByRole('button', { name: 'Enable' });
+    expect(enable).toBeDisabled();
+    expect(enable).toHaveAccessibleDescription(
+      'Complete the setup steps below to enable the voice agent.',
     );
+    fireEvent.click(enable);
     expect(state.patch).not.toHaveBeenCalled();
+
+    view.rerender(<AgentToggle setupStatus="complete" />);
+    expect(enable).toBeEnabled();
+    expect(
+      screen.queryByText('Complete the setup steps below to enable the voice agent.'),
+    ).not.toBeInTheDocument();
   });
 
   it('shows an unknown loading status instead of a false Inactive state', async () => {
     const read = deferred<ClinicSettingsResponse>();
     state.fetch.mockReturnValue(read.promise);
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     expect(screen.getByText('Loading…')).toBeInTheDocument();
     expect(screen.queryByText('Inactive')).not.toBeInTheDocument();
     expect(screen.getByRole('switch')).toBeDisabled();
@@ -107,7 +131,7 @@ describe('AgentToggle', () => {
     state.fetch.mockResolvedValue(settings(true));
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Active');
     const toggle = screen.getByRole('switch');
     act(() => {
@@ -121,7 +145,7 @@ describe('AgentToggle', () => {
     expect(screen.getByText('Pausing…')).toBeInTheDocument();
     await act(async () => change.resolve(settings(false)));
     expect(screen.getByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Enable in settings' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeEnabled();
   });
 
   it('requests a number from the Home card and waits for acknowledgement', async () => {
@@ -133,7 +157,7 @@ describe('AgentToggle', () => {
     state.fetch.mockResolvedValue(unassigned);
     const request = deferred<ClinicSettingsResponse>();
     state.requestNumber.mockReturnValue(request.promise);
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
 
     const button = await screen.findByRole('button', { name: 'Request agent number' });
     act(() => {
@@ -155,13 +179,16 @@ describe('AgentToggle', () => {
       'href',
       '/settings#agent-settings',
     );
+    state.fetch.mockResolvedValue(settings(false));
+    fireEvent.focus(window);
+    expect(await screen.findByRole('button', { name: 'Enable' })).toBeEnabled();
   });
 
   it('keeps the pending action label when the settings event arrives before the request resolves', async () => {
     state.fetch.mockResolvedValue(settings(true));
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
     act(() => listeners.forEach((listener) => listener(FIRST, settings(false))));
@@ -174,7 +201,7 @@ describe('AgentToggle', () => {
     const failure = new Error('Could not pause the agent.');
     state.fetch.mockResolvedValue(settings(true));
     state.patch.mockRejectedValue(failure);
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
     expect(await screen.findByRole('alert')).toHaveTextContent(failure.message);
@@ -186,7 +213,7 @@ describe('AgentToggle', () => {
 
   it('allows retrying a failed status read without making a mutation', async () => {
     state.fetch.mockRejectedValueOnce(new Error('Status temporarily unavailable.'));
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not load voice agent status.',
     );
@@ -202,7 +229,7 @@ describe('AgentToggle', () => {
 
   it('does not render or load the control for a doctor', () => {
     state.role = 'doctor';
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     expect(state.fetch).not.toHaveBeenCalled();
     expect(state.subscribe).not.toHaveBeenCalled();
@@ -210,7 +237,7 @@ describe('AgentToggle', () => {
 
   it('requires a selected clinic before allowing activation', () => {
     state.clinicId = null;
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     expect(screen.getByText('Select a clinic')).toBeInTheDocument();
     expect(screen.getByRole('switch')).toBeDisabled();
     expect(state.fetch).not.toHaveBeenCalled();
@@ -219,7 +246,7 @@ describe('AgentToggle', () => {
   it('uses external acknowledged settings and ignores an older status read', async () => {
     const read = deferred<ClinicSettingsResponse>();
     state.fetch.mockReturnValue(read.promise);
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     act(() => listeners.forEach((listener) => listener(FIRST, settings(true))));
     expect(screen.getByText('Active')).toBeInTheDocument();
     await act(async () => read.resolve(settings(false)));
@@ -228,7 +255,7 @@ describe('AgentToggle', () => {
   });
 
   it('ignores updates for a different clinic', async () => {
-    render(<AgentToggle />);
+    render(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Inactive');
     act(() => listeners.forEach((listener) => listener(SECOND, settings(true, SECOND))));
     expect(screen.getByText('Inactive')).toBeInTheDocument();
@@ -239,25 +266,25 @@ describe('AgentToggle', () => {
     state.fetch.mockImplementation((id) =>
       id === FIRST ? oldRead.promise : Promise.resolve(settings(false, SECOND)),
     );
-    const view = render(<AgentToggle />);
+    const view = render(<AgentToggle setupStatus="complete" />);
     state.clinicId = SECOND;
-    view.rerender(<AgentToggle />);
+    view.rerender(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Inactive');
     await act(async () => oldRead.resolve(settings(true)));
     expect(screen.getByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Enable in settings' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeEnabled();
   });
 
   it('ignores a previous clinic mutation response and allows the next clinic to be controlled', async () => {
     state.fetch.mockResolvedValue(settings(true));
     const oldChange = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(oldChange.promise);
-    const view = render(<AgentToggle />);
+    const view = render(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
     state.clinicId = SECOND;
     state.fetch.mockResolvedValue(settings(true, SECOND));
-    view.rerender(<AgentToggle />);
+    view.rerender(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Active');
     await act(async () => oldChange.resolve(settings(false)));
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
@@ -269,7 +296,7 @@ describe('AgentToggle', () => {
     state.fetch.mockResolvedValue(settings(true));
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
-    const view = render(<AgentToggle />);
+    const view = render(<AgentToggle setupStatus="complete" />);
     await screen.findByText('Active');
     fireEvent.click(screen.getByRole('switch'));
     view.unmount();

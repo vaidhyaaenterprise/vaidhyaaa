@@ -1,4 +1,4 @@
-import { eq, desc, and, isNull, inArray, or, sql, getTableColumns } from 'drizzle-orm';
+import { eq, desc, and, isNull, isNotNull, inArray, or, sql, getTableColumns } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -220,6 +220,18 @@ export class ClinicsRepository {
       .limit(1);
   }
 
+  confirmBookingRules(clinicId: string) {
+    const now = new Date();
+    return this.db
+      .insert(clinicOnboardingChecklist)
+      .values({ clinicId, bookingRulesConfirmedAt: now })
+      .onConflictDoUpdate({
+        target: clinicOnboardingChecklist.clinicId,
+        set: { bookingRulesConfirmedAt: now, updatedAt: now },
+        setWhere: isNull(clinicOnboardingChecklist.bookingRulesConfirmedAt),
+      });
+  }
+
   async completeClinicSetupGuide(clinicId: string) {
     const completion = {
       clinicHoursDone: true,
@@ -241,16 +253,15 @@ export class ClinicsRepository {
     const [updated] = await this.db
       .update(clinicOnboardingChecklist)
       .set(completion)
-      .where(and(eq(clinicOnboardingChecklist.clinicId, clinicId), incomplete))
+      .where(
+        and(
+          eq(clinicOnboardingChecklist.clinicId, clinicId),
+          isNotNull(clinicOnboardingChecklist.bookingRulesConfirmedAt),
+          incomplete,
+        ),
+      )
       .returning();
     if (updated) return { checklist: updated, completedNow: true };
-
-    const [inserted] = await this.db
-      .insert(clinicOnboardingChecklist)
-      .values({ clinicId, ...completion })
-      .onConflictDoNothing({ target: clinicOnboardingChecklist.clinicId })
-      .returning();
-    if (inserted) return { checklist: inserted, completedNow: true };
 
     const [checklist] = await this.findOnboardingChecklist(clinicId);
     return { checklist, completedNow: false };
@@ -605,7 +616,11 @@ export class PlatformRepository {
   }
 
   updateClinic(clinicId: string, values: Partial<typeof clinics.$inferInsert>) {
-    return this.db.update(clinics).set(values).where(eq(clinics.id, clinicId)).returning();
+    return this.db
+      .update(clinics)
+      .set(values)
+      .where(and(eq(clinics.id, clinicId), isNull(clinics.deletedAt)))
+      .returning();
   }
 }
 

@@ -7,6 +7,7 @@ import { NotificationModule } from '../notification/notification.module';
 import { SarvamDeploymentProvider } from '../../common/adapters/sarvam-deployment.provider';
 
 import { ClinicClinicalController } from './clinic-clinical.controller';
+import { ClinicAccountController } from './clinic-account.controller';
 import { ClinicClinicalService } from './clinic-clinical.service';
 import {
   ClinicSubscriptionController,
@@ -29,6 +30,7 @@ import { ClinicAgentNumberService } from './clinic-agent-number.service';
 @Module({
   imports: [DatabaseModule, SlotsModule, NotificationModule],
   controllers: [
+    ClinicAccountController,
     ClinicProfileController,
     ClinicSetupGuideController,
     ClinicSettingsController,

@@ -51,11 +51,13 @@ function mapSettingsResponse(
     allowPatientAutoCancel: boolean;
   },
   agentNumber: AgentNumberStatus,
+  bookingRulesConfirmed: boolean,
 ) {
   return {
     clinic_id: settings.clinicId,
     agent_enabled: settings.agentEnabled,
     ...agentNumber,
+    booking_rules_confirmed: bookingRulesConfirmed,
     answering_mode: settings.answeringMode,
     fallback_phone: settings.fallbackPhone,
     overflow_after_rings: settings.overflowAfterRings,
@@ -174,11 +176,19 @@ export class ClinicSettingsController {
     @Inject(ClinicAgentNumberService) private readonly agentNumbers: ClinicAgentNumberService,
   ) {}
 
+  private async settingsResponse(settings: Awaited<ReturnType<ClinicSettingsService['getSettings']>>) {
+    const [agentNumber, guide] = await Promise.all([
+      this.agentNumbers.status(settings),
+      this.settingsService.getSetupGuide(settings.clinicId),
+    ]);
+    return { settings: mapSettingsResponse(settings, agentNumber, guide.bookingRulesConfirmed) };
+  }
+
   @Get()
   @ClinicAdmin()
   async getSettings(@Param('clinicId') clinicId: string) {
     const settings = await this.settingsService.getSettings(clinicId);
-    return { settings: mapSettingsResponse(settings, await this.agentNumbers.status(settings)) };
+    return this.settingsResponse(settings);
   }
 
   @Post('agent-number-request')
@@ -186,7 +196,7 @@ export class ClinicSettingsController {
   @HttpCode(200)
   async requestAgentNumber(@Param('clinicId') clinicId: string, @Req() request: FastifyRequest) {
     const settings = await this.agentNumbers.request(clinicId, getAuthContext(request).userId);
-    return { settings: mapSettingsResponse(settings, await this.agentNumbers.status(settings)) };
+    return this.settingsResponse(settings);
   }
 
   @Patch()
@@ -205,7 +215,7 @@ export class ClinicSettingsController {
 
     const auth = getAuthContext(request);
     const settings = await this.settingsService.patchSettings(clinicId, parsed.data, auth.userId);
-    return { settings: mapSettingsResponse(settings, await this.agentNumbers.status(settings)) };
+    return this.settingsResponse(settings);
   }
 }
 
@@ -220,7 +230,12 @@ export class ClinicSetupGuideController {
   @ClinicAdmin()
   async getSetupGuide(@Param('clinicId') clinicId: string) {
     const result = await this.settingsService.getSetupGuide(clinicId);
-    return { setup_guide: { completed_once: result.completedOnce } };
+    return {
+      setup_guide: {
+        completed_once: result.completedOnce,
+        booking_rules_confirmed: result.bookingRulesConfirmed,
+      },
+    };
   }
 
   @Post()
@@ -232,7 +247,12 @@ export class ClinicSetupGuideController {
   ) {
     const auth = getAuthContext(request);
     const result = await this.settingsService.completeSetupGuide(clinicId, auth.userId);
-    return { setup_guide: { completed_once: result.completedOnce } };
+    return {
+      setup_guide: {
+        completed_once: result.completedOnce,
+        booking_rules_confirmed: result.bookingRulesConfirmed,
+      },
+    };
   }
 }
 
