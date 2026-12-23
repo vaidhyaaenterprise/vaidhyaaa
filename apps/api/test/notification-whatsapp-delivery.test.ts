@@ -87,6 +87,7 @@ function appointment(overrides: Record<string, unknown> = {}) {
     appointmentStart: '2026-11-27 13:30:00',
     appointmentEnd: '2026-11-27 14:00:00',
     appointmentStartUtc: new Date('2026-11-27T08:00:00Z'),
+    appointmentCreatedAt: new Date('2026-11-25T08:00:00Z'),
     patientId: 'patient-1',
     patientName: 'Current Patient',
     patientPhone: '9876543210',
@@ -314,7 +315,7 @@ describe('WhatsApp send policy', () => {
     );
   });
 });
-describe('three-hour reminder window', () => {
+describe('appointment reminder windows', () => {
   it('requires a confirmed appointment and the current patient identity', async () => {
     const reminder = {
       eventType: 'appointment.reminder',
@@ -349,17 +350,29 @@ describe('three-hour reminder window', () => {
     { lead: 3, minutes: 0, sends: false },
     { lead: 3, minutes: -1, sends: false },
     { lead: 1, minutes: 58, sends: false },
+    { lead: 24, minutes: 1441, sends: false },
+    { lead: 24, minutes: 1440, sends: true },
+    { lead: 24, minutes: 1425, sends: true },
+    { lead: 24, minutes: 1410, sends: true },
+    { lead: 24, minutes: 1409, sends: false },
+    { lead: 24, minutes: 1425, bookedMinutesAhead: 1441, sends: true },
+    { lead: 24, minutes: 1425, bookedMinutesAhead: 1440, sends: false },
+    { lead: 24, minutes: 1425, bookedMinutesAhead: 1439, sends: false },
     { lead: 24, minutes: 170, sends: false },
   ])(
     'checks $lead hour reminder at $minutes minutes remaining',
-    async ({ lead, minutes, sends }) => {
+    async ({ lead, minutes, bookedMinutesAhead = 2880, sends }) => {
       current = makeEvent({
         eventType: 'appointment.reminder',
         templateKey: 'whatsapp.reminder.patient',
         payloadJson: { ...payload(), reminder_hours: lead },
       });
+      const start = NOW.getTime() + minutes * 60_000;
       whatsapp.findAppointment.mockResolvedValue(
-        appointment({ appointmentStartUtc: new Date(NOW.getTime() + minutes * 60_000) }),
+        appointment({
+          appointmentStartUtc: new Date(start),
+          appointmentCreatedAt: new Date(start - bookedMinutesAhead * 60_000),
+        }),
       );
       await service.deliverNotificationEvent(CLINIC, EVENT);
       await service.deliverNotificationEvent(CLINIC, EVENT);

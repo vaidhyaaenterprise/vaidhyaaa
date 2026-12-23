@@ -20,6 +20,7 @@ const appointment = {
   appointmentEnd: '2026-11-27 11:30:00',
   appointmentStartUtc: new Date('2026-11-27T05:30:00Z'),
   appointmentUpdatedAt: new Date('2026-11-25T05:00:00Z'),
+  appointmentCreatedAt: new Date('2026-11-25T05:00:00Z'),
   scheduleVersion: 'event-created-1',
   status: 'confirmed',
   doctorId: 'doctor-1',
@@ -183,6 +184,54 @@ describe('scheduled WhatsApp notifications', () => {
     await expect(run).resolves.toMatchObject({
       remindersQueued: 1,
       outbox: { queued: 0, failed: 0 },
+    });
+  });
+
+  it('queues the day-before reminder only when booked more than 24 hours ahead', async () => {
+    const h = setup();
+    const dayBefore = {
+      ...appointment,
+      appointmentStart: '2026-11-28 08:00:00',
+      appointmentEnd: '2026-11-28 08:30:00',
+      appointmentStartUtc: new Date('2026-11-28T02:30:00Z'),
+      appointmentCreatedAt: new Date(now.getTime() - 1),
+    };
+    h.repository.listReminderCandidates.mockResolvedValue([
+      dayBefore,
+      {
+        ...dayBefore,
+        appointmentId: 'booked-exactly-24-hours-ahead',
+        appointmentCreatedAt: new Date('2026-11-27T02:20:00Z'),
+        appointmentStartUtc: new Date('2026-11-28T02:20:00Z'),
+      },
+      {
+        ...dayBefore,
+        appointmentId: 'booked-within-24-hours',
+        appointmentCreatedAt: new Date('2026-11-27T02:25:00Z'),
+        appointmentStartUtc: new Date('2026-11-28T02:20:00Z'),
+      },
+    ]);
+
+    await expect(h.service.run(now)).resolves.toMatchObject({ remindersQueued: 1 });
+    const dayBeforeEvent = h.outbox.enqueue.mock.calls[0]![0];
+    expect(dayBeforeEvent.deduplicationKey).toBe(
+      'appointment.reminder:appointment-1:event-created-1:24',
+    );
+    expect(dayBeforeEvent.payload.reminder_hours).toBe(24);
+
+    h.repository.listReminderCandidates.mockResolvedValue([dayBefore]);
+    h.outbox.enqueue.mockResolvedValueOnce({ id: 'saved-day-before-reminder', status: 'sent' });
+    await expect(h.service.run(new Date('2026-11-27T02:45:00Z'))).resolves.toMatchObject({
+      remindersQueued: 0,
+    });
+    expect(h.outbox.enqueue.mock.calls[1]![0].deduplicationKey).toBe(dayBeforeEvent.deduplicationKey);
+
+    await expect(h.service.run(new Date('2026-11-27T23:30:00Z'))).resolves.toMatchObject({
+      remindersQueued: 1,
+    });
+    expect(h.outbox.enqueue.mock.calls[2]![0]).toMatchObject({
+      deduplicationKey: 'appointment.reminder:appointment-1:event-created-1:3',
+      payload: { reminder_hours: 3 },
     });
   });
 
@@ -368,6 +417,7 @@ describe('scheduled WhatsApp notifications', () => {
     await expect(controller.run('Bearer scheduler-test-secret')).resolves.toEqual({
       remindersQueued: 1,
       reminderLeadHours: 3,
+      dayBeforeReminderLeadHours: 24,
     });
     vi.stubEnv('CRON_SECRET', '');
     expect(() => controller.run('Bearer ')).toThrow('A valid cron secret is required');

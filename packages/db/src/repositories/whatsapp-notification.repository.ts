@@ -1,6 +1,12 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { APPOINTMENT_REMINDER_HOURS, APPOINTMENT_REMINDER_WINDOW_MS } from '@vaidya/shared';
+import {
+  APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
+  APPOINTMENT_DAY_BEFORE_REMINDER_MIN_LEAD_MS,
+  APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS,
+  APPOINTMENT_REMINDER_HOURS,
+  APPOINTMENT_REMINDER_WINDOW_MS,
+} from '@vaidya/shared';
 
 import type { Database } from '../client';
 import {
@@ -190,8 +196,25 @@ export class WhatsAppNotificationRepository {
   }
 
   listReminderCandidates(now: Date) {
-    const latestStart = new Date(now.getTime() + APPOINTMENT_REMINDER_WINDOW_MS);
+    const upcoming = gt(startUtc, sql`${now.toISOString()}::timestamptz`);
+    const reminderWindowEnd = new Date(now.getTime() + APPOINTMENT_REMINDER_WINDOW_MS);
+    const dayBeforeWindowStart = new Date(
+      now.getTime() + APPOINTMENT_DAY_BEFORE_REMINDER_MIN_LEAD_MS,
+    );
+    const dayBeforeWindowEnd = new Date(now.getTime() + APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS);
+    const startsWithinThreeHours = lte(
+      startUtc,
+      sql`${reminderWindowEnd.toISOString()}::timestamptz`,
+    );
+    const dayBeforeReminderDue = and(
+      gte(startUtc, sql`${dayBeforeWindowStart.toISOString()}::timestamptz`),
+      lte(startUtc, sql`${dayBeforeWindowEnd.toISOString()}::timestamptz`),
+      sql`${startUtc} > ${appointmentRequests.createdAt} + make_interval(hours => ${APPOINTMENT_DAY_BEFORE_REMINDER_HOURS}::int)`,
+    );
     const keyPrefix = sql`concat('appointment.reminder:', ${appointmentRequests.id}, ':', ${appointmentScheduleVersion}, ':')`;
+    const reminderHours = sql`CASE WHEN ${startsWithinThreeHours}
+      THEN ${String(APPOINTMENT_REMINDER_HOURS)}::text
+      ELSE ${String(APPOINTMENT_DAY_BEFORE_REMINDER_HOURS)}::text END`;
     const existingReminder = this.db
       .select({ id: notificationEvents.id })
       .from(notificationEvents)
@@ -199,17 +222,12 @@ export class WhatsAppNotificationRepository {
         and(
           eq(notificationEvents.clinicId, appointmentRequests.clinicId),
           or(
-            eq(
-              notificationEvents.deduplicationKey,
-              sql`${keyPrefix} || ${String(APPOINTMENT_REMINDER_HOURS)}::text`,
-            ),
-            // Keep already delivered or in-flight reminders from the previous schedule.
+            eq(notificationEvents.deduplicationKey, sql`${keyPrefix} || (${reminderHours})`),
+            // A legacy one-hour reminder covers the same appointment-day reminder.
             and(
+              startsWithinThreeHours,
               inArray(notificationEvents.status, ['sent', 'processing', 'uncertain']),
-              inArray(sql`${notificationEvents.deduplicationKey}`, [
-                sql`${keyPrefix} || '1'`,
-                sql`${keyPrefix} || '24'`,
-              ]),
+              eq(notificationEvents.deduplicationKey, sql`${keyPrefix} || '1'`),
             ),
           ),
         ),
@@ -223,8 +241,8 @@ export class WhatsAppNotificationRepository {
           eq(doctors.active, true),
           eq(clinicServices.active, true),
           eq(appointmentRequests.status, 'confirmed'),
-          gt(startUtc, sql`${now.toISOString()}::timestamptz`),
-          lte(startUtc, sql`${latestStart.toISOString()}::timestamptz`),
+          upcoming,
+          or(startsWithinThreeHours, dayBeforeReminderDue),
           notExists(existingReminder),
         ),
       )

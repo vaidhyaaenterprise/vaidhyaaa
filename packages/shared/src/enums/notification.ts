@@ -13,6 +13,33 @@ export const NOTIFICATION_CHANNELS = ['whatsapp', 'sms', 'email', 'dashboard'] a
 
 export const APPOINTMENT_REMINDER_HOURS = 3;
 export const APPOINTMENT_REMINDER_WINDOW_MS = APPOINTMENT_REMINDER_HOURS * 60 * 60 * 1000;
+export const APPOINTMENT_DAY_BEFORE_REMINDER_HOURS = 24;
+export const APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS =
+  APPOINTMENT_DAY_BEFORE_REMINDER_HOURS * 60 * 60 * 1000;
+// Give the 15-minute scheduler time to recover a missed check near the 24-hour mark.
+export const APPOINTMENT_DAY_BEFORE_REMINDER_MIN_LEAD_MS =
+  APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS - 30 * 60 * 1000;
+
+export function getDueAppointmentReminderHours(
+  appointmentStartUtc: Date,
+  appointmentCreatedAt: Date,
+  now: Date,
+) {
+  const start = appointmentStartUtc.getTime();
+  const remaining = start - now.getTime();
+  if (remaining > 0 && remaining <= APPOINTMENT_REMINDER_WINDOW_MS) {
+    return APPOINTMENT_REMINDER_HOURS;
+  }
+  if (
+    remaining >= APPOINTMENT_DAY_BEFORE_REMINDER_MIN_LEAD_MS &&
+    remaining <= APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS &&
+    start - appointmentCreatedAt.getTime() > APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS
+  ) {
+    return APPOINTMENT_DAY_BEFORE_REMINDER_HOURS;
+  }
+  return undefined;
+}
+
 export const CLINIC_ACCOUNT_DELETED_EVENT = 'clinic.account.deleted';
 export const PLATFORM_OPERATIONS_EMAIL = 'vaidhyaaenterprise@gmail.com';
 

@@ -24,7 +24,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('WhatsApp scheduling queries', () => {
   const repository = new WhatsAppNotificationRepository(connection.db);
 
-  it('selects confirmed appointments within the next three hours without an existing reminder', () => {
+  it('selects confirmed appointments due for either reminder in the clinic timezone', () => {
     const now = new Date('2026-11-27T02:30:00Z');
     const query = repository.listReminderCandidates(now).toSQL();
     expect(query.sql).toContain('AT TIME ZONE "clinics"."timezone"');
@@ -36,10 +36,17 @@ describe('WhatsApp scheduling queries', () => {
     expect(query.params).not.toContain('pending_confirmation');
     expect(query.params).toContain(now.toISOString());
     expect(query.params).toContain('2026-11-27T05:30:00.000Z');
+    expect(query.params).toContain('2026-11-28T02:00:00.000Z');
+    expect(query.params).toContain('2026-11-28T02:30:00.000Z');
     expect(query.params.some((value) => value instanceof Date)).toBe(false);
     expect(query.sql).toContain('not exists (select "id" from "notification_events"');
     expect(query.sql).toContain('"notification_events"."deduplication_key"');
-    expect(query.params).toEqual(expect.arrayContaining(['3', 'sent', 'processing', 'uncertain']));
+    expect(query.params).toEqual(
+      expect.arrayContaining(['3', '24', 24, 'sent', 'processing', 'uncertain']),
+    );
+    expect(query.sql).toContain("|| '1'");
+    expect(query.sql).not.toContain("|| '24'");
+    expect(query.sql).toContain('> "appointment_requests"."created_at" + make_interval(hours =>');
     expect(query.sql).toContain('"patients"."clinic_id" = "appointment_requests"."clinic_id"');
     expect(query.sql).toContain(
       "cu.role = 'doctor' AND cu.active = true AND cu.deleted_at IS NULL",
@@ -175,7 +182,10 @@ describe('atomic notification deduplication', () => {
     const onConflictDoNothing = vi.fn().mockReturnValue({ returning });
     const valueCall = vi.fn().mockReturnValue({ onConflictDoNothing });
     const insert = vi.fn().mockReturnValue({ values: valueCall });
-    const repository = new NotificationRepository({ insert } as unknown as Database);
+    const repository = new NotificationRepository({
+      execute: vi.fn().mockResolvedValue([{ allowed: true }]),
+      insert,
+    } as unknown as Database);
     const existing = [{ id: 'existing' }] as never;
     const lookup = vi.spyOn(repository, 'findByDeduplicationKey').mockResolvedValue(existing);
     expect(await repository.insertWithDedup(values)).toEqual(existing);
@@ -192,6 +202,7 @@ describe('atomic notification deduplication', () => {
       .fn()
       .mockReturnValue({ returning: vi.fn().mockResolvedValue(inserted) });
     const repository = new NotificationRepository({
+      execute: vi.fn().mockResolvedValue([{ allowed: true }]),
       insert: () => ({ values: () => ({ onConflictDoNothing }) }),
     } as unknown as Database);
     const lookup = vi.spyOn(repository, 'findByDeduplicationKey');

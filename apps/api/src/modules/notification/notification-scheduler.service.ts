@@ -7,7 +7,7 @@ import {
 } from '@vaidya/db';
 import type { ApiEnv } from '@vaidya/config';
 import { flushAllLogs } from '@vaidya/logging';
-import { APPOINTMENT_REMINDER_HOURS, APPOINTMENT_REMINDER_WINDOW_MS } from '@vaidya/shared';
+import { getDueAppointmentReminderHours } from '@vaidya/shared';
 import { API_ENV } from '../../config/api-config.module';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
@@ -124,8 +124,12 @@ export class NotificationSchedulerService implements OnModuleDestroy {
     let failed = false;
     for (const appointment of appointments) {
       if (appointment.status !== 'confirmed' || !appointment.patientPhone?.trim()) continue;
-      const remaining = new Date(appointment.appointmentStartUtc).getTime() - now.getTime();
-      if (!(remaining > 0 && remaining <= APPOINTMENT_REMINDER_WINDOW_MS)) continue;
+      const reminderHours = getDueAppointmentReminderHours(
+        appointment.appointmentStartUtc,
+        appointment.appointmentCreatedAt,
+        now,
+      );
+      if (reminderHours === undefined) continue;
       const version = appointment.scheduleVersion;
       const event = await this.outbox
         .enqueue(
@@ -150,9 +154,9 @@ export class NotificationSchedulerService implements OnModuleDestroy {
               service_name: appointment.serviceName,
               patient_name: appointment.patientName,
               recipient_patient_id: appointment.patientId,
-              reminder_hours: APPOINTMENT_REMINDER_HOURS,
+              reminder_hours: reminderHours,
             },
-            deduplicationKey: `appointment.reminder:${appointment.appointmentId}:${version}:${APPOINTMENT_REMINDER_HOURS}`,
+            deduplicationKey: `appointment.reminder:${appointment.appointmentId}:${version}:${reminderHours}`,
           },
           { deferQueue: true },
         )

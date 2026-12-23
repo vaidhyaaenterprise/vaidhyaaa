@@ -10,10 +10,9 @@ import {
 } from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
-  APPOINTMENT_REMINDER_HOURS,
-  APPOINTMENT_REMINDER_WINDOW_MS,
   AppError,
   CLINIC_ACCOUNT_DELETED_EVENT,
+  getDueAppointmentReminderHours,
   type MessagingProvider,
   type NotificationChannel,
 } from '@vaidya/shared';
@@ -599,11 +598,15 @@ export class NotificationDeliveryService {
         return null;
     }
     if (reminder) {
-      const remaining = new Date(current.appointmentStartUtc).getTime() - Date.now();
+      const reminderHours = getDueAppointmentReminderHours(
+        current.appointmentStartUtc,
+        current.appointmentCreatedAt,
+        new Date(),
+      );
       if (
         current.status !== 'confirmed' ||
-        payload.reminder_hours !== APPOINTMENT_REMINDER_HOURS ||
-        !(remaining > 0 && remaining <= APPOINTMENT_REMINDER_WINDOW_MS)
+        reminderHours === undefined ||
+        payload.reminder_hours !== reminderHours
       )
         return null;
     }

@@ -1,6 +1,10 @@
 import { Controller, Get, Headers, Inject } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
-import { APPOINTMENT_REMINDER_HOURS, AppError } from '@vaidya/shared';
+import {
+  APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
+  APPOINTMENT_REMINDER_HOURS,
+  AppError,
+} from '@vaidya/shared';
 
 import { Public } from '../../common/decorators/public.decorator';
 import { NotificationSchedulerService } from './notification-scheduler.service';
@@ -26,6 +30,7 @@ export class NotificationSchedulerController {
     return this.scheduler.run().then((result) => ({
       ...result,
       reminderLeadHours: APPOINTMENT_REMINDER_HOURS,
+      dayBeforeReminderLeadHours: APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
     }));
   }
 }

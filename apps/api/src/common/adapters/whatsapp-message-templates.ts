@@ -1,4 +1,8 @@
-import { APPOINTMENT_REMINDER_HOURS, AppError } from '@vaidya/shared';
+import {
+  APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
+  APPOINTMENT_REMINDER_HOURS,
+  AppError,
+} from '@vaidya/shared';
 
 export const WHATSAPP_TEMPLATE_KEYS = [
   'whatsapp.otp',
@@ -168,7 +172,9 @@ export function renderWhatsAppMessage(
       .filter(Boolean)
       .join('\n');
   if (templateKey === 'whatsapp.reminder.patient') {
-    if (count(payload, 'reminder_hours') !== APPOINTMENT_REMINDER_HOURS) invalid();
+    const hours = count(payload, 'reminder_hours');
+    if (hours !== APPOINTMENT_REMINDER_HOURS && hours !== APPOINTMENT_DAY_BEFORE_REMINDER_HOURS)
+      invalid();
     return message(`this is a reminder that ${subject} is scheduled for ${whenAt}.`);
   }
   if (templateKey.startsWith('whatsapp.reschedule.')) {
