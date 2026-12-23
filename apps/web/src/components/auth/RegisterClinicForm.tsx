@@ -280,7 +280,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
           id="reg-clinic-name"
           value={form.clinic_name}
           onChange={update('clinic_name')}
-          placeholder="e.g. Sri Murugan Health Centre"
+          placeholder="e.g. Sri Murugan Clinic"
           className={inputClasses}
           aria-invalid={Boolean(clinicNameError)}
           aria-describedby={clinicNameError ? 'reg-clinic-name-error' : undefined}
@@ -432,7 +432,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
           </div>
           <div>
             <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-admin-phone">
-              WhatsApp Number
+              Mobile Number
             </label>
             <DigitsInput
               id="reg-admin-phone"

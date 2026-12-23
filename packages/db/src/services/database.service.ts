@@ -1,7 +1,7 @@
 import { and, eq, gt, inArray, isNotNull, isNull, sql as drizzleSql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
-import { AppError, type ApiErrorCode } from '@vaidya/shared';
+import { AppError, CLINIC_ACCOUNT_DELETED_EVENT, type ApiErrorCode } from '@vaidya/shared';
 import { getLogger } from '@vaidya/logging';
 
 import type { Database } from '../client';
@@ -118,7 +118,7 @@ export class DatabaseService {
         updatedAt: now,
       })
       .where(and(eq(clinics.id, clinicId), isNull(clinics.deletedAt)))
-      .returning({ id: clinics.id });
+      .returning({ id: clinics.id, name: clinics.name, uniqueNumber: clinics.uniqueNumber });
     if (!clinic) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
 
     await tx
@@ -166,12 +166,14 @@ export class DatabaseService {
       clinicId,
       actorUserId,
       actorType: 'clinic_admin',
-      eventType: 'clinic.account.deleted',
+      eventType: CLINIC_ACCOUNT_DELETED_EVENT,
       entityType: 'clinic',
       entityId: clinicId,
       newValuesJson: { deleted_at: now.toISOString(), active: false },
       source: 'clinic_settings',
     });
+
+    return { ...clinic, deletedAt: now };
   }
 
   async claimApiRequest(requestKey: string): Promise<boolean> {

@@ -11,6 +11,7 @@ import {
   type SarvamDeploymentRow,
 } from '@vaidya/db';
 import { ClinicAgentDeploymentService } from '../src/modules/clinic-setup/clinic-agent-deployment.service';
+import type { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
 import {
   SarvamDeploymentError,
   type SarvamDeploymentProvider,
@@ -321,6 +322,7 @@ function harness(enabled = false, initialDeployment?: SarvamDeploymentRow) {
     { db: base } as DatabaseConnection,
     dbService as unknown as DatabaseService,
     provider as unknown as SarvamDeploymentProvider,
+    {} as NotificationOutboxService,
   );
   return { service, state, provider, calls, events, withTransaction };
 }

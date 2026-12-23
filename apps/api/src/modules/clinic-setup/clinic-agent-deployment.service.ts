@@ -8,15 +8,18 @@ import {
   eq,
   type Database,
   type DatabaseConnection,
+  type NotificationEventRow,
   type Repositories,
   type SarvamDeploymentOperation,
 } from '@vaidya/db';
-import { AppError } from '@vaidya/shared';
+import { AppError, CLINIC_ACCOUNT_DELETED_EVENT, PLATFORM_OPERATIONS_EMAIL } from '@vaidya/shared';
 import {
   SarvamDeploymentError,
   SarvamDeploymentProvider,
 } from '../../common/adapters/sarvam-deployment.provider';
+import { scheduleBackgroundWork } from '../../common/jobs/background-work';
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { NotificationOutboxService } from '../notification/notification-outbox.service';
 
 type Settings = typeof clinicSettings.$inferSelect;
 type SettingsPatch = Partial<typeof clinicSettings.$inferInsert>;
@@ -58,6 +61,7 @@ export class ClinicAgentDeploymentService {
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(SarvamDeploymentProvider) private readonly provider: SarvamDeploymentProvider,
+    @Inject(NotificationOutboxService) private readonly outbox: NotificationOutboxService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -150,9 +154,31 @@ export class ClinicAgentDeploymentService {
   }
 
   async deleteClinicAccount(clinicId: string, actorUserId: string): Promise<void> {
-    await this.apply(clinicId, false, { answeringMode: 'off' }, actorUserId, (tx) =>
-      this.dbService.softDeleteClinicAccount(clinicId, actorUserId, tx),
-    );
+    const events: NotificationEventRow[] = [];
+    await this.apply(clinicId, false, { answeringMode: 'off' }, actorUserId, async (tx) => {
+      const clinic = await this.dbService.softDeleteClinicAccount(clinicId, actorUserId, tx);
+      const event = await this.outbox.enqueue(
+        {
+          clinicId,
+          eventType: CLINIC_ACCOUNT_DELETED_EVENT,
+          recipientType: 'platform_admin',
+          recipientEmail: PLATFORM_OPERATIONS_EMAIL,
+          channel: 'email',
+          templateKey: CLINIC_ACCOUNT_DELETED_EVENT,
+          payload: {
+            clinic_name: clinic.name,
+            clinic_number: String(clinic.uniqueNumber),
+            clinic_id: clinic.id,
+            deleted_at: clinic.deletedAt.toISOString(),
+          },
+          deduplicationKey: CLINIC_ACCOUNT_DELETED_EVENT,
+        },
+        { db: tx, deferQueue: true },
+      );
+      if (!event) throw new AppError('INTERNAL_ERROR', 'Could not record the clinic deletion notice.');
+      events.push(event);
+    });
+    scheduleBackgroundWork(() => this.outbox.dispatchCommitted(events));
   }
 
   private async prepare(

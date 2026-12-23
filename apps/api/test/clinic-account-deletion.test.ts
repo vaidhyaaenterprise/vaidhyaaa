@@ -13,6 +13,7 @@ import {
 import { hashPassword } from '../src/common/crypto/password';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { EmailService } from '../src/modules/email/email.service';
+import { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
 import { NotificationSchedulerService } from '../src/modules/notification/notification-scheduler.service';
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
 import { SlotReconciliationService } from '../src/modules/slots/slot-reconciliation.service';
@@ -116,6 +117,12 @@ describe('Clinic account deletion', () => {
   });
 
   it('keeps the clinic open on pause failure and archives it after pause succeeds', async () => {
+    const email = app.get(EmailService);
+    const queuedEmail = vi
+      .spyOn(email, 'sendNotificationEmail')
+      .mockRejectedValueOnce(new Error('Temporary email delivery failure'))
+      .mockResolvedValue({ messageId: 'test-email' });
+    const dispatch = vi.spyOn(app.get(NotificationOutboxService), 'dispatchCommitted');
     const sarvam = app.get(SarvamDeploymentProvider);
     vi.spyOn(sarvam, 'getScope').mockReturnValue({
       orgId: 'test-org',
@@ -137,6 +144,8 @@ describe('Clinic account deletion', () => {
     expect(failed.statusCode, failed.body).toBe(502);
     const [stillOpen] = await sql`SELECT active, deleted_at FROM clinics WHERE id = ${clinicId}`;
     expect(stillOpen).toEqual({ active: true, deleted_at: null });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(queuedEmail).not.toHaveBeenCalled();
 
     const password = 'Clinic-account-deletion-test';
     const { hash, salt } = hashPassword(password);
@@ -157,11 +166,12 @@ describe('Clinic account deletion', () => {
     expect((await app.inject({ method: 'GET', url: '/v1/me', headers })).statusCode).toBe(200);
 
     await waitForRequestWindow();
+    dispatch.mockResolvedValueOnce({ queued: 0, failed: 1 });
     const closed = await app.inject({ method: 'DELETE', url: accountPath, headers });
     expect(closed.statusCode, closed.body).toBe(200);
     expect(pause).toHaveBeenLastCalledWith('deletion-fixture', 'pause');
     const [archived] = await sql`
-      SELECT c.active, c.deleted_at, c.deleted_by_user_id, c.onboarding_status,
+      SELECT c.active, c.deleted_at, c.deleted_by_user_id, c.onboarding_status, c.unique_number,
         s.agent_enabled, s.answering_mode, d.state AS deployment_state
       FROM clinics c JOIN clinic_settings s ON s.clinic_id = c.id
       JOIN clinic_agent_deployments d ON d.clinic_id = c.id WHERE c.id = ${clinicId}
@@ -180,6 +190,24 @@ describe('Clinic account deletion', () => {
       SELECT entity_id FROM audit_logs WHERE clinic_id = ${clinicId} AND event_type = 'clinic.account.deleted'
     `,
     ).toHaveLength(1);
+    const [notice] = await sql`
+      SELECT id, status, recipient_email, payload_json
+      FROM notification_events
+      WHERE clinic_id = ${clinicId} AND event_type = 'clinic.account.deleted'
+    `;
+    const deletedAt = archived!.deleted_at.toISOString();
+    expect(notice).toMatchObject({
+      status: 'pending',
+      recipient_email: 'vaidhyaaenterprise@gmail.com',
+      payload_json: {
+        clinic_id: clinicId,
+        clinic_name: 'Sri Murugan Clinic',
+        clinic_number: String(archived!.unique_number),
+        deleted_at: deletedAt,
+      },
+    });
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledOnce());
+    expect(queuedEmail).not.toHaveBeenCalled();
 
     for (const token of [adminToken, doctorToken]) {
       const deniedRequest = await app.inject({
@@ -252,13 +280,9 @@ describe('Clinic account deletion', () => {
     const whatsapp = vi
       .spyOn(EvolutionMessagingProvider.prototype, 'sendWhatsApp')
       .mockResolvedValue({ providerMessageId: 'test-message' });
-    const email = app.get(EmailService);
     const resetEmail = vi
       .spyOn(email, 'sendPasswordResetCode')
       .mockResolvedValue({ messageId: 'test-reset' });
-    const queuedEmail = vi
-      .spyOn(email, 'sendNotificationEmail')
-      .mockResolvedValue({ messageId: 'test-email' });
     const forgotPassword = await app.inject({
       method: 'POST',
       url: '/v1/auth/forgot-password',
@@ -283,8 +307,21 @@ describe('Clinic account deletion', () => {
     await expect(app.get(NotificationSchedulerService).run()).resolves.toMatchObject({
       remindersQueued: 0,
     });
+    await vi.waitFor(async () => {
+      expect(await sql`
+        SELECT status, attempt_count FROM notification_events
+        WHERE clinic_id = ${clinicId} AND event_type = 'clinic.account.deleted'
+      `).toEqual([{ status: 'sent', attempt_count: 1 }]);
+    }, { timeout: 4_000 });
+    expect(queuedEmail).toHaveBeenCalledTimes(2);
+    expect(queuedEmail.mock.calls[0]).toEqual(queuedEmail.mock.calls[1]);
+    expect(queuedEmail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'vaidhyaaenterprise@gmail.com',
+      subject: 'Clinic account deleted',
+      text: expect.stringContaining(`Deleted at (UTC): ${deletedAt}`),
+      idempotencyKey: `notification:${clinicId}:${notice!.id}`,
+    }));
     expect(whatsapp).not.toHaveBeenCalled();
-    expect(queuedEmail).not.toHaveBeenCalled();
     expect(
       await sql`
       SELECT status FROM notification_events WHERE id IN (${notificationId}, ${emailId})

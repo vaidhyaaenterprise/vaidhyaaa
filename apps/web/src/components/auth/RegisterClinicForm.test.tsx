@@ -43,7 +43,7 @@ async function fillVerifiedRegistrationForm(phone = '9876543210') {
   fill('ZIP / Postal Code', '600001');
   fill('Full Name', 'Clinic Admin');
   fill('Email', 'admin@example.test');
-  fill('WhatsApp Number', phone);
+  fill('Mobile Number', phone);
   fill('Password', 'secret123');
   fill('Confirm Password', 'secret123');
 
@@ -58,7 +58,7 @@ async function fillVerifiedRegistrationForm(phone = '9876543210') {
 }
 
 describe('RegisterClinicForm phone number validation', () => {
-  it.each(['Hospital Phone Number', 'WhatsApp Number'])(
+  it.each(['Hospital Phone Number', 'Mobile Number'])(
     '%s accepts digits only and never allows more than ten digits',
     (label) => {
       render(<RegisterClinicForm onRegistered={vi.fn()} />);
@@ -92,7 +92,7 @@ describe('RegisterClinicForm phone number validation', () => {
     fill('Hospital Phone Number', '9876543210');
     expect(submit).toBeDisabled();
 
-    fill('WhatsApp Number', '9876543210');
+    fill('Mobile Number', '9876543210');
     expect(submit).toBeEnabled();
 
     fill('Hospital / Clinic Name', 'Vaidhyaa HoSpItAl');
@@ -121,7 +121,7 @@ describe('RegisterClinicForm phone number validation', () => {
     render(<RegisterClinicForm onRegistered={vi.fn()} />);
     await fillVerifiedRegistrationForm();
 
-    const number = screen.getByLabelText('WhatsApp Number');
+    const number = screen.getByLabelText('Mobile Number');
     const submit = screen.getByRole('button', { name: 'Register clinic' });
     fireEvent.click(submit);
 
@@ -130,7 +130,7 @@ describe('RegisterClinicForm phone number validation', () => {
     expect(number).toHaveAttribute('aria-invalid', 'true');
     expect(submit).toBeDisabled();
 
-    fill('WhatsApp Number', '9000000001');
+    fill('Mobile Number', '9000000001');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(submit).toBeEnabled();
     fireEvent.click(submit);

@@ -13,6 +13,8 @@ export const NOTIFICATION_CHANNELS = ['whatsapp', 'sms', 'email', 'dashboard'] a
 
 export const APPOINTMENT_REMINDER_HOURS = 3;
 export const APPOINTMENT_REMINDER_WINDOW_MS = APPOINTMENT_REMINDER_HOURS * 60 * 60 * 1000;
+export const CLINIC_ACCOUNT_DELETED_EVENT = 'clinic.account.deleted';
+export const PLATFORM_OPERATIONS_EMAIL = 'vaidhyaaenterprise@gmail.com';
 
 export const NOTIFICATION_RECIPIENT_TYPES = [
   'patient',
@@ -38,6 +40,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   'staff.emergency_alert',
   'patient.otp',
   'clinic.daily_digest',
+  CLINIC_ACCOUNT_DELETED_EVENT,
   'clinic.user_management_updated',
   'clinic.agent_number_requested',
   'clinic.agent_number_assigned',

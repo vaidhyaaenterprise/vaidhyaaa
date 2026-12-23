@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, lte, ne, or, sql } from 'drizzle-orm';
+import { CLINIC_ACCOUNT_DELETED_EVENT, PLATFORM_OPERATIONS_EMAIL } from '@vaidya/shared';
+import { and, eq, inArray, lte, ne, not, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import { notificationEvents, whatsappProviderReceipts } from '../schema';
@@ -8,6 +9,20 @@ import { clinicNotDeleted } from './clinic-deletion';
 export type NotificationEventRow = typeof notificationEvents.$inferSelect;
 type ProviderReceiptStatus = typeof whatsappProviderReceipts.$inferSelect.status;
 type ProviderReceiptInput = { providerMessageId: string; status: ProviderReceiptStatus };
+
+function notificationAllowedForClinic() {
+  // The owner notice is the only event that can still be sent for a deleted clinic.
+  return or(
+    clinicNotDeleted(notificationEvents.clinicId),
+    and(
+      eq(notificationEvents.eventType, CLINIC_ACCOUNT_DELETED_EVENT),
+      eq(notificationEvents.templateKey, CLINIC_ACCOUNT_DELETED_EVENT),
+      eq(notificationEvents.channel, 'email'),
+      eq(notificationEvents.recipientType, 'platform_admin'),
+      eq(notificationEvents.recipientEmail, PLATFORM_OPERATIONS_EMAIL),
+    ),
+  );
+}
 
 export class NotificationRepository {
   constructor(private readonly db: Database) {}
@@ -53,8 +68,20 @@ export class NotificationRepository {
   }
 
   async insertWithDedup(values: typeof notificationEvents.$inferInsert, db: Database = this.db) {
+    const isDeletionNotice = values.eventType === CLINIC_ACCOUNT_DELETED_EVENT;
+    if (
+      isDeletionNotice &&
+      (values.templateKey !== CLINIC_ACCOUNT_DELETED_EVENT ||
+        values.channel !== 'email' ||
+        values.recipientType !== 'platform_admin' ||
+        values.recipientEmail !== PLATFORM_OPERATIONS_EMAIL)
+    ) {
+      return [];
+    }
+
+    const clinicIsNotDeleted = clinicNotDeleted(values.clinicId);
     const [clinic] = await db.execute<{ allowed: boolean }>(sql`
-      SELECT ${clinicNotDeleted(values.clinicId)} AS allowed
+      SELECT ${isDeletionNotice ? not(clinicIsNotDeleted) : clinicIsNotDeleted} AS allowed
     `);
     if (!clinic?.allowed) return [];
     if (!values.deduplicationKey) return db.insert(notificationEvents).values(values).returning();
@@ -87,7 +114,7 @@ export class NotificationRepository {
           eq(notificationEvents.clinicId, clinicId),
           eq(notificationEvents.id, notificationEventId),
           inArray(notificationEvents.status, ['pending', 'failed']),
-          clinicNotDeleted(notificationEvents.clinicId),
+          notificationAllowedForClinic(),
           lte(notificationEvents.scheduledAt, new Date()),
           sql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
         ),
@@ -108,7 +135,7 @@ export class NotificationRepository {
           eq(notificationEvents.id, event.id),
           eq(notificationEvents.status, 'processing'),
           eq(notificationEvents.deliveryLeaseToken, event.deliveryLeaseToken),
-          clinicNotDeleted(notificationEvents.clinicId),
+          notificationAllowedForClinic(),
         ),
       )
       .limit(1);
@@ -226,7 +253,7 @@ export class NotificationRepository {
         and(
           eq(notificationEvents.clinicId, input.clinicId),
           eq(notificationEvents.id, input.notificationEventId),
-          clinicNotDeleted(notificationEvents.clinicId),
+          notificationAllowedForClinic(),
           or(
             ne(notificationEvents.channel, 'whatsapp'),
             and(
@@ -280,7 +307,7 @@ export class NotificationRepository {
           eq(notificationEvents.clinicId, clinicId),
           eq(notificationEvents.id, notificationEventId),
           inArray(notificationEvents.status, ['failed', 'pending']),
-          clinicNotDeleted(notificationEvents.clinicId),
+          notificationAllowedForClinic(),
         ),
       )
       .returning();
@@ -292,7 +319,7 @@ export class NotificationRepository {
     return this.db
       .select()
       .from(notificationEvents)
-      .where(and(eq(notificationEvents.id, notificationEventId), clinicNotDeleted(notificationEvents.clinicId)))
+      .where(and(eq(notificationEvents.id, notificationEventId), notificationAllowedForClinic()))
       .limit(1);
   }
 
@@ -303,7 +330,7 @@ export class NotificationRepository {
       .where(
         and(
           inArray(notificationEvents.status, ['pending', 'failed']),
-          clinicNotDeleted(notificationEvents.clinicId),
+          notificationAllowedForClinic(),
           lte(notificationEvents.scheduledAt, new Date()),
           sql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
         ),
@@ -320,7 +347,7 @@ export class NotificationRepository {
         and(
           eq(notificationEvents.status, 'processing'),
           ne(notificationEvents.channel, 'whatsapp'),
-          clinicNotDeleted(notificationEvents.clinicId),
+          notificationAllowedForClinic(),
           lte(notificationEvents.updatedAt, olderThan),
           sql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
         ),

@@ -27,16 +27,24 @@ describe('Clinic account settings', () => {
   it('waits for explicit confirmation and signs the admin out after success', async () => {
     deleteClinicAccount.mockResolvedValue({ deleted: true });
     render(<ClinicAccountSettings clinicId={clinicId} />);
-    const open = screen.getByRole('button', { name: 'Delete account' });
-    fireEvent.click(open);
+    const actions = screen.getByText('Account actions');
+    expect(actions.parentElement).not.toHaveAttribute('open');
+    fireEvent.click(actions);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
     const dialog = screen.getByRole('alertdialog', { name: 'Delete clinic account?' });
+    expect(dialog).toHaveAccessibleDescription(
+      'You and your clinic team will permanently lose access to this account. The voice agent will pause, and scheduling and notifications will stop.',
+    );
     expect(deleteClinicAccount).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(actions.parentElement).not.toHaveAttribute('open');
+    expect(actions).toHaveFocus();
     expect(deleteClinicAccount).not.toHaveBeenCalled();
 
-    fireEvent.click(open);
+    fireEvent.click(actions);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
     fireEvent.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete account' }),
     );
@@ -51,6 +59,7 @@ describe('Clinic account settings', () => {
       new Error('The voice agent pause could not be confirmed.'),
     );
     render(<ClinicAccountSettings clinicId={clinicId} />);
+    fireEvent.click(screen.getByText('Account actions'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
     fireEvent.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete account' }),

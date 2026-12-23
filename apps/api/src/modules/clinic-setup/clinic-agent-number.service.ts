@@ -9,13 +9,12 @@ import {
   type NotificationEventRow,
   type Repositories,
 } from '@vaidya/db';
-import { AppError, type AgentNumberStatus } from '@vaidya/shared';
+import { AppError, PLATFORM_OPERATIONS_EMAIL, type AgentNumberStatus } from '@vaidya/shared';
 
 import { scheduleBackgroundWork } from '../../common/jobs/background-work';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { NotificationOutboxService } from '../notification/notification-outbox.service';
 
-const REQUEST_RECIPIENT = 'vaidhyaaenterprise@gmail.com';
 type Settings = typeof clinicSettings.$inferSelect;
 
 @Injectable()
@@ -60,7 +59,7 @@ export class ClinicAgentNumberService {
           clinicId,
           eventType: 'clinic.agent_number_requested',
           recipientType: 'platform_admin',
-          recipientEmail: REQUEST_RECIPIENT,
+          recipientEmail: PLATFORM_OPERATIONS_EMAIL,
           channel: 'email',
           templateKey: 'clinic.agent_number_requested',
           payload: {

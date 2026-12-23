@@ -13,6 +13,7 @@ import {
   APPOINTMENT_REMINDER_HOURS,
   APPOINTMENT_REMINDER_WINDOW_MS,
   AppError,
+  CLINIC_ACCOUNT_DELETED_EVENT,
   type MessagingProvider,
   type NotificationChannel,
 } from '@vaidya/shared';
@@ -96,6 +97,10 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
     'Your AI Voice Agent number is ready',
     'Your agent number is ready. Open Agent settings to enable the AI Voice Agent.',
   ],
+  [CLINIC_ACCOUNT_DELETED_EVENT]: [
+    'Clinic account deleted',
+    'A clinic administrator deleted a clinic account.',
+  ],
 };
 
 function escapeHtml(value: string): string {
@@ -119,6 +124,7 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
   // Allow only operational details. Never serialize the event payload, patient
   // concerns, diagnoses, examination notes or arbitrary HTML into email.
   const userManagement = templateKey === 'clinic.user_management_updated';
+  const clinicDeleted = templateKey === CLINIC_ACCOUNT_DELETED_EVENT;
   const fields: Array<readonly [string, string]> =
     templateKey === 'portal.major_update' || userManagement
       ? [
@@ -134,24 +140,27 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
           ['appointment_time', 'Time'],
           ['appointment_start', 'Appointment'],
         ];
-  const details = fields.flatMap(([key, label]) => {
-    const value = payload[key];
-    return typeof value === 'string' && value.trim() ? [[label, value.trim()] as const] : [];
-  });
-  if (
+  if (clinicDeleted) {
+    fields.push(
+      ['clinic_number', 'Clinic number'],
+      ['clinic_id', 'Clinic ID'],
+      ['deleted_at', 'Deleted at (UTC)'],
+    );
+  } else if (
     templateKey === 'clinic.agent_number_requested' ||
     templateKey === 'clinic.agent_number_assigned'
   ) {
-    for (const [key, label] of [
+    fields.push(
       ['clinic_number', 'Clinic number'],
       ['clinic_id', 'Clinic ID'],
       ['requester_email', 'Requested by'],
       ['agent_phone_number', 'Agent number'],
-    ] as const) {
-      const value = payload[key];
-      if (typeof value === 'string' && value.trim()) details.push([label, value.trim()]);
-    }
+    );
   }
+  const details = fields.flatMap(([key, label]) => {
+    const value = payload[key];
+    return typeof value === 'string' && value.trim() ? [[label, value.trim()] as const] : [];
+  });
   if (templateKey === 'portal.major_update' || userManagement) {
     if (payload.actorRole === 'doctor') details.push(['Role', 'Doctor']);
     if (payload.actorRole === 'clinic_admin') details.push(['Role', 'Clinic admin']);
@@ -178,7 +187,9 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
       : [];
     if (changedFields.length > 0) details.push(['Changed fields', changedFields.join(', ')]);
   }
-  const closing = 'Open the clinic portal to review the full details.';
+  const closing = clinicDeleted
+    ? 'Review this clinic in the Vaidhyaa platform admin portal.'
+    : 'Open the clinic portal to review the full details.';
   return {
     subject,
     text: [

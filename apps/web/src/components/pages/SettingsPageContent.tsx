@@ -445,6 +445,11 @@ export function SettingsPageContent() {
         description={
           isDoctor ? 'View clinic settings.' : 'Configure agent behavior and notifications.'
         }
+        actions={
+          clinicId && clinicRole?.role === 'clinic_admin' ? (
+            <ClinicAccountSettings key={clinicId} clinicId={clinicId} />
+          ) : undefined
+        }
       />
 
       <div className="portal-card-grid gap-4">
@@ -476,9 +481,6 @@ export function SettingsPageContent() {
             subscription={subscription}
             onPlanChange={handlePlanChange}
           />
-        )}
-        {clinicId && clinicRole?.role === 'clinic_admin' && (
-          <ClinicAccountSettings key={clinicId} clinicId={clinicId} />
         )}
       </div>
     </>
