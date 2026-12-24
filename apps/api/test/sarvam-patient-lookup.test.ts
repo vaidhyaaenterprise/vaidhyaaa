@@ -5,6 +5,7 @@ import { Reflector } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { ApiEnv } from '@vaidya/config';
 import { ADAPTER_TOKENS } from '@vaidya/shared';
+import { AppointmentStatusVerificationService } from '../src/modules/sarvam-tools/appointment-status-verification.service';
 import { SarvamToolsController } from '../src/modules/sarvam-tools/sarvam-tools.controller';
 import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../src/common/verified-caller';
 import { ApiResponseInterceptor } from '../src/common/interceptors/api-response.interceptor';
@@ -274,6 +275,7 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
         BookingAppointmentService,
         KnowledgeSearchService,
         StaffNotificationService,
+        AppointmentStatusVerificationService,
         ADAPTER_TOKENS.ServiceRouterAdapter,
       ].map((provide) => ({ provide, useValue: {} })),
       { provide: AppointmentLookupService, useValue: { listAppointmentCandidates } },

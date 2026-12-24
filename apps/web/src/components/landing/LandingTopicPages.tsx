@@ -279,10 +279,10 @@ function HowItWorksTopic() {
                     </svg>
                   </span>
                 </div>
-                <h3>{'It confirms, then books'}</h3>
+                <h3>{'The caller confirms'}</h3>
                 <p>
                   {
-                    'It reads back the doctor, date and time, then books after a clear yes. If your clinic approves bookings first, it waits in Pending confirmations.'
+                    'Vaidhyaa repeats the doctor, date and time. Once the caller agrees, it books the visit or adds the request to Pending confirmations if your clinic requires approval.'
                   }
                 </p>
               </li>
@@ -782,98 +782,6 @@ function HowItWorksTopic() {
                 }
               </p>
             </div>
-          </div>
-        </div>
-      </section>
-      <section
-        className={[styles.pageSection, styles.hiwSection].join(' ')}
-        aria-labelledby={'problem-heading'}
-      >
-        <div className={styles.pageSectionInner}>
-          <div className={styles.pageSectionHead}>
-            <p className={styles.pageEyebrow}>{'Why clinics switch'}</p>
-            <h2 className={styles.pageHeading} id={'problem-heading'}>
-              {'Missed calls are often the ones a clinic needed most.'}
-            </h2>
-          </div>
-          <div className={styles.pageCardGrid}>
-            <article className={styles.pageCard}>
-              <span className={styles.pageCardIcon} aria-hidden={'true'}>
-                <svg
-                  aria-hidden={'true'}
-                  focusable={'false'}
-                  viewBox={'0 0 24 24'}
-                  fill={'none'}
-                  stroke={'currentColor'}
-                  strokeWidth={'1.8'}
-                  strokeLinecap={'round'}
-                  strokeLinejoin={'round'}
-                >
-                  <path
-                    d={
-                      'M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 12 0V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3'
-                    }
-                  ></path>
-                  <path d={'M8 15v1a6 6 0 0 0 12 0v-4'}></path>
-                  <circle cx={'20'} cy={'10'} r={'2'}></circle>
-                </svg>
-              </span>
-              <h3 className={styles.pageCardTitle}>{'Missed while you are consulting'}</h3>
-              <p className={styles.pageCardBody}>
-                {
-                  'Clinic admins and receptionists can’t leave the desk to answer every call. Callers don’t wait — they dial the next clinic.'
-                }
-              </p>
-            </article>
-            <article className={styles.pageCard}>
-              <span className={styles.pageCardIcon} aria-hidden={'true'}>
-                <svg
-                  aria-hidden={'true'}
-                  focusable={'false'}
-                  viewBox={'0 0 24 24'}
-                  fill={'none'}
-                  stroke={'currentColor'}
-                  strokeWidth={'1.8'}
-                  strokeLinecap={'round'}
-                  strokeLinejoin={'round'}
-                >
-                  <circle cx={'12'} cy={'12'} r={'9'}></circle>
-                  <path d={'M12 7v5l3 2'}></path>
-                </svg>
-              </span>
-              <h3 className={styles.pageCardTitle}>{'After-hours calls go to voicemail'}</h3>
-              <p className={styles.pageCardBody}>
-                {
-                  'Patients call at night, early morning and on holidays. Missed calls become bookings for another clinic.'
-                }
-              </p>
-            </article>
-            <article className={styles.pageCard}>
-              <span className={styles.pageCardIcon} aria-hidden={'true'}>
-                <svg
-                  aria-hidden={'true'}
-                  focusable={'false'}
-                  viewBox={'0 0 24 24'}
-                  fill={'none'}
-                  stroke={'currentColor'}
-                  strokeWidth={'1.8'}
-                  strokeLinecap={'round'}
-                  strokeLinejoin={'round'}
-                >
-                  <path
-                    d={
-                      'M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z'
-                    }
-                  ></path>
-                </svg>
-              </span>
-              <h3 className={styles.pageCardTitle}>{'The front desk is always tied up'}</h3>
-              <p className={styles.pageCardBody}>
-                {
-                  'Reception repeats timings, fees and directions while walk-ins wait — and reschedules get missed.'
-                }
-              </p>
-            </article>
           </div>
         </div>
       </section>
@@ -3535,7 +3443,7 @@ function AboutTopic() {
             </h2>
             <p className={styles.pageSub}>
               {
-                'We would rather be clear about the boundaries than overpromise. Knowing what Vaidhyaa does not do is part of trusting what it does.'
+                'Vaidhyaa handles routine calls and bookings. Your clinic team reviews requests, follows up with patients and provides care.'
               }
             </p>
           </div>
@@ -3589,19 +3497,13 @@ function AboutTopic() {
                 <li>
                   <span aria-hidden={'true'}>{'—'}</span>
                   {
-                    'Not an emergency service — it helps callers get emergency care and alerts your staff.'
+                    'For an apparent emergency, Vaidhyaa advises the caller to seek emergency care right away and records an alert for your clinic team.'
                   }
                 </li>
                 <li>
                   <span aria-hidden={'true'}>{'—'}</span>
                   {
                     'Not a billing or payment ledger — Vaidhyaa handles bookings and communication, not payments.'
-                  }
-                </li>
-                <li>
-                  <span aria-hidden={'true'}>{'—'}</span>
-                  {
-                    'Not a generic script — it answers from your clinic’s own details or offers a callback.'
                   }
                 </li>
                 <li>

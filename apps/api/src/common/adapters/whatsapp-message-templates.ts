@@ -4,6 +4,8 @@ import {
   AppError,
 } from '@vaidya/shared';
 
+export const APPOINTMENT_STATUS_OTP_PURPOSE = 'appointment status';
+
 export const WHATSAPP_TEMPLATE_KEYS = [
   'whatsapp.otp',
   'whatsapp.booking.patient',
@@ -130,6 +132,9 @@ export function renderWhatsAppMessage(
   if (templateKey === 'whatsapp.otp') {
     const otp = text(payload, 'otp', 6);
     if (!/^\d{6}$/.test(otp)) invalid();
+    if (payload.purpose === APPOINTMENT_STATUS_OTP_PURPOSE) {
+      return `Your Vaidhyaa appointment status code is ${otp}. Use it only on the clinic call you approved. Ignore this message if you did not request the code.`;
+    }
     return `Your Vaidhyaa verification code is ${otp}. Do not share this code with anyone.`;
   }
   const clinic = text(payload, 'clinic_name');

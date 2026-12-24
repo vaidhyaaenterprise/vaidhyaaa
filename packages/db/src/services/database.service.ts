@@ -176,13 +176,13 @@ export class DatabaseService {
     return { ...clinic, deletedAt: now };
   }
 
-  async claimApiRequest(requestKey: string): Promise<boolean> {
-    // The unique row serializes identical requests across instances. A rejected
-    // request leaves the first request's expiry in place.
+  async claimApiRequest(requestKey: string, windowMs = 1_000): Promise<boolean> {
+    // The unique key serializes claims across instances. A rejected claim
+    // leaves the existing window's expiry in place.
     const [result] = await this.db.execute<{ accepted: boolean }>(drizzleSql`
       WITH claimed AS (
         INSERT INTO ${apiRequestWindows} (request_key, expires_at)
-        VALUES (${requestKey}, statement_timestamp() + interval '1 second')
+        VALUES (${requestKey}, statement_timestamp() + ${windowMs} * interval '1 millisecond')
         ON CONFLICT (request_key) DO UPDATE SET expires_at = excluded.expires_at
         WHERE ${apiRequestWindows.expiresAt} <= statement_timestamp()
         RETURNING 1
