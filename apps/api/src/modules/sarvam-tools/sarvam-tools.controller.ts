@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Inject, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, Inject, Post, Query, Req } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import { type ApiEnv } from '@vaidya/config';
@@ -52,7 +52,7 @@ import {
   type DoctorAvailability,
 } from './sarvam-availability';
 import { normalizePatientLookupName } from './sarvam-patient-lookup';
-import type { SarvamToolHeaderParameter } from './sarvam-tool-headers';
+import { SARVAM_INTERACTION_ID_HEADER, type SarvamToolHeaderParameter } from './sarvam-tool-headers';
 
 const CLINIC_INFO_TOPICS = [
   'services',
@@ -92,6 +92,11 @@ function parseBody(body: unknown): Record<string, unknown> {
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+function readSarvamInteractionId(value: unknown): string | null {
+  const id = readString(value);
+  return id && /^[\w-][\w./:-]{0,199}$/.test(id) ? id : null;
 }
 
 function readParam(
@@ -313,6 +318,7 @@ export class SarvamToolsController {
   async getClinicByPhone(
     @Query('clinic_phone') phoneParam: unknown,
     @Query('caller_phone') callerPhoneParam?: unknown,
+    @Headers(SARVAM_INTERACTION_ID_HEADER) interactionIdParam?: unknown,
   ) {
     const phone = readString(phoneParam);
     if (!phone) return { error: 'clinic_phone_required' };
@@ -327,7 +333,21 @@ export class SarvamToolsController {
     const callerPhone = readString(callerPhoneParam);
     const verifiedCallerPhone =
       callerPhone && patientLookupPhoneVariants(callerPhone) ? callerPhone : undefined;
-    const sessionId = await this.createSarvamSession(clinic.id, undefined, verifiedCallerPhone);
+    const interactionId = readSarvamInteractionId(interactionIdParam);
+    let sessionId: string;
+    if (interactionId && verifiedCallerPhone) {
+      const session = await this.repos.conversationSessions.getOrCreateSarvamCall(
+        clinic.id,
+        interactionId,
+        verifiedCallerPhone,
+      );
+      if (!session || !verifiedCallerPhoneVariants(session, verifiedCallerPhone)) {
+        return { found: false, error: 'verified_call_required' };
+      }
+      sessionId = session.id;
+    } else {
+      sessionId = await this.createSarvamSession(clinic.id, undefined, verifiedCallerPhone);
+    }
 
     const addressParts = [
       clinic.addressLine1,
@@ -1352,13 +1372,20 @@ export class SarvamToolsController {
     const phone = readParam(b, req, 'phone');
     if (!phone) return { error: 'phone_required' };
     if (!patientLookupPhoneVariants(phone)) return { error: 'invalid_phone', found: false };
-    const caller = await this.verifiedCaller(clinicId, b, req);
-    if (!caller) return { error: 'verified_call_required', found: false };
+    const interactionId = readSarvamInteractionId(req.headers[SARVAM_INTERACTION_ID_HEADER]);
+    let verifiedPhones: string[] | null | undefined;
+    if (interactionId) {
+      const [session] = await this.repos.conversationSessions.findBySarvamInteractionId(
+        clinicId,
+        interactionId,
+      );
+      verifiedPhones = session ? verifiedCallerPhoneVariants(session, phone) : null;
+    } else {
+      verifiedPhones = (await this.verifiedCaller(clinicId, b, req))?.phoneVariants;
+    }
+    if (!verifiedPhones) return { error: 'verified_call_required', found: false };
 
-    const candidates = await this.appointmentLookup.listAppointmentCandidates(
-      clinicId,
-      caller.phoneVariants,
-    );
+    const candidates = await this.appointmentLookup.listAppointmentCandidates(clinicId, verifiedPhones);
     if (candidates.length === 0) return { found: false, error: '' };
 
     const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
@@ -1367,7 +1394,7 @@ export class SarvamToolsController {
     );
     if (
       !appointment?.patientPhone ||
-      !caller.phoneVariants.includes(appointment.patientPhone.replace(/\D/g, ''))
+      !verifiedPhones.includes(appointment.patientPhone.replace(/\D/g, ''))
     ) {
       return { found: false, error: '' };
     }

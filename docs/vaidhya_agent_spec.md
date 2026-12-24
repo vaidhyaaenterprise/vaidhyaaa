@@ -39,13 +39,13 @@ Add an auth header to every tool (see "Security" at the end).
 
 **What does this tool do?**
 ```
-Identifies the clinic using the dialed number. Map caller_phone to trusted provider caller ID metadata and save sessionId as session_id. Returns the clinic's internal ID, name, address, city, and overall working hours. This runs automatically at the start of every call and must succeed before any other tool can be used, because every other tool requires the clinic ID it returns.
+Identifies the clinic using the dialed number. Map caller_phone to trusted provider caller ID metadata and set the X-Sarvam-Interaction-Id header to the built-in Interaction ID. Save sessionId as session_id for tools that use it. Returns the clinic's internal ID, name, address, city, and overall working hours. This runs automatically at the start of every call and must succeed before any other tool can be used, because every other tool requires the clinic ID it returns.
 ```
 
 **cURL:**
 ```bash
 curl -G {{BASE_URL}}/v1/api/tools/clinic-by-phone \
-  -H 'Content-Type: application/json' \
+  -H 'X-Sarvam-Interaction-Id: {{sarvam_interaction_id}}' \
   --data-urlencode 'clinic_phone={{sarvam_variables.called_number}}' \
   --data-urlencode 'caller_phone={{provider_caller_number}}'
 ```
@@ -227,15 +227,15 @@ Status: @status. Appointment ID: @appointmentId. Doctor: @doctorName (@doctorId)
 
 **What does this tool do?**
 ```
-Looks up the patient's existing appointment for the provider’s caller number and the matching call session. Call this when the patient asks about, wants to check, cancel, or reschedule an appointment. Returns the appointment ID, status, doctor, patient name, reason for visit, and start time. The appointment ID it returns is required before any cancellation or reschedule.
+Looks up the patient's existing appointment for the provider’s caller number and the verified call bound to the Interaction ID. Call this when the patient asks about, wants to check, cancel, or reschedule an appointment. Returns the appointment ID, status, doctor, patient name, reason for visit, and start time. The appointment ID it returns is required before any cancellation or reschedule.
 ```
 
 **cURL:**
 ```bash
 curl -G {{BASE_URL}}/v1/api/tools/appointment-status \
+  -H 'X-Sarvam-Interaction-Id: {{sarvam_interaction_id}}' \
   --data-urlencode 'clinic_id={{clinic_id}}' \
-  --data-urlencode 'phone={{provider_caller_number}}' \
-  --data-urlencode 'session_id={{session_id}}'
+  --data-urlencode 'phone={{provider_caller_number}}'
 ```
 
 **Send fields from the API response to the agent:**
@@ -532,7 +532,7 @@ Never state an appointment is booked unless this tool returned `confirmed`.
 
 ## Status flow
 
-1. Call `get_appointment_status` with `clinic_id`, the provider’s caller number as `phone`, and the saved `session_id`. For `verified_call_required`, offer staff assistance.
+1. Call `get_appointment_status` with `clinic_id` and the provider’s caller number as `phone`. The tool sends the Interaction ID in its configured header. For `verified_call_required`, offer staff assistance.
 2. `found: true` → state the status in plain words with doctor, date, and time. "Your appointment with Dr. Murugan on Friday the thirty-first at ten in the morning is confirmed."
 3. `found: false` → tell them no appointment was found on this number. Offer to book an appointment or ask clinic staff to assist.
 4. If the caller means a different appointment, offer staff assistance.
@@ -541,7 +541,7 @@ Never state an appointment is booked unless this tool returned `confirmed`.
 
 ## Cancel flow
 
-1. Call `get_appointment_status` with `clinic_id`, the provider’s caller number as `phone`, and the saved `session_id`. For `verified_call_required`, offer staff assistance.
+1. Call `get_appointment_status` with `clinic_id` and the provider’s caller number as `phone`. The tool sends the Interaction ID in its configured header. For `verified_call_required`, offer staff assistance.
 2. `found: false` → tell them there is nothing to cancel on this number, and close politely.
 3. `found: true` → read the appointment back and ask for explicit confirmation: "That's with Dr. Murugan on Friday the thirty-first at ten in the morning. Shall I cancel it?"
 4. Only on an explicit yes, call `cancel_appointment`.
@@ -556,7 +556,7 @@ Never claim an appointment is cancelled without `cancelled: true`.
 
 ## Reschedule flow
 
-1. Call `get_appointment_status` with `clinic_id`, the provider’s caller number as `phone`, and the saved `session_id`. For `verified_call_required`, offer staff assistance.
+1. Call `get_appointment_status` with `clinic_id` and the provider’s caller number as `phone`. The tool sends the Interaction ID in its configured header. For `verified_call_required`, offer staff assistance.
 2. `found: false` → tell them no appointment was found; offer to book instead.
 3. `found: true` → read back the current appointment and confirm it is the one they want to move.
 4. Ask for the new date. Resolve the date and read it back.

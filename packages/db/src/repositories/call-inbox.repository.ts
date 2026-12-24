@@ -179,6 +179,7 @@ export class CallInboxRepository {
             or ${conversationSessions.collectedJson} <> '{}'::jsonb
             or ${conversationSessions.patientPhone} is not null
             or ${conversationSessions.verifiedCallerPhone} is not null
+            or ${conversationSessions.sarvamInteractionId} is not null
             or exists (
               select 1 from ${conversationMessages}
               where ${conversationMessages.clinicId} = ${conversationSessions.clinicId}
@@ -228,7 +229,8 @@ export class CallInboxRepository {
       )
       update ${conversationSessions}
       set status = 'expired', collected_json = '{}'::jsonb, patient_phone = null,
-          verified_caller_phone = null, current_flow = 'none', current_state = 'IDLE',
+          verified_caller_phone = null, sarvam_interaction_id = null,
+          current_flow = 'none', current_state = 'IDLE',
           updated_at = ${now.toISOString()}::timestamptz
       from expired where ${conversationSessions.clinicId} = expired.clinic_id
         and ${conversationSessions.id} = expired.id

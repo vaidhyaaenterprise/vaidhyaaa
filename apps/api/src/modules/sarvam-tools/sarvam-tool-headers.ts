@@ -1,3 +1,5 @@
+export const SARVAM_INTERACTION_ID_HEADER = 'x-sarvam-interaction-id';
+
 // Sarvam tools also accept these inputs as underscore or hyphenated headers.
 export const SARVAM_TOOL_HEADER_PARAMETERS = [
   'after_time',
