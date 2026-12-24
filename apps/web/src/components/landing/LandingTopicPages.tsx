@@ -2617,61 +2617,6 @@ function SecurityTopic() {
           </div>
         </div>
       </section>
-      <section className={styles.pageSectionSoft} aria-labelledby={'providers-heading'}>
-        <div className={styles.pageSectionInner}>
-          <div className={styles.pageSplit}>
-            <div>
-              <p className={styles.pageEyebrow}>{'Service providers'}</p>
-              <h2 className={styles.pageHeading} id={'providers-heading'}>
-                {'The specialists behind the scenes.'}
-              </h2>
-              <p className={styles.pageSub}>
-                {
-                  'To answer a phone call and send WhatsApp updates, Vaidhyaa relies on established communication and speech technology providers who process data on our behalf.'
-                }
-              </p>
-            </div>
-            <div>
-              <div className={styles.pageCard}>
-                <ul className={styles.pageCheckList}>
-                  <li>
-                    <span aria-hidden={'true'}>{'✓'}</span>
-                    <span>
-                      <strong>{'Speech & language AI:'}</strong>
-                      {' Sarvam powers speech recognition and voice conversations.'}
-                    </span>
-                  </li>
-                  <li>
-                    <span aria-hidden={'true'}>{'✓'}</span>
-                    <span>
-                      <strong>{'Telephony:'}</strong>
-                      {' Twilio routes inbound calls to your clinic’s voice agent.'}
-                    </span>
-                  </li>
-                  <li>
-                    <span aria-hidden={'true'}>{'✓'}</span>
-                    <span>
-                      <strong>{'WhatsApp messaging:'}</strong>
-                      {
-                        ' messaging providers deliver appointment confirmations, reminders and daily summaries.'
-                      }
-                    </span>
-                  </li>
-                  <li>
-                    <span aria-hidden={'true'}>{'✓'}</span>
-                    <span>
-                      <strong>{'Hosting & database:'}</strong>
-                      {
-                        ' infrastructure providers host the Vaidhyaa platform and store clinic records.'
-                      }
-                    </span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
       <section className={styles.pageSection} aria-labelledby={'report-heading'}>
         <div className={styles.pageSectionInner}>
           <div className={styles.pageProse}>

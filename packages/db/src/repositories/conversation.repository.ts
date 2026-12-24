@@ -19,6 +19,37 @@ export class ConversationSessionRepository {
     return this.db.insert(conversationSessions).values(input).returning();
   }
 
+  async getOrCreateSarvamCall(clinicId: string, interactionId: string, callerPhone: string) {
+    const [created] = await this.db
+      .insert(conversationSessions)
+      .values({
+        clinicId,
+        channel: 'voice_call',
+        verifiedCallerPhone: callerPhone,
+        sarvamInteractionId: interactionId,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (created) return created;
+
+    const [existing] = await this.findBySarvamInteractionId(clinicId, interactionId);
+    return existing;
+  }
+
+  findBySarvamInteractionId(clinicId: string, interactionId: string) {
+    return this.db
+      .select()
+      .from(conversationSessions)
+      .where(
+        and(
+          eq(conversationSessions.clinicId, clinicId),
+          eq(conversationSessions.sarvamInteractionId, interactionId),
+          clinicNotDeleted(conversationSessions.clinicId),
+        ),
+      )
+      .limit(1);
+  }
+
   findById(clinicId: string, sessionId: string) {
     return this.db
       .select()

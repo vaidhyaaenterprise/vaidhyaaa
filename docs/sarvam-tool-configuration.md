@@ -2,7 +2,7 @@
 
 Use [sarvam-system-instructions.txt](sarvam-system-instructions.txt) as the full replacement prompt. It maps the problem using the user's fixed symptom table, validates `service_key` with `recommend_service`, and reads saved scalar variables only. Do not enable or call the separate `list_clinic_services` tool for this prompt. The existing endpoint remains available to other clients.
 
-Apply [migration 038](../packages/db/migrations/038_bind_integration_caller.sql) if it is pending, then deploy the API changes. Configure the request and reply mappings in the hosted Sarvam agent. Match the symptom table's keys to the clinic's configured service keys and use `recommend_service` to verify availability.
+Apply [migration 038](../packages/db/migrations/038_bind_integration_caller.sql) and [migration 048](../packages/db/migrations/048_bind_sarvam_interaction_id.sql) if pending, then deploy the API changes. Configure the request and reply mappings in the hosted Sarvam agent. Match the symptom table's keys to the clinic's configured service keys and use `recommend_service` to verify availability.
 
 Base URL for the endpoint suffixes below: `https://vaidhyaa.vercel.app/api/backend/v1/api/tools`. GET inputs are query parameters; POST inputs are JSON bodies.
 
@@ -33,11 +33,11 @@ The tool schema lists supported fields; they are not all required in every reque
 
 **Omit means the key is absent**, not `null`, `""`, `"null"`, `"any"`, a guessed value, or a stale value. For GET tools, omit the query parameter and do not send a JSON body. For POST tools, omit the JSON property. Do not duplicate case-dependent inputs in request headers: the API accepts header fallbacks, so a stale doctor header can accidentally restrict a search even when the query omits doctor_id. Keep genuine authentication headers as configured.
 
-Collect the required information first. Send `session_id` for appointment status, patient history lookups, cancellation and rescheduling. For other tools, send it only where listed. Keep response status and error fields out of requests.
+Collect the required information first. Send `session_id` for patient history lookups, cancellation and rescheduling. For other tools, send it only where listed. Keep response status and error fields out of requests.
 
 | Tool / case | Send | Omit |
 | --- | --- | --- |
-| `resolve_clinic` | Dialed `clinic_phone`; add `caller_phone` only from provider caller ID metadata | Spoken phone numbers and booking fields |
+| `resolve_clinic` | Dialed `clinic_phone`, provider caller ID as `caller_phone`, and **Interaction ID** in the `X-Sarvam-Interaction-Id` header | Spoken phone numbers and booking fields |
 | `recommend_service`, no requested doctor | `clinic_id`, mapped `service_key`, current `reason_for_visit` | `doctor_id`, `doctor_name`, `clinic_service_id`, date/time, session/patient/search fields |
 | `recommend_service`, unresolved requested name | Same base plus `doctor_name` | `doctor_id`, `clinic_service_id` and unrelated fields |
 | `recommend_service`, uniquely identified doctor | Same base plus `doctor_id` | `doctor_name`, `clinic_service_id` and unrelated fields |
@@ -52,7 +52,7 @@ Collect the required information first. Send `session_id` for appointment status
 | Any overview for all eligible doctors | Optionally add genuine non-empty same-service `exclude_doctor_ids` | Both doctor fields |
 | Exact-time recheck after overview | Date lookup base plus exact `time`; add chosen doctor ID only if specified, otherwise optional genuine exclusions | `mode`, range dates, `time_preference`, `after_time`, `before_time`, `doctor_name` |
 | `create_appointment` / `create_appointment_fast` | `clinic_id`, `patient_name`, confirmed appointment contact as `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`, caller's `is_followup`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
-| `get_appointment_status` | `clinic_id`, provider caller `phone`, `session_id` | Appointment ID, doctor/service/date/time/search fields |
+| `get_appointment_status` | `clinic_id` and provider caller `phone` in the query, **Interaction ID** in the `X-Sarvam-Interaction-Id` header | `session_id`, appointment ID, doctor/service/date/time/search fields |
 | `get_patient_names` | `clinic_id`, provider caller `phone`, `service_key`, `session_id` | Patient name, doctor fields, dates and booking fields |
 | `get_patient_doctor` | `clinic_id`, provider caller `phone`, `service_key`, selected `patient_name`, `session_id` | Doctor fields, dates and booking fields |
 | `cancel_appointment` | `clinic_id`, `phone`, `appointment_id`, `session_id` | Doctor/service/date/time/search fields, patient name, slot ID |
@@ -78,6 +78,8 @@ Do not configure or send `time_preference` in this default flow. The endpoint ma
 ## 1. resolve_clinic
 
 GET `/clinic-by-phone` at call start. Send `clinic_phone` from the inbound line and `caller_phone` from the provider’s caller ID metadata. Map `caller_phone` directly from telephony. The agent must never fill it from spoken input. Caller ID is required for appointment status, patient history, cancellations and reschedules. General inquiries and new bookings remain available without caller ID. Offer staff assistance for restricted actions when caller ID is unavailable.
+
+Set the `X-Sarvam-Interaction-Id` header to Sarvam’s built-in **Interaction ID** using the `@` picker. Vaidhyaa binds that ID to the clinic and verified caller for the current call.
 
 | Response field path | Save into variable |
 | --- | --- |
@@ -205,7 +207,7 @@ Call this only after the latest exact-time recheck returned the same `requestedT
 
 ## 5. get_appointment_status
 
-GET `/appointment-status`. Send `clinic_id`, the provider’s caller ID as `phone`, and `session_id` from resolve_clinic. For `verified_call_required`, offer staff assistance.
+GET `/appointment-status`. Send `clinic_id` and the provider’s caller ID as `phone` in the query. Set `X-Sarvam-Interaction-Id` to the built-in **Interaction ID** in the tool’s header editor. This uses the caller binding created by `resolve_clinic`. Older clients can use the saved `session_id` for caller verification. For `verified_call_required`, offer staff assistance.
 
 | Response field | Save into variable |
 | --- | --- |

@@ -18,6 +18,7 @@ import { AppointmentLookupService } from '../src/modules/patient-action/appointm
 import { StaffNotificationService } from '../src/modules/patient-action/staff-notification.service';
 
 const clinicId = '00000000-0000-0000-0000-000000000001';
+const clinic = { id: clinicId, name: 'Test clinic', active: true };
 const sessionId = '00000000-0000-4000-8000-000000000002';
 const serviceKey = 'general_consultation';
 const request = { headers: {} } as FastifyRequest;
@@ -50,7 +51,11 @@ function setup() {
   };
   const controller = Object.create(SarvamToolsController.prototype) as SarvamToolsController;
   Object.defineProperty(controller, 'repos', {
-    value: { patients, conversationSessions: callerSessionRepository() },
+    value: {
+      clinics: { findClinicById: vi.fn().mockResolvedValue([clinic]) },
+      patients,
+      conversationSessions: callerSessionRepository(),
+    },
   });
   return { controller, patients };
 }
@@ -243,7 +248,22 @@ describe('patient phone identity matching', () => {
   });
 });
 
-it('exposes GET query tools with flat replies and prevents caching patient identity responses', async () => {
+it('serves caller lookups with a Sarvam interaction header and flat, private replies', async () => {
+  const interactionId = '20261224/9f1c2a7e-4b3d-4e8a-a1f0-6c2d9b7e5a14';
+  const callerPhone = '+919876543210';
+  const session = {
+    id: sessionId,
+    clinicId,
+    channel: 'voice_call',
+    status: 'active',
+    verifiedCallerPhone: callerPhone,
+    createdAt: new Date(),
+  };
+  const listAppointmentCandidates = vi.fn().mockResolvedValue([]);
+  const getOrCreateSarvamCall = vi.fn().mockResolvedValue(session);
+  const findBySarvamInteractionId = vi.fn().mockImplementation(async (id, interaction) =>
+    id === clinicId && interaction === interactionId ? [session] : [],
+  );
   const moduleRef = await Test.createTestingModule({
     controllers: [SarvamToolsController],
     providers: [
@@ -253,10 +273,10 @@ it('exposes GET query tools with flat replies and prevents caching patient ident
         SlotHoldService,
         BookingAppointmentService,
         KnowledgeSearchService,
-        AppointmentLookupService,
         StaffNotificationService,
         ADAPTER_TOKENS.ServiceRouterAdapter,
       ].map((provide) => ({ provide, useValue: {} })),
+      { provide: AppointmentLookupService, useValue: { listAppointmentCandidates } },
       { provide: API_ENV, useValue: { INTEGRATION_API_TOKEN: process.env.INTEGRATION_API_TOKEN } },
     ],
   }).compile();
@@ -270,7 +290,16 @@ it('exposes GET query tools with flat replies and prevents caching patient ident
   const controller = app.get(SarvamToolsController);
   Object.defineProperty(controller, 'repos', {
     value: {
-      conversationSessions: callerSessionRepository(),
+      clinics: {
+        findClinicById: vi.fn().mockResolvedValue([clinic]),
+        findClinicByAgentNumber: vi.fn().mockResolvedValue([clinic]),
+      },
+      slots: { listClinicHours: vi.fn().mockResolvedValue([]) },
+      conversationSessions: {
+        ...callerSessionRepository(),
+        getOrCreateSarvamCall,
+        findBySarvamInteractionId,
+      },
       patients: {
         listNamesByPhoneAndService: vi.fn().mockResolvedValue([{ patientName: 'Rajan' }]),
         findLatestDoctorByPhoneNameAndService: vi
@@ -282,13 +311,67 @@ it('exposes GET query tools with flat replies and prevents caching patient ident
   try {
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
+    const headers = { 'x-api-key': process.env.INTEGRATION_API_TOKEN! };
+    const callHeaders = { ...headers, 'x-sarvam-interaction-id': interactionId };
+    const resolveParams = new URLSearchParams({
+      clinic_phone: '+914400000001',
+      caller_phone: callerPhone,
+    });
+    const resolved = await app.inject({
+      headers: callHeaders,
+      method: 'GET',
+      url: `/v1/api/tools/clinic-by-phone?${resolveParams}`,
+    });
+    expect(resolved.statusCode).toBe(200);
+    expect(resolved.json()).toMatchObject({
+      found: true,
+      clinicId,
+      sessionId,
+      callerPhoneVerified: true,
+    });
+    expect(getOrCreateSarvamCall).toHaveBeenCalledWith(clinicId, interactionId, callerPhone);
+
+    const statusParams = new URLSearchParams({ clinic_id: clinicId, phone: query.phone });
+    const statusUrl = `/v1/api/tools/appointment-status?${statusParams}`;
+    const status = await app.inject({ headers: callHeaders, method: 'GET', url: statusUrl });
+    expect(status.statusCode).toBe(200);
+    expect(status.headers['cache-control']).toBe('no-store, private');
+    expect(status.json()).toEqual({ found: false, error: '' });
+    expect(listAppointmentCandidates).toHaveBeenCalledWith(
+      clinicId,
+      expect.arrayContaining([query.phone]),
+    );
+
+    const unrelatedCall = await app.inject({
+      headers: { ...callHeaders, 'x-sarvam-interaction-id': 'another-interaction' },
+      method: 'GET',
+      url: statusUrl,
+    });
+    expect(unrelatedCall.json()).toEqual({ found: false, error: 'verified_call_required' });
+
+    statusParams.set('phone', '9876543211');
+    const mismatchedCaller = await app.inject({
+      headers: callHeaders,
+      method: 'GET',
+      url: `/v1/api/tools/appointment-status?${statusParams}`,
+    });
+    expect(mismatchedCaller.json()).toEqual({ found: false, error: 'verified_call_required' });
+    expect(listAppointmentCandidates).toHaveBeenCalledTimes(1);
+
+    const legacyStatus = await app.inject({
+      headers,
+      method: 'GET',
+      url: `${statusUrl}&session_id=${sessionId}`,
+    });
+    expect(legacyStatus.json()).toEqual({ found: false, error: '' });
+
     const params = new URLSearchParams({ ...query, patient_name: 'Rajan' });
     for (const [route, expected] of [
       ['patient-names', { patientNamesText: 'Rajan', patientCount: 1 }],
       ['patient-doctor', { patientName: 'Rajan', doctorId: 'doctor-a', doctorName: 'Asha' }],
     ] as const) {
       const response = await app.inject({
-        headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
+        headers,
         method: 'GET',
         url: `/v1/api/tools/${route}?${params}`,
       });

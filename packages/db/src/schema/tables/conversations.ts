@@ -1,4 +1,5 @@
-import { jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { isNotNull } from 'drizzle-orm';
+import { jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export const conversationSessions = pgTable(
   'conversation_sessions',
@@ -8,6 +9,7 @@ export const conversationSessions = pgTable(
     channel: text('channel').notNull(),
     patientPhone: text('patient_phone'),
     verifiedCallerPhone: text('verified_caller_phone'),
+    sarvamInteractionId: text('sarvam_interaction_id'),
     patientId: uuid('patient_id'),
     languageCode: text('language_code').notNull().default('ta_tanglish'),
     languageSource: text('language_source'),
@@ -21,6 +23,9 @@ export const conversationSessions = pgTable(
   },
   (table) => ({
     clinicSessionIdUnique: unique().on(table.clinicId, table.id),
+    sarvamInteractionUnique: uniqueIndex('idx_conversation_sessions_sarvam_interaction')
+      .on(table.clinicId, table.sarvamInteractionId)
+      .where(isNotNull(table.sarvamInteractionId)),
   }),
 );
 
