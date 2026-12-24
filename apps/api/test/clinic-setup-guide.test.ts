@@ -17,6 +17,7 @@ const completeChecklist = {
   doctorServiceMappingDone: true,
   doctorSchedulesDone: true,
   bookingRulesDone: true,
+  bookingRulesConfirmedAt: new Date('2026-11-01T00:00:00Z'),
   knowledgeBaseDone: false,
   notificationSetupDone: false,
   telephonySetupDone: false,
@@ -40,7 +41,14 @@ function createHarness() {
     value: { clinics } as unknown as Repositories,
   });
   Object.defineProperty(service, 'dbService', { value: dbService });
-  return { service, clinics, dbService };
+  const readiness = vi.spyOn(service, 'assessAgentReadiness').mockResolvedValue({
+    ready: true,
+    missing: [],
+  });
+  clinics.findOnboardingChecklist.mockResolvedValue([
+    { ...completeChecklist, bookingRulesDone: false },
+  ]);
+  return { service, clinics, dbService, readiness };
 }
 
 describe('clinic setup guide completion', () => {
@@ -50,7 +58,10 @@ describe('clinic setup guide completion', () => {
     const { service, clinics } = createHarness();
     clinics.findOnboardingChecklist.mockResolvedValue([]);
 
-    await expect(service.getSetupGuide(CLINIC_ID)).resolves.toEqual({ completedOnce: false });
+    await expect(service.getSetupGuide(CLINIC_ID)).resolves.toEqual({
+      completedOnce: false,
+      bookingRulesConfirmed: false,
+    });
   });
 
   it('requires every booking setup flag before reporting completed once', async () => {
@@ -59,9 +70,32 @@ describe('clinic setup guide completion', () => {
       { ...completeChecklist, bookingRulesDone: false },
     ]);
 
-    await expect(service.getSetupGuide(CLINIC_ID)).resolves.toEqual({ completedOnce: false });
+    await expect(service.getSetupGuide(CLINIC_ID)).resolves.toEqual({
+      completedOnce: false,
+      bookingRulesConfirmed: true,
+    });
     clinics.findOnboardingChecklist.mockResolvedValue([completeChecklist]);
-    await expect(service.getSetupGuide(CLINIC_ID)).resolves.toEqual({ completedOnce: true });
+    await expect(service.getSetupGuide(CLINIC_ID)).resolves.toEqual({
+      completedOnce: true,
+      bookingRulesConfirmed: true,
+    });
+  });
+
+  it('requires explicit confirmation even when the old checklist was complete', async () => {
+    const { service, clinics, readiness } = createHarness();
+    clinics.findOnboardingChecklist.mockResolvedValue([
+      { ...completeChecklist, bookingRulesConfirmedAt: null },
+    ]);
+    readiness.mockResolvedValue({ ready: false, missing: ['booking_rules_confirmation'] });
+
+    await expect(service.getSetupGuide(CLINIC_ID)).resolves.toEqual({
+      completedOnce: false,
+      bookingRulesConfirmed: false,
+    });
+    await expect(service.completeSetupGuide(CLINIC_ID, ADMIN_ID)).rejects.toMatchObject({
+      code: 'CLINIC_SETUP_INCOMPLETE',
+    });
+    expect(clinics.completeClinicSetupGuide).not.toHaveBeenCalled();
   });
 
   it('records and audits the first completion transition', async () => {
@@ -73,6 +107,7 @@ describe('clinic setup guide completion', () => {
 
     await expect(service.completeSetupGuide(CLINIC_ID, ADMIN_ID)).resolves.toEqual({
       completedOnce: true,
+      bookingRulesConfirmed: true,
     });
     expect(dbService.insertAuditLog).toHaveBeenCalledOnce();
     expect(dbService.insertAuditLog).toHaveBeenCalledWith(
@@ -95,6 +130,7 @@ describe('clinic setup guide completion', () => {
 
     await expect(service.completeSetupGuide(CLINIC_ID, ADMIN_ID)).resolves.toEqual({
       completedOnce: true,
+      bookingRulesConfirmed: true,
     });
     expect(dbService.insertAuditLog).not.toHaveBeenCalled();
   });

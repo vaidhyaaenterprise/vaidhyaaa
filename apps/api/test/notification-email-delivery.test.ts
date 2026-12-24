@@ -10,6 +10,7 @@ const { repository } = vi.hoisted(() => ({
     findById: vi.fn(),
     findSentByDeduplicationKey: vi.fn(),
     claimForProcessing: vi.fn(),
+    ownsDeliveryLease: vi.fn(),
     markSent: vi.fn(),
     markFailed: vi.fn(),
     markCancelled: vi.fn(),
@@ -70,6 +71,7 @@ beforeEach(() => {
   repository.findById.mockResolvedValue([event]);
   repository.findSentByDeduplicationKey.mockResolvedValue([]);
   repository.claimForProcessing.mockResolvedValue(event);
+  repository.ownsDeliveryLease.mockResolvedValue(true);
   repository.markSent.mockImplementation(async (_clinic, _id, providerResponse) => ({
     ...event,
     status: 'sent',
@@ -81,6 +83,13 @@ beforeEach(() => {
 });
 
 describe('notification delivery retries and existing channels', () => {
+  it('skips sending if the clinic closes after the worker claimed the notification', async () => {
+    repository.ownsDeliveryLease.mockResolvedValueOnce(false);
+    await expect(service.deliverNotificationEvent(CLINIC_ID, EVENT_ID)).resolves.toBeNull();
+    expect(email.sendNotificationEmail).not.toHaveBeenCalled();
+    expect(repository.markSent).not.toHaveBeenCalled();
+  });
+
   it('keeps provider failures in the normal retry flow and reuses the same email idempotency key', async () => {
     email.sendNotificationEmail.mockRejectedValueOnce(new Error('Email provider unavailable'));
     await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);

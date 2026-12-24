@@ -160,7 +160,7 @@ export function AppointmentCard({
   const getVisitTypeBadge = () => {
     return (
       <span
-        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+        className={`rounded-full border px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${
           appointment.visitType === 'new'
             ? 'border-purple-300 bg-purple-50 text-purple-700'
             : 'border-brand-300 bg-brand-50 text-brand-700'
@@ -173,7 +173,7 @@ export function AppointmentCard({
 
   const getSourceBadge = () => {
     return (
-      <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+      <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-slate-600">
         {appointment.source === 'agent'
           ? 'Bot'
           : appointment.source === 'manual'
@@ -184,7 +184,7 @@ export function AppointmentCard({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <article className="border-t border-slate-200 py-3 first:border-t-0">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="flex-1">
           <div className="mb-2 flex items-center gap-2 flex-wrap">
@@ -440,6 +440,6 @@ export function AppointmentCard({
           )}
         </div>
       )}
-    </div>
+    </article>
   );
 }

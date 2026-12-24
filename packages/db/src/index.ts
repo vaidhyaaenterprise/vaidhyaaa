@@ -22,6 +22,7 @@ export { schema, SCHEMA_BASELINE, type VaidyaSchema } from './schema';
 export * from './schema';
 
 export { DatabaseService, type AuditLogInsert } from './services/database.service';
+export { clinicNotDeleted } from './repositories/clinic-deletion';
 export {
   ACTIVE_APPOINTMENT_STATUSES,
   ACTIVE_HOLD_STATUS,

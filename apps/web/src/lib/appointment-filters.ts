@@ -1,4 +1,8 @@
-import type { Appointment, AppointmentActivity } from '@/components/pages/appointments/types';
+import type {
+  Appointment,
+  AppointmentActionRequest,
+  AppointmentActivity,
+} from '@/components/pages/appointments/types';
 
 export const APPOINTMENT_ACTIVITY_RETENTION_DAYS = 3;
 
@@ -34,6 +38,56 @@ function shiftIsoDate(date: string, days: number): string {
     Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days),
   );
   return shifted.toISOString().slice(0, 10);
+}
+
+export function exactTimeInputValue(value: string): string {
+  const match = value.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+  return match ? `${match[1]}:${match[2]}` : '';
+}
+
+export function getRequestedRescheduleSlot(request: AppointmentActionRequest) {
+  return {
+    date: request.requestedSlotDate || request.requestedDate,
+    time:
+      exactTimeInputValue(request.requestedSlotTime ?? '') ||
+      exactTimeInputValue(request.requestedTime),
+  };
+}
+
+export function groupAppointmentActionRequests(
+  requests: readonly AppointmentActionRequest[],
+  clinicNow: { date: string; time: string } | null,
+  selectedDate: string,
+) {
+  const pending: AppointmentActionRequest[] = [];
+  const missed: Array<{ request: AppointmentActionRequest; start: string }> = [];
+  const retentionStart = clinicNow
+    ? shiftIsoDate(clinicNow.date, -APPOINTMENT_ACTIVITY_RETENTION_DAYS)
+    : '';
+
+  for (const request of requests) {
+    if (request.status !== 'pending' && request.status !== 'rejected') continue;
+    if (request.actionType === 'reschedule' && clinicNow) {
+      const { date, time } = getRequestedRescheduleSlot(request);
+      // A date-only request remains actionable through the clinic's requested day.
+      const hasPassed =
+        date && (date < clinicNow.date || (date === clinicNow.date && time && time <= clinicNow.time));
+      if (hasPassed) {
+        const matchesFilter = !selectedDate || date === selectedDate;
+        const includeOlderPending = date === selectedDate && request.status === 'pending';
+        if (matchesFilter && (date >= retentionStart || includeOlderPending)) {
+          missed.push({ request, start: `${date}T${time}` });
+        }
+        continue;
+      }
+    }
+    if (request.status === 'pending') pending.push(request);
+  }
+
+  return {
+    pending,
+    missed: missed.sort((a, b) => b.start.localeCompare(a.start)).map(({ request }) => request),
+  };
 }
 
 function dateInTimezone(value: Date, timezone: string): string | null {
@@ -107,10 +161,19 @@ export function filterMissedPendingAppointments<T extends Appointment>(
     .sort(compareAppointmentStartDescending);
 }
 
+export function filterRecentAppointments<T extends Appointment>(
+  appointments: readonly T[],
+  clinicDate: string,
+): T[] {
+  const retentionStartDate = shiftIsoDate(clinicDate, -APPOINTMENT_ACTIVITY_RETENTION_DAYS);
+
+  return appointments.filter(
+    (appointment) => appointment.appointmentDate >= retentionStartDate,
+  );
+}
+
 /**
- * Cancellation history is retained for three clinic-calendar days after the
- * cancellation. Reschedule history is retained through three days after the
- * appointment's latest scheduled date.
+ * Keep both kinds of change through the third clinic day after they were saved.
  */
 export function filterRetainedAppointmentActivities<T extends AppointmentActivity>(
   activities: readonly T[],
@@ -120,12 +183,8 @@ export function filterRetainedAppointmentActivities<T extends AppointmentActivit
   const retentionStartDate = shiftIsoDate(clinicDate, -APPOINTMENT_ACTIVITY_RETENTION_DAYS);
 
   return latestAppointmentActivities(activities).filter((activity) => {
-    if (activity.actionType === 'reschedule') {
-      return activity.appointmentDate >= retentionStartDate;
-    }
-
-    const cancellationDate = dateInTimezone(new Date(activity.occurredAt), clinicTimezone);
-    return cancellationDate !== null && cancellationDate >= retentionStartDate;
+    const changeDate = dateInTimezone(new Date(activity.occurredAt), clinicTimezone);
+    return changeDate !== null && changeDate >= retentionStartDate;
   });
 }
 

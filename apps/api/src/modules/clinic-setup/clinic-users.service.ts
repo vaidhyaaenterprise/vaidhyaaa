@@ -312,7 +312,10 @@ export class ClinicUsersService {
           updates.updatedAt = new Date();
           const [user] = await tx
             .update(users)
-            .set(updates)
+            .set({
+              ...updates,
+              ...(updates.passwordHash ? { sessionVersion: sql`${users.sessionVersion} + 1` } : {}),
+            })
             .where(eq(users.id, target.user.id))
             .returning();
           if (!user) {
@@ -326,7 +329,13 @@ export class ClinicUsersService {
           if (input.phone !== target.membership.notificationPhone) changedFields.push('phone');
           const [membership] = await tx
             .update(clinicUsers)
-            .set({ notificationPhone: input.phone, updatedAt: new Date() })
+            .set({
+              notificationPhone: input.phone,
+              ...(input.phone !== target.membership.notificationPhone
+                ? { notificationPhoneVerifiedAt: null }
+                : {}),
+              updatedAt: new Date(),
+            })
             .where(
               and(
                 eq(clinicUsers.clinicId, clinicId),

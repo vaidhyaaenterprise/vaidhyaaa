@@ -6,6 +6,7 @@ import type {
   DoctorServiceApiRow,
   ServiceApiRow,
 } from '@/lib/api/clinic-clinical';
+import type { ClinicSetupGuideStatus } from '@/lib/api/clinic-settings';
 
 export type ClinicSetupStepId = 'doctors' | 'hours' | 'schedules' | 'booking';
 export type ClinicSetupProgress = {
@@ -50,7 +51,7 @@ const STEPS: Array<{ id: ClinicSetupStepId; title: string; description: string }
   {
     id: 'booking',
     title: 'Set booking rules',
-    description: 'Choose a slot duration and patient capacity for the doctor.',
+    description: 'Review and save the slot duration and patient capacity.',
   },
 ];
 
@@ -126,7 +127,7 @@ function overlapsDates(left: EffectiveWindow, right: EffectiveWindow, today: str
 export function computeClinicSetupProgress(
   input: ClinicSetupSnapshot,
   today: string,
-  completedOnce = false,
+  guide: ClinicSetupGuideStatus = { completed_once: false, booking_rules_confirmed: false },
 ): ClinicSetupProgress {
   const doctors = new Set(input.doctors.filter((row) => row.active).map((row) => row.id));
   const services = new Set(input.services.filter((row) => row.active).map((row) => row.id));
@@ -163,7 +164,7 @@ export function computeClinicSetupProgress(
     doctors: pairs.length > 0,
     hours: hours.length > 0,
     schedules: pairSchedules.some(({ schedules }) => schedules.length > 0),
-    booking: hasBookingRules,
+    booking: hasBookingRules && guide.booking_rules_confirmed,
   };
   const steps = STEPS.map((step) => ({
     ...step,
@@ -176,6 +177,6 @@ export function computeClinicSetupProgress(
     steps,
     completedCount,
     complete,
-    guidanceComplete: completedOnce || complete,
+    guidanceComplete: guide.completed_once || complete,
   };
 }

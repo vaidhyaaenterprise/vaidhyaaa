@@ -2,7 +2,7 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -13,7 +13,9 @@ import {
   type DoctorAnalyticsTrendGroups,
 } from '@/lib/api/doctor-analytics';
 
-type GroupBy = 'daily' | 'weekly' | 'monthly';
+import { formatTrendPeriod, periodXPercent, TrendDateAxis } from './TrendDateAxis';
+
+type GroupBy = keyof DoctorAnalyticsTrendGroups;
 type ChartType = 'bar' | 'line';
 
 type TrendValueKey = 'total' | 'new_patients' | 'follow_ups';
@@ -269,19 +271,19 @@ export function AnalyticsDashboard({
           <table className="w-full border-collapse">
             <thead>
               <tr>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Month
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Confirmed Appointments
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Newly Confirmed
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Follow-up Appointments
                 </th>
-                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                <th className="border-b border-slate-100 px-3 py-[10px] text-left text-xs font-extrabold uppercase tracking-wide text-slate-600">
                   Avg Confirmed / Day
                 </th>
               </tr>
@@ -293,12 +295,12 @@ export function AnalyticsDashboard({
                     <td className="px-3 py-3 text-sm font-bold text-slate-900">{row.label}</td>
                     <td className="px-3 py-3 text-sm text-slate-700">{row.total}</td>
                     <td className="px-3 py-3">
-                      <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-[10px] py-0.5 text-[11px] font-extrabold text-blue-700">
+                      <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-[10px] py-0.5 text-xs font-extrabold text-blue-700">
                         {row.new_patients}
                       </span>
                     </td>
                     <td className="px-3 py-3">
-                      <span className="inline-block rounded-full border border-green-200 bg-green-50 px-[10px] py-0.5 text-[11px] font-extrabold text-green-700">
+                      <span className="inline-block rounded-full border border-green-200 bg-green-50 px-[10px] py-0.5 text-xs font-extrabold text-green-700">
                         {row.follow_ups}
                       </span>
                     </td>
@@ -352,7 +354,6 @@ function TrendCard({
   const hasData = data.some((point) => visibleSeries.some((item) => point[item.key] > 0));
   const statusSlug = statusLabel.toLowerCase();
   const totalColor = series[0]?.color ?? TREND_COLORS.confirmed;
-  const accentColor = visibleSeries[0]?.color ?? totalColor;
 
   function toggleSeries(key: TrendValueKey) {
     setVisibleSeriesKeys((current) => {
@@ -368,16 +369,15 @@ function TrendCard({
   return (
     <section
       data-testid={`${statusSlug}-trend-card`}
-      className="rounded-[22px] border border-t-4 border-slate-200 bg-white p-5 shadow-sm"
-      style={{ borderTopColor: totalColor }}
+      className="min-w-0 rounded-[22px] border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
     >
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-extrabold text-slate-900">{title}</h2>
             <span
-              className="rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide"
-              style={{ color: accentColor, backgroundColor: `${accentColor}14` }}
+              className="rounded-full px-2.5 py-1 text-xs font-black uppercase tracking-wide"
+              style={{ color: totalColor, backgroundColor: `${totalColor}14` }}
             >
               {statusLabel === 'Confirmed' ? 'Confirmed total' : 'Visited only'}
             </span>
@@ -399,23 +399,16 @@ function TrendCard({
           />
         </div>
       </div>
-      <div className="min-h-[280px]">
+      <div className="min-h-[244px] sm:min-h-[280px]">
         {hasData ? (
-          chartType === 'bar' ? (
-            <BarChart
-              chartId={chartId}
-              statusLabel={statusLabel}
-              data={data}
-              series={visibleSeries}
-            />
-          ) : (
-            <LineChart
-              chartId={chartId}
-              statusLabel={statusLabel}
-              data={data}
-              series={visibleSeries}
-            />
-          )
+          <TrendChart
+            chartId={chartId}
+            chartType={chartType}
+            groupBy={groupBy}
+            statusLabel={statusLabel}
+            data={data}
+            series={visibleSeries}
+          />
         ) : (
           <EmptyPanel
             message={`No selected ${statusLabel.toLowerCase()} appointment trend data is available yet.`}
@@ -427,7 +420,7 @@ function TrendCard({
         aria-label={`${statusLabel} trend series`}
         className="mt-3 flex flex-wrap items-center justify-center gap-2"
       >
-        <span className="mr-1 text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+        <span className="mr-1 text-xs font-extrabold uppercase tracking-wide text-slate-600">
           Display
         </span>
         {series.map((item) => {
@@ -444,7 +437,7 @@ function TrendCard({
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors disabled:cursor-not-allowed ${
                 selected
                   ? 'border-slate-300 bg-white text-slate-700 shadow-sm'
-                  : 'border-slate-200 bg-slate-50 text-slate-400 hover:bg-white hover:text-slate-600'
+                  : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-white hover:text-slate-700'
               }`}
             >
               <span
@@ -498,7 +491,7 @@ function FilterBox<T extends string>({
           type="button"
           aria-pressed={value === opt}
           onClick={() => onChange(opt)}
-          className={`rounded-[10px] border px-[13px] py-[7px] text-[13px] font-bold transition-colors ${
+          className={`min-h-9 rounded-[10px] border px-2.5 py-[7px] text-xs font-bold transition-colors sm:px-[13px] sm:text-[13px] ${
             value === opt
               ? 'border-brand-700 bg-brand-50 text-brand-700'
               : 'border-transparent bg-white text-slate-600 hover:text-slate-900'
@@ -533,22 +526,18 @@ function trendScale(data: DoctorAnalyticsPoint[], series: TrendSeries): CountSca
   return buildCountScale(data.flatMap((point) => series.map((item) => point[item.key])));
 }
 
-function periodXPercent(index: number, length: number): number {
-  return ((index + 0.5) / Math.max(length, 1)) * 100;
-}
-
 function CountChartFrame({
   ariaLabel,
   testId,
   scale,
-  labels,
+  axis,
   compact = false,
   children,
 }: {
   ariaLabel: string;
   testId: string;
   scale: CountScale;
-  labels: string[];
+  axis: ReactNode;
   compact?: boolean;
   children: ReactNode;
 }) {
@@ -558,13 +547,15 @@ function CountChartFrame({
       aria-label={ariaLabel}
       data-testid={testId}
       className={`grid min-w-0 grid-cols-[2.25rem_minmax(0,1fr)] gap-x-2 ${
-        compact ? 'grid-rows-[180px_auto]' : 'grid-rows-[220px_auto]'
+        compact
+          ? 'grid-rows-[auto_180px_auto]'
+          : 'grid-rows-[auto_188px_auto] sm:grid-rows-[auto_220px_auto]'
       }`}
     >
+      <span className="col-span-2 pb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+        Count
+      </span>
       <div className="relative" aria-label="Count axis">
-        <span className="absolute -top-5 right-0 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">
-          Count
-        </span>
         {scale.ticks.map((tick) => {
           const isMinimum = tick === 0;
           const isMaximum = tick === scale.max;
@@ -572,7 +563,7 @@ function CountChartFrame({
             <span
               key={tick}
               data-axis-value={tick}
-              className="absolute right-0 text-[11px] tabular-nums text-slate-500"
+              className="absolute right-0 text-xs tabular-nums text-slate-500"
               style={{
                 top: `${100 - (tick / scale.max) * 100}%`,
                 transform: isMinimum
@@ -588,27 +579,19 @@ function CountChartFrame({
         })}
       </div>
       <div className="relative min-w-0 border-b border-slate-200">
-        {scale.ticks.map((tick) => (
-          <span
-            key={tick}
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 border-t border-slate-100"
-            style={{ top: `${100 - (tick / scale.max) * 100}%` }}
-          />
-        ))}
+        {scale.ticks
+          .filter((tick) => tick > 0)
+          .map((tick) => (
+            <span
+              key={tick}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 border-t border-slate-100"
+              style={{ top: `${100 - (tick / scale.max) * 100}%` }}
+            />
+          ))}
         {children}
       </div>
-      <div className="col-start-2 flex min-w-0 gap-1 pt-2">
-        {labels.map((label, index) => (
-          <span
-            key={`${label}-${index}`}
-            title={label}
-            className="min-w-0 flex-1 truncate text-center text-[11px] text-slate-500"
-          >
-            {label}
-          </span>
-        ))}
-      </div>
+      <div className="col-start-2 min-w-0">{axis}</div>
     </div>
   );
 }
@@ -620,8 +603,7 @@ function TrendInteractionLayer({
   series,
   scale,
   accentColor,
-  activeIndex,
-  setActiveIndex,
+  groupBy,
 }: {
   chartId: string;
   statusLabel: string;
@@ -629,21 +611,70 @@ function TrendInteractionLayer({
   series: TrendSeries;
   scale: CountScale;
   accentColor: string;
-  activeIndex: number | null;
-  setActiveIndex: (index: number | null) => void;
+  groupBy: GroupBy;
 }) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [focusIndex, setFocusIndex] = useState(0);
+  const periodLabels = useMemo(
+    () => data.map((point) => formatTrendPeriod(point, groupBy)),
+    [data, groupBy],
+  );
+
+  useEffect(() => {
+    setActiveIndex(null);
+    setFocusIndex(0);
+  }, [data, series]);
+
   const active = activeIndex === null ? null : data[activeIndex];
+  const activeLabel = activeIndex === null ? '' : periodLabels[activeIndex];
   const activeX = activeIndex === null ? 50 : periodXPercent(activeIndex, data.length);
   const activeValue = active ? Math.max(0, ...series.map((item) => active[item.key])) : 0;
   const activeY = active ? 100 - (activeValue / scale.max) * 100 : 50;
   const placeBelow = activeY < 32;
 
+  function handlePeriodKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number;
+    switch (event.key) {
+      case 'ArrowLeft':
+        nextIndex = Math.max(0, index - 1);
+        break;
+      case 'ArrowRight':
+        nextIndex = Math.min(data.length - 1, index + 1);
+        break;
+      case 'Home':
+        nextIndex = 0;
+        break;
+      case 'End':
+        nextIndex = data.length - 1;
+        break;
+      case 'Escape':
+        setActiveIndex(null);
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const button = event.currentTarget.parentElement?.children[nextIndex] as
+      | HTMLButtonElement
+      | undefined;
+    button?.focus({ preventScroll: true });
+  }
+
   return (
     <>
-      <div className="absolute inset-0 z-10 flex">
+      <p id={`${chartId}-keyboard-help`} className="sr-only">
+        Use the left and right arrow keys to inspect each period. Home and End move to the first or
+        last period.
+      </p>
+      <div
+        role="group"
+        aria-label={`${statusLabel} ${groupBy} periods`}
+        aria-describedby={`${chartId}-keyboard-help`}
+        className="absolute inset-0 z-10 flex"
+      >
         {data.map((point, index) => {
           const tooltipId = `${chartId}-tooltip-${point.period_start}`;
-          const description = `${point.label}: ${series
+          const description = `${periodLabels[index]}: ${series
             .map((item) => `${item.label} ${point[item.key]}`)
             .join(', ')}`;
           return (
@@ -654,19 +685,18 @@ function TrendInteractionLayer({
               aria-label={`Show ${statusLabel.toLowerCase()} values for ${description}`}
               aria-expanded={activeIndex === index}
               aria-describedby={activeIndex === index ? tooltipId : undefined}
+              tabIndex={focusIndex === index ? 0 : -1}
               onMouseEnter={() => setActiveIndex(index)}
               onMouseLeave={(event) => {
                 if (document.activeElement !== event.currentTarget) setActiveIndex(null);
               }}
-              onFocus={() => setActiveIndex(index)}
-              onBlur={() => setActiveIndex(null)}
-              onClick={() => setActiveIndex(activeIndex === index ? null : index)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  setActiveIndex(null);
-                  event.currentTarget.blur();
-                }
+              onFocus={() => {
+                setFocusIndex(index);
+                setActiveIndex(index);
               }}
+              onBlur={() => setActiveIndex(null)}
+              onClick={() => setActiveIndex(index)}
+              onKeyDown={(event) => handlePeriodKey(event, index)}
               className="group relative h-full min-w-0 flex-1 cursor-crosshair appearance-none border-0 bg-transparent p-0 focus-visible:outline-none"
             >
               <span
@@ -695,7 +725,7 @@ function TrendInteractionLayer({
               transform: `translate(-50%, ${placeBelow ? '0' : '-100%'})`,
             }}
           >
-            <p className="mb-1 font-extrabold">{active.label}</p>
+            <p className="mb-1 font-extrabold">{activeLabel}</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-slate-200">
               {series.map((item) => (
                 <span key={item.key} className="contents">
@@ -715,38 +745,41 @@ function TrendAccessibleSummary({
   data,
   statusLabel,
   series,
+  groupBy,
 }: {
   data: DoctorAnalyticsPoint[];
   statusLabel: string;
   series: TrendSeries;
+  groupBy: GroupBy;
 }) {
   return (
     <ul className="sr-only" aria-label={`${statusLabel} appointment trend values`}>
       {data.map((point) => (
         <li key={point.period_start}>
-          {point.label}: {series.map((item) => `${item.label} ${point[item.key]}`).join(', ')}
+          {formatTrendPeriod(point, groupBy)}:{' '}
+          {series.map((item) => `${item.label} ${point[item.key]}`).join(', ')}
         </li>
       ))}
     </ul>
   );
 }
 
-function BarChart({
+function TrendChart({
   chartId,
+  chartType,
+  groupBy,
   statusLabel,
   data,
   series,
 }: {
   chartId: string;
+  chartType: ChartType;
+  groupBy: GroupBy;
   statusLabel: string;
   data: DoctorAnalyticsPoint[];
   series: TrendSeries;
 }) {
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const scale = trendScale(data, series);
-  const accentColor = series[0]?.color ?? TREND_COLORS.confirmed;
-
-  useEffect(() => setActiveIndex(null), [data, series]);
 
   return (
     <>
@@ -754,132 +787,114 @@ function BarChart({
         ariaLabel={`${statusLabel} appointment trend chart`}
         testId={chartId}
         scale={scale}
-        labels={data.map((point) => point.label)}
+        axis={<TrendDateAxis data={data} groupBy={groupBy} />}
       >
-        <div className="pointer-events-none absolute inset-0 flex items-end">
-          {data.map((point) => (
-            <div
-              key={point.period_start}
-              className="flex h-full min-w-0 flex-1 items-end justify-center gap-1 px-1"
-            >
-              {series.map((item) => {
-                const value = point[item.key];
-                return (
-                  <div
-                    key={item.key}
-                    className="min-w-[3px] max-w-[18px] flex-1 rounded-t-[5px]"
-                    style={{
-                      height: value > 0 ? `${Math.max(3, (value / scale.max) * 100)}%` : '2px',
-                      background: item.color,
-                      opacity: value > 0 ? 1 : 0.35,
-                    }}
-                    title={`${point.label}: ${item.label} ${value}`}
-                  />
-                );
-              })}
-            </div>
-          ))}
-        </div>
+        {chartType === 'bar' ? (
+          <TrendBars data={data} series={series} scale={scale} />
+        ) : (
+          <TrendLines data={data} series={series} scale={scale} />
+        )}
         <TrendInteractionLayer
+          key={chartType}
           chartId={chartId}
           statusLabel={statusLabel}
           data={data}
           series={series}
           scale={scale}
-          accentColor={accentColor}
-          activeIndex={activeIndex}
-          setActiveIndex={setActiveIndex}
+          accentColor={series[0]?.color ?? TREND_COLORS.confirmed}
+          groupBy={groupBy}
         />
       </CountChartFrame>
-      <TrendAccessibleSummary data={data} statusLabel={statusLabel} series={series} />
+      <TrendAccessibleSummary
+        data={data}
+        statusLabel={statusLabel}
+        series={series}
+        groupBy={groupBy}
+      />
     </>
   );
 }
 
-function LineChart({
-  chartId,
-  statusLabel,
-  data,
-  series,
-}: {
-  chartId: string;
-  statusLabel: string;
+type TrendPlotProps = {
   data: DoctorAnalyticsPoint[];
   series: TrendSeries;
-}) {
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const scale = trendScale(data, series);
-  const accentColor = series[0]?.color ?? TREND_COLORS.confirmed;
+  scale: CountScale;
+};
+
+function TrendBars({ data, series, scale }: TrendPlotProps) {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-end">
+      {data.map((point) => (
+        <div key={point.period_start} className="flex h-full min-w-0 flex-1 justify-center">
+          <div className="flex h-full w-4/5 max-w-16 items-end justify-center gap-[5%]">
+            {series.map((item) => (
+              <div
+                key={item.key}
+                className="min-w-0 max-w-[18px] flex-1 rounded-t-[5px]"
+                style={{
+                  height: `${(point[item.key] / scale.max) * 100}%`,
+                  background: item.color,
+                }}
+                title={`${point.label}: ${item.label} ${point[item.key]}`}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TrendLines({ data, series, scale }: TrendPlotProps) {
   const seriesPoints = series.map((item) => ({
     ...item,
     points: data.map((point, index) => {
       const value = point[item.key];
       const x = periodXPercent(index, data.length) * 10;
-      const y = 214 - (value / scale.max) * 208;
+      const y = 220 - (value / scale.max) * 220;
       return { x, y, value, point };
     }),
   }));
-  useEffect(() => setActiveIndex(null), [data, series]);
-
   return (
-    <>
-      <CountChartFrame
-        ariaLabel={`${statusLabel} appointment trend chart`}
-        testId={chartId}
-        scale={scale}
-        labels={data.map((point) => point.label)}
-      >
-        <svg
-          viewBox="0 0 1000 220"
-          aria-hidden="true"
-          focusable="false"
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-        >
-          {seriesPoints.map((series) => (
-            <polyline
-              key={series.key}
-              points={series.points.map((point) => `${point.x},${point.y}`).join(' ')}
-              fill="none"
-              stroke={series.color}
-              strokeWidth={series.key === 'total' ? 4 : 3}
-              vectorEffect="non-scaling-stroke"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          ))}
-          {seriesPoints.flatMap((series) =>
-            series.points.map((point) => (
-              <circle
-                key={`${series.key}-${point.point.period_start}`}
-                cx={point.x}
-                cy={point.y}
-                r={series.key === 'total' ? 6 : 5}
-                fill={series.color}
-                stroke="white"
-                strokeWidth="2"
-                vectorEffect="non-scaling-stroke"
-              >
-                <title>
-                  {point.point.label}: {series.label} {point.value}
-                </title>
-              </circle>
-            )),
-          )}
-        </svg>
-        <TrendInteractionLayer
-          chartId={chartId}
-          statusLabel={statusLabel}
-          data={data}
-          series={series}
-          scale={scale}
-          accentColor={accentColor}
-          activeIndex={activeIndex}
-          setActiveIndex={setActiveIndex}
+    <svg
+      viewBox="0 0 1000 220"
+      aria-hidden="true"
+      focusable="false"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+    >
+      {seriesPoints.map((series) => (
+        <polyline
+          key={series.key}
+          points={series.points.map((point) => `${point.x},${point.y}`).join(' ')}
+          fill="none"
+          stroke={series.color}
+          strokeWidth={series.key === 'total' ? 3 : 2}
+          vectorEffect="non-scaling-stroke"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
-      </CountChartFrame>
-      <TrendAccessibleSummary data={data} statusLabel={statusLabel} series={series} />
-    </>
+      ))}
+      {data.length <= 16 &&
+        seriesPoints.flatMap((series) =>
+          series.points.map((point) => (
+            <circle
+              key={`${series.key}-${point.point.period_start}`}
+              cx={point.x}
+              cy={point.y}
+              r={series.key === 'total' ? 6 : 5}
+              fill={series.color}
+              stroke="white"
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            >
+              <title>
+                {point.point.label}: {series.label} {point.value}
+              </title>
+            </circle>
+          )),
+        )}
+    </svg>
   );
 }
 
@@ -902,7 +917,19 @@ function AgeDistribution({ data }: { data: Array<{ label: string; count: number 
       ariaLabel="Patient age distribution"
       testId="age-distribution-chart"
       scale={scale}
-      labels={data.map((item) => item.label)}
+      axis={
+        <div className="flex min-w-0 gap-1 pt-2">
+          {data.map(({ label }) => (
+            <span
+              key={label}
+              title={label}
+              className="min-w-0 flex-1 truncate text-center text-xs text-slate-500"
+            >
+              {label}
+            </span>
+          ))}
+        </div>
+      }
       compact
     >
       <div className="absolute inset-0 z-10 flex">
@@ -933,13 +960,15 @@ function AgeDistribution({ data }: { data: Array<{ label: string; count: number 
             >
               <span className="pointer-events-none absolute inset-y-0 left-1/2 border-l-2 border-brand-700 opacity-0 group-focus-visible:opacity-40" />
               <span
-                className="pointer-events-none relative w-full max-w-[34px] rounded-t-[5px] bg-brand-700"
+                className="pointer-events-none relative w-full max-w-[34px]"
                 style={{
                   height: count > 0 ? `${Math.max(3, (count / scale.max) * 100)}%` : '2px',
-                  opacity: count > 0 ? 1 : 0.35,
                 }}
                 title={`${label}: ${count}`}
               >
+                <span
+                  className={`absolute inset-0 rounded-t-[5px] bg-brand-700 ${count === 0 ? 'opacity-[0.35]' : ''}`}
+                />
                 <span className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 text-xs font-extrabold tabular-nums text-slate-700">
                   {count}
                 </span>

@@ -8,6 +8,7 @@ import { apiSuccessBodySchema, AppError } from '@vaidya/shared';
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
 import { SlotHoldService } from '../src/modules/slots/slot-hold.service';
 import { SlotService } from '../src/modules/slots/slot.service';
+import { ConversationService } from '../src/modules/conversation/conversation.service';
 
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp } from './test-app';
@@ -25,6 +26,12 @@ function findNextBookableDate(timezone: string, minOffsetFromToday = 1): string 
     }
   }
   throw new Error('No bookable weekday found in test horizon');
+}
+
+function nextClosedSunday(): string {
+  const today = formatDateInTimezone(new Date(), TIMEZONE);
+  const daysUntilSunday = 7 - (dayOfWeekMon1(today, TIMEZONE) % 7);
+  return addDays(today, daysUntilSunday, TIMEZONE);
 }
 
 function eveningRetryMessage(date: string): string {
@@ -60,6 +67,14 @@ async function createConversation(app: NestFastifyApplication, phone = '+9192222
   expect(response.statusCode).toBe(201);
   const body = apiSuccessBodySchema.parse(response.json());
   return (body.data as { session: { id: string } }).session.id;
+}
+
+async function createVerifiedVoiceConversation(app: NestFastifyApplication, phone: string) {
+  const session = await app.get(ConversationService).createSession(
+    { clinic_id: SEED.CLINIC_ID, channel: 'voice_call', patient_phone: phone },
+    phone,
+  );
+  return session.id;
 }
 
 async function sendMessage(
@@ -124,7 +139,7 @@ describe('A02 booking capacity engine', () => {
   it('1. happy path: problem -> service -> doctor -> slots -> hold -> name -> confirmation -> appointment', async () => {
     const sessionId = await createConversation(app, '+919222222301');
 
-    const step1 = await sendMessage(app, sessionId, 'Naalaikku evening appointment venum', 'a02_hp_1');
+    const step1 = await sendMessage(app, sessionId, `${findNextBookableDate(TIMEZONE, 2)} evening appointment venum`, 'a02_hp_1');
     expect(step1.session.current_flow).toBe('booking');
     expect(step1.assistant_message.reply_template_key).toBe('booking.ask_reason');
 
@@ -194,7 +209,7 @@ describe('A02 booking capacity engine', () => {
 
   it('2. slot proposal does not create holds', async () => {
     const sessionId = await createConversation(app, '+919222222302');
-    await sendMessage(app, sessionId, 'Naalaikku evening appointment venum', 'a02_prop_1');
+    await sendMessage(app, sessionId, `${findNextBookableDate(TIMEZONE, 4)} evening appointment venum`, 'a02_prop_1');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_prop_2');
 
     const holds = await sql`
@@ -205,7 +220,7 @@ describe('A02 booking capacity engine', () => {
 
   it('3. cancel during booking releases hold and resets flow', async () => {
     const sessionId = await createConversation(app, '+919222222303');
-    await sendMessage(app, sessionId, 'Naalaikku evening appointment venum', 'a02_cancel_1');
+    await sendMessage(app, sessionId, `${findNextBookableDate(TIMEZONE, 6)} evening appointment venum`, 'a02_cancel_1');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_cancel_2');
     const held = await sendMessage(app, sessionId, '7:00', 'a02_cancel_3');
     expect(held.assistant_message.reply_template_key).toBe('booking.ask_patient_name');
@@ -231,7 +246,7 @@ describe('A02 booking capacity engine', () => {
   });
 
   it('4. capacity=2 slot allows two bookings and blocks third hold', async () => {
-    const tomorrow = addDays(formatDateInTimezone(new Date(), TIMEZONE), 1, TIMEZONE);
+    const date = findNextBookableDate(TIMEZONE, 10);
     const [slot] = await sql<{ id: string }[]>`
       SELECT id
       FROM appointment_slots
@@ -239,7 +254,7 @@ describe('A02 booking capacity engine', () => {
         AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
         AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
         AND status = 'open'
-        AND start_time::text LIKE ${`${tomorrow} 18:30:%`}
+        AND start_time::text LIKE ${`${date} 18:30:%`}
       LIMIT 1
     `;
     if (!slot) {
@@ -257,6 +272,12 @@ describe('A02 booking capacity engine', () => {
       UPDATE slot_holds
       SET status = 'released'
       WHERE clinic_id = ${SEED.CLINIC_ID} AND slot_id = ${slot.id} AND status = 'active'
+    `;
+    await sql`
+      UPDATE doctor_service_booking_rules SET capacity_per_slot = 2
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+        AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
+        AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
     `;
     await sql`
       UPDATE appointment_slots SET capacity_total = 2
@@ -280,6 +301,14 @@ describe('A02 booking capacity engine', () => {
       }),
     ).rejects.toBeInstanceOf(AppError);
 
+    await slotHold.releaseHold(SEED.CLINIC_ID, hold1.id);
+    await slotHold.releaseHold(SEED.CLINIC_ID, hold2.id);
+    await sql`
+      UPDATE doctor_service_booking_rules SET capacity_per_slot = 1
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+        AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
+        AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
+    `;
     await sql`
       UPDATE appointment_slots
       SET capacity_total = 1
@@ -288,7 +317,7 @@ describe('A02 booking capacity engine', () => {
   });
 
   it('5. concurrent hold on capacity=1 slot allows only one success', async () => {
-    const tomorrow = addDays(formatDateInTimezone(new Date(), TIMEZONE), 1, TIMEZONE);
+    const date = findNextBookableDate(TIMEZONE, 10);
     const [slot] = await sql<{ id: string }[]>`
       SELECT id
       FROM appointment_slots
@@ -296,7 +325,7 @@ describe('A02 booking capacity engine', () => {
         AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
         AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
         AND status = 'open'
-        AND start_time::text LIKE ${`${tomorrow} 19:00:%`}
+        AND start_time::text LIKE ${`${date} 19:00:%`}
       LIMIT 1
     `;
     if (!slot) {
@@ -323,9 +352,7 @@ describe('A02 booking capacity engine', () => {
     const sessionA = await createConversation(app, '+919222222304');
     const sessionB = await createConversation(app, '+919222222305');
 
-    await sendMessage(app, sessionA, 'Naalaikku evening appointment venum', 'a02_stale_a1');
-    await sendMessage(app, sessionA, 'Knee pain', 'a02_stale_a2');
-
+    await sendMessage(app, sessionA, `${findNextBookableDate(TIMEZONE, 12)} evening appointment venum`, 'a02_stale_a1');
     const step2 = await sendMessage(app, sessionA, 'Knee pain', 'a02_stale_a2');
     const proposedSlots = step2.session.collected_json.proposed_slots as Array<{
       slot_id: string;
@@ -356,7 +383,7 @@ describe('A02 booking capacity engine', () => {
 
   it('7. confirm after expired hold re-checks capacity', async () => {
     const sessionId = await createConversation(app, '+919222222306');
-    await sendMessage(app, sessionId, 'Naalaikku evening appointment venum', 'a02_exp_1');
+    await sendMessage(app, sessionId, `${findNextBookableDate(TIMEZONE, 14)} evening appointment venum`, 'a02_exp_1');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_exp_2');
     const held = await sendMessage(app, sessionId, '7:30', 'a02_exp_3');
     expect(held.assistant_message.reply_template_key).toBe('booking.ask_patient_name');
@@ -408,7 +435,7 @@ describe('A02 booking capacity engine', () => {
         'Ravi Kumar',
         'ravi kumar',
         ${phone},
-        ${phone.replace(/\D/g, '')}
+        ${phone.slice(3)}
       )
       RETURNING id
     `;
@@ -428,7 +455,18 @@ describe('A02 booking capacity engine', () => {
       )
     `;
 
-    const sessionId = await createConversation(app, phone);
+    const unverifiedSessionId = await createConversation(app, phone);
+    const unverified = await sendMessage(
+      app,
+      unverifiedSessionId,
+      'Knee pain follow-up appointment venum',
+      'a02_return_unverified',
+    );
+    expect(unverified.session.collected_json.patient_name).toBeUndefined();
+    expect(unverified.session.collected_json.patient_id).toBeUndefined();
+    expect(unverified.session.collected_json.routing_source).not.toBe('returning_patient_followup');
+
+    const sessionId = await createVerifiedVoiceConversation(app, phone);
     const response = await sendMessage(
       app,
       sessionId,
@@ -440,7 +478,7 @@ describe('A02 booking capacity engine', () => {
     expect(response.session.collected_json.routing_source).toBe('returning_patient_followup');
     expect(response.session.collected_json.patient_name).toBe('Ravi Kumar');
 
-    await sendMessage(app, sessionId, 'Naalaikku evening', 'a02_return_2');
+    await sendMessage(app, sessionId, `${findNextBookableDate(TIMEZONE, 16)} evening`, 'a02_return_2');
     const proposed = await sendMessage(app, sessionId, 'Knee pain', 'a02_return_2b');
     const slots = (proposed.session.collected_json.proposed_slots ?? []) as Array<{
       display_time: string;
@@ -461,7 +499,7 @@ describe('A02 booking capacity engine', () => {
         (${SEED.CLINIC_ID}, 'Anu Kumar', 'anu kumar', ${phone}, ${phone.replace(/\D/g, '')})
     `;
 
-    const sessionId = await createConversation(app, phone);
+    const sessionId = await createVerifiedVoiceConversation(app, phone);
     const response = await sendMessage(
       app,
       sessionId,
@@ -474,7 +512,7 @@ describe('A02 booking capacity engine', () => {
   });
 
   it('11. hold expiry stops consuming capacity', async () => {
-    const tomorrow = addDays(formatDateInTimezone(new Date(), TIMEZONE), 1, TIMEZONE);
+    const date = findNextBookableDate(TIMEZONE, 10);
     const [slot] = await sql<{ id: string }[]>`
       SELECT id
       FROM appointment_slots
@@ -482,7 +520,7 @@ describe('A02 booking capacity engine', () => {
         AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
         AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
         AND status = 'open'
-        AND start_time::text LIKE ${`${tomorrow} 19:30:%`}
+        AND start_time::text LIKE ${`${date} 19:30:%`}
       LIMIT 1
     `;
     if (!slot) {
@@ -546,7 +584,7 @@ describe('A02 booking capacity engine', () => {
     const sessionId = await createConversation(app, '+919222222311');
     await sendMessage(app, sessionId, 'Appointment venum', 'a02_date_1');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_date_2');
-    await sendMessage(app, sessionId, 'tomorrow', 'a02_date_3');
+    await sendMessage(app, sessionId, findNextBookableDate(TIMEZONE, 10), 'a02_date_3');
 
     const dateWhileAskingTime = await sendMessage(
       app,
@@ -567,7 +605,7 @@ describe('A02 booking capacity engine', () => {
     const sessionId = await createConversation(app, '+919222222312');
     await sendMessage(app, sessionId, 'Appointment venum', 'a02_alt_1');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_alt_2');
-    const noSlots = await sendMessage(app, sessionId, '25-12-2026 evening', 'a02_alt_3');
+    const noSlots = await sendMessage(app, sessionId, `${nextClosedSunday()} evening`, 'a02_alt_3');
     expect(noSlots.assistant_message.reply_template_key).toBe('booking.ask_alternate_time');
     expect(noSlots.session.collected_json.awaiting_alternate_slot).toBe(true);
 
@@ -586,7 +624,7 @@ describe('A02 booking capacity engine', () => {
     const sessionId = await createConversation(app, '+919222222313');
     await sendMessage(app, sessionId, 'Appointment venum', 'a02_tmr_1');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_tmr_2');
-    const step = await sendMessage(app, sessionId, 'tomorrow', 'a02_tmr_3');
+    const step = await sendMessage(app, sessionId, findNextBookableDate(TIMEZONE, 8), 'a02_tmr_3');
 
     expect(['booking.propose_slots', 'booking.ask_time']).toContain(
       step.assistant_message.reply_template_key,
@@ -603,7 +641,7 @@ describe('A02 booking capacity engine', () => {
     const sessionId = await createConversation(app, '+919222222314');
     await sendMessage(app, sessionId, 'Appointment venum', 'a02_june_1');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_june_2');
-    await sendMessage(app, sessionId, '25-12-2026 evening', 'a02_june_3');
+    await sendMessage(app, sessionId, `${nextClosedSunday()} evening`, 'a02_june_3');
 
     const afternoonRetry = await sendMessage(app, sessionId, 'afternoon', 'a02_june_4');
     expect(afternoonRetry.assistant_message.reply_template_key).toBe('booking.ask_alternate_time');
@@ -620,7 +658,7 @@ describe('A02 booking capacity engine', () => {
 
   it('18. acknowledgement after booking completes cleanly', async () => {
     const sessionId = await createConversation(app, '+919222222315');
-    await sendMessage(app, sessionId, 'Naalaikku evening appointment venum', 'a02_help_0');
+    await sendMessage(app, sessionId, `${findNextBookableDate(TIMEZONE, 22)} evening appointment venum`, 'a02_help_0');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_help_1');
     const slotStep = await sendMessage(app, sessionId, '6:30', 'a02_help_2');
     if (slotStep.assistant_message.reply_template_key === 'booking.propose_slots') {
@@ -638,7 +676,7 @@ describe('A02 booking capacity engine', () => {
 
   it('19. acknowledgement then a new booking can start', async () => {
     const sessionId = await createConversation(app, '+919222222316');
-    await sendMessage(app, sessionId, 'Naalaikku evening appointment venum', 'a02_help_yes_0');
+    await sendMessage(app, sessionId, `${findNextBookableDate(TIMEZONE, 24)} evening appointment venum`, 'a02_help_yes_0');
     await sendMessage(app, sessionId, 'Knee pain', 'a02_help_yes_1');
     const slotStep = await sendMessage(app, sessionId, '6:30', 'a02_help_yes_2');
     if (slotStep.assistant_message.reply_template_key === 'booking.propose_slots') {

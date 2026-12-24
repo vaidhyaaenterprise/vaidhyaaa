@@ -122,4 +122,65 @@ describe('clinic administrator analytics aggregation queries', () => {
     expect(queries[3]!.params).toContain(doctorId);
     expect(queries[3]!.sql).toContain('d.id =');
   });
+
+  it('groups the full selected year by month independently of the history window', async () => {
+    const { execute, repository } = repositoryHarness();
+    const months = Array.from({ length: 12 }, (_, index) => {
+      const month = String(index + 1).padStart(2, '0');
+      return {
+        period_start: `2026-${month}-01`,
+        label: '01',
+        total: index,
+        new_patients: index,
+        follow_ups: 0,
+      };
+    });
+    const dailyRows = [
+      ...months.flatMap((row) => [
+        { ...row, status: 'confirmed' },
+        { ...row, status: 'visited', total: 0, new_patients: 0 },
+      ]),
+      ...['confirmed', 'visited'].map((status) => ({
+        status,
+        period_start: '2026-01-18',
+        label: '18 Jan',
+        total: 3,
+        new_patients: 2,
+        follow_ups: 1,
+      })),
+    ].sort((left, right) => left.period_start.localeCompare(right.period_start));
+    execute
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(dailyRows)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(
+        months.slice(6).map((row) => ({ ...row, status: 'confirmed', average_per_day: 1 })),
+      );
+
+    const { trends, monthlySummary } = await repository.getClinicAnalytics({
+      clinicId,
+      fromDate: '2026-01-01',
+      toDate: '2026-12-31',
+      monthlyFromDate: '2026-07-01',
+      monthlyToDate: '2026-12-31',
+    });
+
+    for (const trend of [trends.confirmed, trends.visited]) {
+      expect(trend.monthly.map((point) => point.periodStart)).toEqual(
+        months.map((row) => row.period_start),
+      );
+      expect(trend.monthly[0]).toEqual({
+        periodStart: '2026-01-01',
+        label: 'Jan 2026',
+        total: 3,
+        newPatients: 2,
+        followUps: 1,
+      });
+      expect(trend.monthly.at(-1)?.label).toBe('Dec 2026');
+    }
+    expect(trends.confirmed.monthly.at(-1)?.total).toBe(11);
+    expect(trends.visited.monthly.at(-1)?.total).toBe(0);
+    expect(monthlySummary).toHaveLength(6);
+    expect(monthlySummary[0]?.periodStart).toBe('2026-07-01');
+  });
 });

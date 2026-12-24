@@ -7,6 +7,7 @@ import {
   type AppointmentNotificationRecipientRole,
   type Database,
   type DatabaseConnection,
+  type NotificationEventRow,
   type Repositories,
 } from '@vaidya/db';
 import { AppError, type NotificationRecipientType } from '@vaidya/shared';
@@ -27,6 +28,7 @@ type AppointmentAction =
   | 'pending'
   | 'confirmed'
   | 'reschedule'
+  | 'reschedule_rejected'
   | 'cancel'
   | 'visited'
   | 'missed_action'
@@ -39,7 +41,7 @@ type Recipient = {
 };
 
 const STAFF_POLICY: Record<
-  Exclude<AppointmentAction, 'created'>,
+  Exclude<AppointmentAction, 'created' | 'reschedule_rejected'>,
   AppointmentNotificationEventKey
 > = {
   pending: 'pending_appointment',
@@ -65,9 +67,9 @@ export class AppointmentWhatsAppService {
     this.repos = createRepositories(connection.db);
   }
 
-  async created(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
-    if (!this.env.EVOLUTION_ENABLED) return;
-    await this.prepare(clinicId, appointmentId, 'created', tx ? { tx } : {});
+  async created(clinicId: string, appointmentId: string, tx?: Database) {
+    if (!this.env.EVOLUTION_ENABLED) return [];
+    return this.prepare(clinicId, appointmentId, 'created', tx ? { tx } : {});
   }
 
   async confirmed(clinicId: string, appointmentId: string, tx?: Database): Promise<void> {
@@ -94,19 +96,33 @@ export class AppointmentWhatsAppService {
     await this.prepare(clinicId, appointmentId, 'action_request', options);
   }
 
+  async rescheduleRejected(
+    clinicId: string,
+    appointmentId: string,
+    requestId: string,
+    tx: Database,
+  ): Promise<void> {
+    if (!this.env.EVOLUTION_ENABLED) return;
+    await this.prepare(clinicId, appointmentId, 'reschedule_rejected', {
+      requestId,
+      requestType: 'reschedule',
+      tx,
+    });
+  }
+
   async changed(
     clinicId: string,
     appointmentId: string,
     action: 'reschedule' | 'cancel',
     options: ChangeOptions = {},
-  ): Promise<void> {
-    if (!this.env.EVOLUTION_ENABLED) return;
+  ): Promise<NotificationEventRow[]> {
+    if (!this.env.EVOLUTION_ENABLED) return [];
     await this.repos.whatsappNotifications.cancelPendingAppointmentReminders(
       clinicId,
       appointmentId,
       options.tx,
     );
-    await this.prepare(clinicId, appointmentId, action, options);
+    return this.prepare(clinicId, appointmentId, action, options);
   }
 
   private async prepare(
@@ -114,7 +130,7 @@ export class AppointmentWhatsAppService {
     appointmentId: string,
     action: AppointmentAction,
     options: ChangeOptions | RequestOptions,
-  ): Promise<void> {
+  ): Promise<NotificationEventRow[]> {
     const appointment = await this.repos.whatsappNotifications.findAppointment(
       clinicId,
       appointmentId,
@@ -128,58 +144,53 @@ export class AppointmentWhatsAppService {
           ? 'confirmed'
           : 'pending'
         : action;
-    const policyKey = STAFF_POLICY[resolvedAction];
-    const [policies, staff] = await Promise.all([
-      this.repos.whatsappNotifications.getAppointmentNotificationPolicies(clinicId, options.tx),
-      this.repos.whatsappNotifications.listAppointmentStaffRecipients(
-        clinicId,
-        appointment.doctorUserId,
-        options.tx,
-      ),
-    ]);
-    const includesPatient = ['pending', 'confirmed', 'reschedule', 'cancel'].includes(
-      resolvedAction,
-    );
-    const recipients: Recipient[] = [
-      ...(includesPatient
-        ? [{ type: 'patient' as const, role: 'patient' as const, phone: appointment.patientPhone }]
-        : []),
-      ...staff.flatMap((recipient): Recipient[] => {
-        if (recipient.role !== 'clinic_admin' && recipient.role !== 'doctor') return [];
-        if (!policies[policyKey][recipient.role]) return [];
-        return [
-          {
-            type: recipient.role,
-            role: recipient.role,
-            phone: recipient.phone,
-            userId: recipient.userId,
-          },
-        ];
-      }),
-    ];
-    const eventType =
-      resolvedAction === 'pending'
-        ? 'appointment.pending_confirmation'
-        : resolvedAction === 'confirmed'
-          ? 'appointment.confirmed'
-          : resolvedAction === 'cancel'
-            ? 'appointment.cancelled'
-            : resolvedAction === 'reschedule'
-              ? 'appointment.rescheduled'
-              : resolvedAction === 'visited'
-                ? 'appointment.visited'
-                : resolvedAction === 'missed_action'
-                  ? 'appointment.missed_action'
-                  : 'staff.action_request';
+    const includesPatient = [
+      'pending',
+      'confirmed',
+      'reschedule',
+      'reschedule_rejected',
+      'cancel',
+    ].includes(resolvedAction);
+    const recipients: Recipient[] = includesPatient
+      ? [{ type: 'patient', role: 'patient', phone: appointment.patientPhone }]
+      : [];
+    if (resolvedAction !== 'reschedule_rejected') {
+      const policyKey = STAFF_POLICY[resolvedAction];
+      const [policies, staff] = await Promise.all([
+        this.repos.whatsappNotifications.getAppointmentNotificationPolicies(clinicId, options.tx),
+        this.repos.whatsappNotifications.listAppointmentStaffRecipients(
+          clinicId,
+          appointment.doctorUserId,
+          options.tx,
+        ),
+      ]);
+      for (const recipient of staff) {
+        if (recipient.role !== 'clinic_admin' && recipient.role !== 'doctor') continue;
+        if (!policies[policyKey][recipient.role]) continue;
+        recipients.push({
+          type: recipient.role,
+          role: recipient.role,
+          phone: recipient.phone,
+          userId: recipient.userId,
+        });
+      }
+    }
+    const eventType = {
+      pending: 'appointment.pending_confirmation',
+      confirmed: 'appointment.confirmed',
+      cancel: 'appointment.cancelled',
+      reschedule: 'appointment.rescheduled',
+      reschedule_rejected: 'appointment.reschedule_rejected',
+      visited: 'appointment.visited',
+      missed_action: 'appointment.missed_action',
+      action_request: 'staff.action_request',
+    }[resolvedAction];
     const eventKey =
-      resolvedAction === 'pending' ||
-      resolvedAction === 'confirmed' ||
-      resolvedAction === 'visited' ||
-      resolvedAction === 'missed_action'
-        ? appointmentId
-        : resolvedAction === 'action_request'
-          ? `${appointmentId}:${'requestId' in options ? options.requestId : randomUUID()}`
-          : `${appointmentId}:${randomUUID()}`;
+      'requestId' in options
+        ? `${appointmentId}:${options.requestId}`
+        : resolvedAction === 'reschedule' || resolvedAction === 'cancel'
+          ? `${appointmentId}:${randomUUID()}`
+          : appointmentId;
     const payload = {
       appointment_id: appointmentId,
       appointment_start: appointment.appointmentStart,
@@ -209,6 +220,7 @@ export class AppointmentWhatsAppService {
         : {}),
     };
     const seen = new Set<string>();
+    const events: NotificationEventRow[] = [];
     for (const recipient of recipients) {
       let phone: string;
       try {
@@ -223,7 +235,7 @@ export class AppointmentWhatsAppService {
       const rolePhone = `${recipient.role}:${phone}`;
       if (seen.has(rolePhone)) continue;
       seen.add(rolePhone);
-      await this.outbox.enqueue(
+      const event = await this.outbox.enqueue(
         {
           clinicId,
           eventType,
@@ -242,7 +254,9 @@ export class AppointmentWhatsAppService {
         },
         { ...(options.tx ? { db: options.tx } : {}), deferQueue: Boolean(options.tx) },
       );
+      if (event) events.push(event);
     }
+    return events;
   }
 
   private templateKey(
@@ -254,12 +268,19 @@ export class AppointmentWhatsAppService {
     return `whatsapp.${action}.${suffix}`;
   }
 
-  kick(): void {
-    if (!this.env.EVOLUTION_ENABLED) return;
-    scheduleBackgroundWork(() =>
-      this.outbox.recoverPending(100).catch(() => {
+  kick(events?: readonly NotificationEventRow[]): void {
+    if (!this.env.EVOLUTION_ENABLED || events?.length === 0) return;
+    scheduleBackgroundWork(async () => {
+      try {
+        if (events) {
+          const { failed } = await this.outbox.dispatchCommitted(events);
+          if (failed) this.logger.warn('Appointment notifications remain pending for retry.');
+        } else {
+          await this.outbox.recoverPending(100);
+        }
+      } catch {
         this.logger.warn('Appointment notification recovery will be retried.');
-      }),
-    );
+      }
+    });
   }
 }

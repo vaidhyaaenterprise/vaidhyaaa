@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Inject,
   Injectable,
   UnauthorizedException,
@@ -8,15 +9,21 @@ import {
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiEnv } from '@vaidya/config';
+import { Reflector } from '@nestjs/core';
 
 import { API_ENV } from '../../config/api-config.module';
 
 const TOKEN_FORMAT = /^[A-Za-z0-9_-]{32,256}$/;
+export const INTEGRATION_SURFACE = 'integrationSurface';
+export type IntegrationSurface = 'tools' | 'conversations' | 'voice' | 'health';
 
 /** Trusted server integration credentials never grant portal/user permissions. */
 @Injectable()
 export class IntegrationTokenGuard implements CanActivate {
-  constructor(@Inject(API_ENV) private readonly env: ApiEnv) {}
+  constructor(
+    @Inject(API_ENV) private readonly env: ApiEnv,
+    private readonly reflector: Reflector = new Reflector(),
+  ) {}
 
   canActivate(context: ExecutionContext): boolean {
     const http = context.switchToHttp();
@@ -53,6 +60,25 @@ export class IntegrationTokenGuard implements CanActivate {
     }
     if (!matches) {
       throw new UnauthorizedException('A valid integration API token is required.');
+    }
+    const hosted = this.env.APP_ENV && this.env.APP_ENV !== 'local';
+    const scopes =
+      this.env.INTEGRATION_API_SCOPES ??
+      (hosted ? (['tools:read', 'tools:write', 'health'] as const) : undefined);
+    if (scopes) {
+      const surface = this.reflector.getAllAndOverride<IntegrationSurface>(INTEGRATION_SURFACE, [
+        context.getHandler(),
+        context.getClass(),
+      ]);
+      const scope =
+        surface === 'tools'
+          ? request.method === 'GET' || request.method === 'HEAD'
+            ? 'tools:read'
+            : 'tools:write'
+          : surface;
+      if (!scope || !scopes.some((allowed) => allowed === scope)) {
+        throw new ForbiddenException('The integration is not authorized for this operation.');
+      }
     }
     return true;
   }

@@ -71,6 +71,9 @@ export default function LoginPage() {
     establishSession({
       user: result.user,
       clinics: result.clinics.filter((row) => row.active && row.role === selectedRole),
+      ...(result.session_expires_in_ms === undefined
+        ? {}
+        : { session_expires_in_ms: result.session_expires_in_ms }),
     });
     router.replace(loginDestination(selectedRole === 'doctor' ? 'doctor' : 'admin'));
     router.refresh();

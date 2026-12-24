@@ -7,6 +7,7 @@ import { NotificationModule } from '../notification/notification.module';
 import { SarvamDeploymentProvider } from '../../common/adapters/sarvam-deployment.provider';
 
 import { ClinicClinicalController } from './clinic-clinical.controller';
+import { ClinicAccountController } from './clinic-account.controller';
 import { ClinicClinicalService } from './clinic-clinical.service';
 import {
   ClinicSubscriptionController,
@@ -24,10 +25,12 @@ import { ClinicSettingsService } from './clinic-settings.service';
 import { ClinicUsersService } from './clinic-users.service';
 import { DoctorHistoryService } from './doctor-history.service';
 import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
+import { ClinicAgentNumberService } from './clinic-agent-number.service';
 
 @Module({
   imports: [DatabaseModule, SlotsModule, NotificationModule],
   controllers: [
+    ClinicAccountController,
     ClinicProfileController,
     ClinicSetupGuideController,
     ClinicSettingsController,
@@ -40,6 +43,7 @@ import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service'
   providers: [
     SarvamDeploymentProvider,
     ClinicAgentDeploymentService,
+    ClinicAgentNumberService,
     ClinicSettingsService,
     ClinicUsersService,
     ClinicClinicalService,
@@ -48,6 +52,7 @@ import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service'
     ClinicAdminGuard,
   ],
   exports: [
+    ClinicAgentNumberService,
     ClinicSettingsService,
     ClinicUsersService,
     ClinicClinicalService,

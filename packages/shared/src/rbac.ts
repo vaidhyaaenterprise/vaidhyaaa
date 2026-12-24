@@ -11,6 +11,7 @@ export const authContextSchema = z.object({
   clinicId: z.string().uuid().optional(),
   clinicRole: clinicRoleSchema.optional(),
   doctorId: z.string().uuid().optional(),
+  sessionExpiresInMs: z.number().int().nonnegative().optional(),
 });
 
 export type AuthContext = z.infer<typeof authContextSchema>;

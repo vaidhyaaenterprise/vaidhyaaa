@@ -1,9 +1,9 @@
 'use client';
 
-import { PREDEFINED_CLINIC_SERVICES } from '@vaidya/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { useModalFocus } from '@/hooks/useModalFocus';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import {
   createManualKnowledgeSection,
@@ -20,7 +20,7 @@ import {
 } from '@/lib/api/knowledge';
 
 import type { Category } from './types';
-import { RemovalConfirmation } from './RemovalConfirmation';
+import { RemovalConfirmation } from '@/components/ui/RemovalConfirmation';
 
 type SaveMode = 'draft' | 'approve';
 type RemovalTarget =
@@ -31,7 +31,6 @@ type TemplateQuestionBaseline = {
   question: string;
   answer: string;
   category: string;
-  serviceName: string;
   applicable: boolean;
   qaApproved: boolean;
   status: string;
@@ -148,7 +147,6 @@ function mapApiQuestion(row: ManualTemplateQuestionApiRow): TemplateDraftQuestio
       question: row.question,
       answer: row.answer,
       category,
-      serviceName,
       applicable: row.applicable,
       qaApproved: row.qa_approved,
       status: row.status,
@@ -162,17 +160,14 @@ function mapApiQuestion(row: ManualTemplateQuestionApiRow): TemplateDraftQuestio
 
 function markQuestionEdited(
   question: TemplateDraftQuestion,
-  changes: Partial<
-    Pick<TemplateDraftQuestion, 'question' | 'answer' | 'category' | 'serviceName'>
-  >,
+  changes: Partial<Pick<TemplateDraftQuestion, 'question' | 'answer' | 'category'>>,
 ): TemplateDraftQuestion {
   const updated = { ...question, ...changes };
   const baseline = updated.baseline;
   const contentChanged =
     updated.question.trim() !== baseline.question.trim() ||
     updated.answer.trim() !== baseline.answer.trim() ||
-    updated.category.trim() !== baseline.category.trim() ||
-    updated.serviceName.trim() !== baseline.serviceName.trim();
+    updated.category.trim() !== baseline.category.trim();
   const hasAnswer = updated.answer.trim().length > 0;
   const dirty = contentChanged && hasAnswer;
 
@@ -265,7 +260,7 @@ function validateQuestion(question: TemplateDraftQuestion, mode: SaveMode): stri
     question.serviceNameRequired &&
     question.serviceName.trim().length === 0
   ) {
-    return 'Service name is required for this service-specific question before approval.';
+    return 'This question needs an assigned service before approval. You can save it as a draft.';
   }
 
   return null;
@@ -288,7 +283,7 @@ function buildQuestionPayload(
     qa_approved: targetState.qaApproved,
     status: targetState.status,
     ...(question.templateKey ? { template_key: question.templateKey } : {}),
-    ...(serviceName.length > 0 ? { service_name: serviceName } : {}),
+    ...(!question.exists && serviceName.length > 0 ? { service_name: serviceName } : {}),
     ...(question.sourceFile ? { source_file: question.sourceFile } : {}),
     ...(question.sourcePage !== undefined ? { source_page: question.sourcePage } : {}),
   };
@@ -364,6 +359,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
   const [removalTarget, setRemovalTarget] = useState<RemovalTarget | null>(null);
   const [removalError, setRemovalError] = useState<string | null>(null);
   const [newQuestionId, setNewQuestionId] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const newQuestionRef = useRef<HTMLElement>(null);
   const questionPaneRef = useRef<HTMLElement>(null);
   const openRef = useRef(isOpen);
@@ -373,6 +369,8 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
   const formContextSequenceRef = useRef(0);
   const activeLoadControllerRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
+
+  useModalFocus(dialogRef, isOpen, onClose);
 
   useEffect(() => {
     if (!newQuestionId || !newQuestionRef.current) return;
@@ -642,7 +640,6 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
           question: '',
           answer: '',
           category: 'general',
-          serviceName: '',
           applicable: true,
           qaApproved: false,
           status: 'needs_update',
@@ -925,7 +922,6 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
         question: current.question,
         answer: current.answer,
         category: current.category,
-        serviceName: current.serviceName,
       }));
       setSelectedQuestionId((current) => current === questionId ? saved.id : current);
       setBanner({ tone: 'success', message: `Question made ${applicable ? 'active' : 'inactive'} and saved automatically.` });
@@ -1102,11 +1098,19 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 sm:p-4">
-      <div inert={removalTarget !== null} className="flex h-[94vh] w-full max-w-[1280px] min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manual-knowledge-title"
+        inert={removalTarget !== null}
+        tabIndex={-1}
+        className="flex h-[94dvh] min-h-0 w-full max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      >
         <div className="border-b border-slate-200 bg-gradient-to-r from-brand-50 via-white to-indigo-50 px-6 py-4">
           <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <h3 className="text-xl font-black text-slate-900">Manual Knowledge Template</h3>
+              <h2 id="manual-knowledge-title" className="text-xl font-black text-slate-900">Manual Knowledge Template</h2>
               <p className="mt-1 text-sm text-slate-600">
                 Add and manage clinic-approved questions and answers section by section.
               </p>
@@ -1302,7 +1306,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                           </div>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <h4 className="break-words text-lg font-black text-slate-900">{activeSection.title}</h4>
+                            <h3 className="break-words text-lg font-black text-slate-900">{activeSection.title}</h3>
                             <button
                               type="button"
                               aria-label="Rename section"
@@ -1364,7 +1368,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
                           </span>
                           <div>
-                            <h5 className="text-sm font-bold text-amber-900">Awaiting first approval</h5>
+                            <h4 className="text-sm font-bold text-amber-900">Awaiting first approval</h4>
                             <p className="mt-1 text-xs text-amber-800">No approved questions in this section yet.</p>
                             <p className="mt-1 text-xs text-amber-800">Add or complete an answer, then save and approve.</p>
                           </div>
@@ -1372,7 +1376,7 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                       ) : (
                         <>
                           <div className="flex items-center justify-between gap-3">
-                            <h5 className="text-sm font-bold text-emerald-900">✓ Approved questions</h5>
+                            <h4 className="text-sm font-bold text-emerald-900">✓ Approved questions</h4>
                             <span className="text-xs font-bold text-emerald-800">{approvedQuestionsInActiveSection.length} approved</span>
                           </div>
                           <div className="mt-2 flex flex-wrap gap-2">
@@ -1399,11 +1403,6 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                           question.baseline.uiStatus === 'approved' ||
                           question.uiStatus === 'approved';
                         const removingQuestion = questionActionId === question.id;
-                        const hasLegacyServiceName =
-                          question.serviceName.length > 0 &&
-                          !PREDEFINED_CLINIC_SERVICES.some(
-                            (service) => service.service_name === question.serviceName,
-                          );
 
                         return (
                           <article
@@ -1484,10 +1483,11 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                               </div>
 
                               <div>
-                                <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                                  <label htmlFor={`answer-${question.id}`} className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-600">
                                   Answer
                                 </label>
                                 <textarea
+                                  id={`answer-${question.id}`}
                                   value={question.answer}
                                   onChange={(event) =>
                                     applyQuestionPatch(activeSection.key, question.id, (current) =>
@@ -1502,83 +1502,35 @@ export function ManualQAForm({ isOpen, onClose, categories, onSaved }: ManualQAF
                                 />
                               </div>
 
-                              <div className="grid gap-3 sm:grid-cols-2">
-                                <div>
-                                  <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                                    Category
-                                  </label>
-                                  <select
-                                    value={question.category}
-                                    onChange={(event) =>
-                                      applyQuestionPatch(
-                                        activeSection.key,
-                                        question.id,
-                                        (current) =>
-                                          markQuestionEdited(current, {
-                                            category: event.target.value,
-                                          }),
-                                      )
-                                    }
-                                    disabled={batchSaving}
-                                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-700/10"
-                                  >
-                                    {availableCategories.map((category) => (
-                                      <option key={category.id} value={category.id}>
-                                        {category.name}
-                                      </option>
-                                    ))}
-                                    {!availableCategories.some(
-                                      (category) => category.id === question.category,
-                                    ) && (
-                                      <option value={question.category}>{question.category}</option>
-                                    )}
-                                  </select>
-                                </div>
-
-                                <div>
-                                  <label
-                                    htmlFor={`service-name-${question.id}`}
-                                    className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500"
-                                  >
-                                    Service Name {question.serviceNameRequired ? '*' : '(optional)'}
-                                  </label>
-                                  <select
-                                    id={`service-name-${question.id}`}
-                                    value={question.serviceName}
-                                    onChange={(event) =>
-                                      applyQuestionPatch(
-                                        activeSection.key,
-                                        question.id,
-                                        (current) =>
-                                          markQuestionEdited(current, {
-                                            serviceName: event.target.value,
-                                          }),
-                                      )
-                                    }
-                                    disabled={batchSaving}
-                                    required={question.serviceNameRequired}
-                                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-700/10"
-                                  >
-                                    <option value="">Select service</option>
-                                    {hasLegacyServiceName && (
-                                      <option value={question.serviceName}>
-                                        {question.serviceName} (Current service)
-                                      </option>
-                                    )}
-                                    {PREDEFINED_CLINIC_SERVICES.map((service) => (
-                                      <option
-                                        key={service.service_key}
-                                        value={service.service_name}
-                                      >
-                                        {service.service_name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <p className="mt-1 text-[11px] text-slate-500">
-                                    Use this only when the answer belongs to one specific clinic
-                                    service. It is required only for service-specific template rows.
-                                  </p>
-                                </div>
+                              <div>
+                                <label
+                                  htmlFor={`category-${question.id}`}
+                                  className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-600"
+                                >
+                                  Category
+                                </label>
+                                <select
+                                  id={`category-${question.id}`}
+                                  value={question.category}
+                                  onChange={(event) =>
+                                    applyQuestionPatch(activeSection.key, question.id, (current) =>
+                                      markQuestionEdited(current, { category: event.target.value }),
+                                    )
+                                  }
+                                  disabled={batchSaving}
+                                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-700/10"
+                                >
+                                  {availableCategories.map((category) => (
+                                    <option key={category.id} value={category.id}>
+                                      {category.name}
+                                    </option>
+                                  ))}
+                                  {!availableCategories.some(
+                                    (category) => category.id === question.category,
+                                  ) && (
+                                    <option value={question.category}>{question.category}</option>
+                                  )}
+                                </select>
                               </div>
 
                               {question.duplicateWarning && (

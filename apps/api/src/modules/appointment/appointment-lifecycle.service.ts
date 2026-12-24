@@ -14,6 +14,16 @@ import type { DatabaseConnection } from '@vaidya/db';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { AppointmentWhatsAppService } from '../notification/appointment-whatsapp.service';
 
+type RescheduleAppointmentInput = {
+  clinicId: string;
+  appointmentId: string;
+  newSlotId: string;
+  actorUserId?: string;
+  reservationSessionId?: string;
+  reason?: string;
+  futureOnly?: boolean;
+};
+
 @Injectable()
 export class AppointmentLifecycleService {
   private readonly repos: Repositories;
@@ -156,14 +166,18 @@ export class AppointmentLifecycleService {
     return result.appointment;
   }
 
-  async rescheduleAppointmentTime(input: {
-    clinicId: string;
-    appointmentId: string;
-    newSlotId: string;
-    actorUserId?: string;
-    reservationSessionId?: string;
-    reason?: string;
-  }) {
+  async rescheduleAppointmentTime(input: RescheduleAppointmentInput) {
+    const { appointment } = await this.rescheduleAppointment(input);
+    return appointment;
+  }
+
+  async approveRescheduleRequest(input: RescheduleAppointmentInput & { rescheduleRequestId: string }) {
+    return this.rescheduleAppointment({ ...input, futureOnly: true });
+  }
+
+  private async rescheduleAppointment(
+    input: RescheduleAppointmentInput & { rescheduleRequestId?: string },
+  ) {
     const result = await this.dbService.withSlotForUpdate(
       input.clinicId,
       input.newSlotId,
@@ -196,6 +210,20 @@ export class AppointmentLifecycleService {
           throw new AppError('SLOT_NOT_AVAILABLE', 'Selected slot is not available.');
         }
 
+        // Resolve the pending request under the appointment lock so a competing
+        // rejection and its notification cannot commit with this slot change.
+        const [actionRequest] = input.rescheduleRequestId
+          ? await this.repos.appointmentLifecycle.updateActionRequest(
+              input.clinicId,
+              input.rescheduleRequestId,
+              { status: 'approved', requestedNewSlotId: slot.id },
+              { db: tx, pendingOnly: true },
+            )
+          : [];
+        if (input.rescheduleRequestId && !actionRequest) {
+          throw new AppError('VALIDATION_ERROR', 'Action request is not pending.');
+        }
+
         const [sessionHold] = input.reservationSessionId
           ? await this.repos.slots.findActiveHoldForSession(
               input.clinicId,
@@ -212,7 +240,7 @@ export class AppointmentLifecycleService {
           if (sessionHold) {
             await this.repos.slots.updateHoldStatus(input.clinicId, sessionHold.id, 'released', tx);
           }
-          return { changed: false as const, appointment };
+          return { appointment, actionRequest, notifications: [] };
         }
 
         if (
@@ -315,17 +343,23 @@ export class AppointmentLifecycleService {
           tx,
         );
 
-        await this.whatsapp.changed(input.clinicId, appointment.id, 'reschedule', {
-          tx,
-          previousStart: appointment.appointmentStart,
-          ...(input.reason ? { reason: input.reason } : {}),
-        });
-        return { changed: true as const, appointment: updated };
+        const notifications = await this.whatsapp.changed(
+          input.clinicId,
+          appointment.id,
+          'reschedule',
+          {
+            tx,
+            previousStart: appointment.appointmentStart,
+            ...(input.reason ? { reason: input.reason } : {}),
+          },
+        );
+        return { appointment: updated, actionRequest, notifications };
       },
+      { futureOnly: input.futureOnly ?? false },
     );
 
-    if (result.changed) this.whatsapp.kick();
+    if (result.notifications.length > 0) this.whatsapp.kick(result.notifications);
 
-    return result.appointment;
+    return { appointment: result.appointment, action_request: result.actionRequest };
   }
 }

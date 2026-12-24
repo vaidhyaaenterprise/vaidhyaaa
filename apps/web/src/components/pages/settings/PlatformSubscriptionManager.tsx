@@ -81,7 +81,7 @@ export function PlatformSubscriptionManager({
               <span className="rounded-md bg-amber-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
                 Platform Admin
               </span>
-              <h3 className="text-lg font-bold text-slate-900">Subscription override</h3>
+              <h2 className="text-lg font-bold text-slate-900">Subscription override</h2>
             </div>
             <p className="mt-0.5 text-sm text-slate-500">
               Manually assign or change the plan for this clinic.

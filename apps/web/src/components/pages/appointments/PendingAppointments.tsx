@@ -52,7 +52,7 @@ export function PendingAppointments({
   if (filteredAppointments.length === 0) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-lg font-bold text-slate-900">Pending confirmation</h3>
+        <h2 className="mb-4 text-lg font-bold text-slate-900">Pending confirmation</h2>
         <p className="text-sm text-slate-500">{emptyMessage}</p>
       </div>
     );
@@ -60,13 +60,13 @@ export function PendingAppointments({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="mb-4 text-lg font-bold text-slate-900">Pending confirmation</h3>
+      <h2 className="mb-4 text-lg font-bold text-slate-900">Pending confirmation</h2>
       <div className="space-y-4">
         {Object.entries(groupedAppointments).map(([doctorId, group]) => (
-          <div key={doctorId} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <h4 className="mb-3 text-sm font-bold tracking-wider text-slate-700">
+          <div key={doctorId} className="border-t border-slate-200 pt-4">
+            <h3 className="mb-3 text-sm font-bold tracking-wider text-slate-700">
               {formatDoctorName(group.doctorName)}
-            </h4>
+            </h3>
             <div className="space-y-3">
               {group.appointments.map((appointment) => (
                 <AppointmentCard

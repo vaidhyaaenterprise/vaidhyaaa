@@ -39,7 +39,9 @@ export class PlatformOnboardingService {
 
     return this.dbService.withTransaction(async (tx) => {
       const db = tx;
-      const [plan] = await this.repos.platform.findSubscriptionPlanByKey(input.plan_key);
+      const [plan] = await createRepositories(tx).platform.findSubscriptionPlanByKey(
+        input.plan_key,
+      );
       if (!plan) {
         throw new AppError('VALIDATION_ERROR', 'Subscription plan not found.', {
           plan_key: input.plan_key,
@@ -224,7 +226,7 @@ export class PlatformOnboardingService {
 
   async setClinicActive(clinicId: string, active: boolean, actorUserId: string) {
     const [clinic] = await this.repos.clinics.findClinicById(clinicId);
-    if (!clinic) {
+    if (!clinic || clinic.deletedAt) {
       throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.', { clinic_id: clinicId });
     }
 
@@ -232,6 +234,7 @@ export class PlatformOnboardingService {
       active,
       onboardingStatus: active ? clinic.onboardingStatus : 'suspended',
     });
+    if (!updated) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
 
     await this.dbService.insertAuditLog({
       clinicId,

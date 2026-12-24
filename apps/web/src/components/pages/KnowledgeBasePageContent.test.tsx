@@ -11,7 +11,7 @@ import {
   patchKnowledgeEntry,
   type KnowledgeEntryApiRow,
 } from '@/lib/api/knowledge';
-import { subscribeToClinicKnowledge } from '@/lib/supabase-realtime';
+import { watchKnowledgeRefresh } from '@/lib/knowledge-refresh';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
 const OTHER_CLINIC_ID = '00000000-0000-0000-0000-000000000002';
@@ -75,8 +75,8 @@ vi.mock('@/lib/api/knowledge', () => ({
   patchKnowledgeEntry: vi.fn(),
 }));
 
-vi.mock('@/lib/supabase-realtime', () => ({
-  subscribeToClinicKnowledge: vi.fn(),
+vi.mock('@/lib/knowledge-refresh', () => ({
+  watchKnowledgeRefresh: vi.fn(),
 }));
 
 const mockedBulkApprove = vi.mocked(bulkApproveKnowledgeEntriesInChunks);
@@ -84,7 +84,7 @@ const mockedFetchEntries = vi.mocked(fetchKnowledgeEntries);
 const mockedFetchEmbeddingStatus = vi.mocked(fetchKnowledgeEmbeddingStatus);
 const mockedFetchTemplate = vi.mocked(fetchManualKnowledgeTemplate);
 const mockedPatchKnowledgeEntry = vi.mocked(patchKnowledgeEntry);
-const mockedSubscribe = vi.mocked(subscribeToClinicKnowledge);
+const mockedSubscribe = vi.mocked(watchKnowledgeRefresh);
 
 function knowledgeRow(id: string): KnowledgeEntryApiRow {
   return {
@@ -484,7 +484,7 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
     expect(screen.queryByText(inconsistentInactiveRow.question)).not.toBeInTheDocument();
   });
 
-  it('coalesces a burst of realtime row changes into one knowledge reload', async () => {
+  it('coalesces a burst of automatic refresh signals into one knowledge reload', async () => {
     render(<KnowledgeBasePageContent />);
 
     expect(
@@ -493,7 +493,7 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
     await waitFor(() => expect(mockedSubscribe).toHaveBeenCalledOnce());
     expect(mockedFetchEntries).toHaveBeenCalledOnce();
 
-    const onRealtimeChange = mockedSubscribe.mock.calls[0]?.[1];
+    const onRealtimeChange = mockedSubscribe.mock.calls[0]?.[0];
     expect(onRealtimeChange).toBeDefined();
     vi.useFakeTimers();
 
@@ -540,7 +540,7 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
     expect(screen.getByText(secondClinicRow.question)).toBeInTheDocument();
   });
 
-  it('aborts an in-flight realtime reload when the page unmounts', async () => {
+  it('aborts an in-flight automatic reload when the page unmounts', async () => {
     render(<KnowledgeBasePageContent />);
     expect(
       await screen.findByRole('heading', { name: 'Give your voice assistant clinic answers' }),
@@ -549,7 +549,7 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
 
     const realtimeEntries = deferred<KnowledgeEntryApiRow[]>();
     mockedFetchEntries.mockImplementationOnce(() => realtimeEntries.promise);
-    const onRealtimeChange = mockedSubscribe.mock.calls[0]?.[1];
+    const onRealtimeChange = mockedSubscribe.mock.calls[0]?.[0];
     vi.useFakeTimers();
 
     act(() => {

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
 import { prepareTestDatabase } from './db-setup';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
 
 describe('clinic user credential management', () => {
@@ -281,6 +281,7 @@ describe('clinic user credential management', () => {
     `;
     expect(Number(audits[0]?.count)).toBe(1);
 
+    await waitForRequestWindow();
     const listResponse = await app.inject({
       method: 'GET',
       url: `/v1/clinics/${SEED.CLINIC_ID}/users`,

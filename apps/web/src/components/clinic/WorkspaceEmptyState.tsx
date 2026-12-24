@@ -18,7 +18,7 @@ export function WorkspaceEmptyState({
   return (
     <section className="overflow-hidden rounded-[22px] border border-slate-200 bg-white shadow-card">
       <div className="flex flex-col items-center bg-gradient-to-b from-brand-50/80 to-white px-5 py-12 text-center sm:px-10 sm:py-16">
-        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-brand-100 bg-white text-brand-700 shadow-sm">
+        <div className="mb-4 text-brand-700">
           <svg
             viewBox="0 0 24 24"
             fill="none"

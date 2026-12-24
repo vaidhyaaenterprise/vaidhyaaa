@@ -1,7 +1,13 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
-import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
+import {
+  createRepositories,
+  type DatabaseConnection,
+  type NotificationEventRow,
+  type Repositories,
+} from '@vaidya/db';
 import type { ApiEnv } from '@vaidya/config';
 import { flushAllLogs } from '@vaidya/logging';
+import { getDueAppointmentReminderHours } from '@vaidya/shared';
 import { API_ENV } from '../../config/api-config.module';
 
 import { DATABASE_CONNECTION } from '../database/database.module';
@@ -9,7 +15,6 @@ import { AppointmentWhatsAppService } from './appointment-whatsapp.service';
 import { NotificationOutboxService } from './notification-outbox.service';
 
 const HOUR_MS = 60 * 60 * 1000;
-const REMINDER_GRACE_MS = 5 * 60 * 1000;
 const IST_OFFSET_MS = 330 * 60 * 1000;
 
 export function dailyDigestReportDate(now: Date): string | null {
@@ -115,51 +120,57 @@ export class NotificationSchedulerService implements OnModuleDestroy {
 
   private async queueReminders(now: Date) {
     const appointments = await this.repos.whatsappNotifications.listReminderCandidates(now);
-    let queued = 0;
+    const reminders: NotificationEventRow[] = [];
     let failed = false;
     for (const appointment of appointments) {
       if (appointment.status !== 'confirmed' || !appointment.patientPhone?.trim()) continue;
-      const remaining = new Date(appointment.appointmentStartUtc).getTime() - now.getTime();
-      if (!(remaining > 0 && remaining <= 24 * HOUR_MS)) continue;
-      const lead = remaining > HOUR_MS ? 24 : 1;
-      // Missed jobs must not turn a 24-hour reminder into a late same-day alert.
-      if (remaining <= lead * HOUR_MS - REMINDER_GRACE_MS) continue;
+      const reminderHours = getDueAppointmentReminderHours(
+        appointment.appointmentStartUtc,
+        appointment.appointmentCreatedAt,
+        now,
+      );
+      if (reminderHours === undefined) continue;
       const version = appointment.scheduleVersion;
       const event = await this.outbox
-        .enqueue({
-          clinicId: appointment.clinicId,
-          eventType: 'appointment.reminder',
-          recipientType: 'patient',
-          recipientPhone: appointment.patientPhone,
-          channel: 'whatsapp',
-          templateKey: 'whatsapp.reminder.patient',
-          payload: {
-            clinic_name: appointment.clinicName,
-            clinic_address: appointment.clinicAddress,
-            clinic_timezone: appointment.clinicTimezone,
-            appointment_id: appointment.appointmentId,
-            appointment_start: appointment.appointmentStart,
-            appointment_end: appointment.appointmentEnd,
-            schedule_version: version,
-            doctor_id: appointment.doctorId,
-            doctor_name: appointment.doctorName,
-            clinic_service_id: appointment.clinicServiceId,
-            service_name: appointment.serviceName,
-            patient_name: appointment.patientName,
-            recipient_patient_id: appointment.patientId,
-            reminder_hours: lead,
+        .enqueue(
+          {
+            clinicId: appointment.clinicId,
+            eventType: 'appointment.reminder',
+            recipientType: 'patient',
+            recipientPhone: appointment.patientPhone,
+            channel: 'whatsapp',
+            templateKey: 'whatsapp.reminder.patient',
+            payload: {
+              clinic_name: appointment.clinicName,
+              clinic_address: appointment.clinicAddress,
+              clinic_timezone: appointment.clinicTimezone,
+              appointment_id: appointment.appointmentId,
+              appointment_start: appointment.appointmentStart,
+              appointment_end: appointment.appointmentEnd,
+              schedule_version: version,
+              doctor_id: appointment.doctorId,
+              doctor_name: appointment.doctorName,
+              clinic_service_id: appointment.clinicServiceId,
+              service_name: appointment.serviceName,
+              patient_name: appointment.patientName,
+              recipient_patient_id: appointment.patientId,
+              reminder_hours: reminderHours,
+            },
+            deduplicationKey: `appointment.reminder:${appointment.appointmentId}:${version}:${reminderHours}`,
           },
-          deduplicationKey: `appointment.reminder:${appointment.appointmentId}:${version}:${lead}`,
-        })
+          { deferQueue: true },
+        )
         .catch(() => {
           failed = true;
           return null;
         });
       if (!event) failed = true;
-      if (event?.status === 'pending' || event?.status === 'processing') queued += 1;
+      if (event?.status === 'pending') reminders.push(event);
     }
+    const dispatch = await this.outbox.dispatchCommitted(reminders);
     if (failed) throw new Error('Some appointment reminders could not be saved.');
-    return queued;
+    if (dispatch.failed) throw new Error('Some appointment reminders could not be queued.');
+    return dispatch.queued;
   }
 
   private async queueDailyDigests(now: Date) {

@@ -17,7 +17,7 @@ export default function HomePage() {
     if (status === 'authenticated' && effectiveRole === 'doctor') router.replace('/doctor');
   }, [effectiveRole, router, status]);
 
-  if (status === 'unauthenticated') return <LandingPage />;
+  if (status === 'loading' || status === 'unauthenticated') return <LandingPage />;
 
   if (status !== 'authenticated') {
     return (

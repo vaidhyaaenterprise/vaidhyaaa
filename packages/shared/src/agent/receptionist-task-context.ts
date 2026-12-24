@@ -27,6 +27,7 @@ const FINAL_TEMPLATE_KEYS = new Set<string>([
   'cancel.not_cancelled',
   'reschedule.completed',
   'reschedule.not_changed',
+  'scope.unsupported_service',
   'unknown.clarify',
 ]);
 

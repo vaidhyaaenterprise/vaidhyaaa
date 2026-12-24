@@ -1,9 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { createRepositories, type Repositories } from '@vaidya/db';
+import { createRepositories, type ConversationSessionRow, type Repositories } from '@vaidya/db';
 
 import type { DatabaseConnection } from '@vaidya/db';
 
+import { verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { DATABASE_CONNECTION } from '../database/database.module';
 
 export type ReturningPatientMatch = {
@@ -15,10 +16,6 @@ export type ReturningPatientMatch = {
   needsPatientIdentity: boolean;
   candidatePatients: Array<{ patient_id: string; patient_name: string }>;
 };
-
-function normalizePhone(phone: string): string {
-  return phone.replace(/\D/g, '');
-}
 
 function normalizeName(name: string): string {
   return name.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -42,19 +39,22 @@ export class PatientVisitService {
   }
 
   async findReturningPatientMatch(input: {
-    clinicId: string;
-    patientPhone?: string | null;
+    session: ConversationSessionRow;
+    contactPhone?: string | null;
     reasonForVisit?: string | null;
     patientName?: string | null;
     isFollowup?: boolean;
   }): Promise<ReturningPatientMatch | null> {
-    if (!input.patientPhone) {
-      return null;
-    }
+    const { session } = input;
+    const phoneVariants = verifiedCallerPhoneVariants(
+      session,
+      input.contactPhone ?? session.patientPhone,
+    );
+    if (!phoneVariants) return null;
 
     const patients = await this.repos.patients.findByPhone(
-      input.clinicId,
-      normalizePhone(input.patientPhone),
+      session.clinicId,
+      phoneVariants,
     );
     if (patients.length === 0) {
       return null;
@@ -95,7 +95,7 @@ export class PatientVisitService {
       };
     }
 
-    const visits = await this.repos.patients.listRecentVisits(input.clinicId, selectedPatient.id, 1);
+    const visits = await this.repos.patients.listRecentVisits(session.clinicId, selectedPatient.id, 1);
     const latestVisit = visits[0];
     if (!latestVisit) {
       return {

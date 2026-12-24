@@ -12,11 +12,21 @@ import {
   type AdminAnalyticsQuery,
   type AdminAnalyticsResponse,
 } from '@/lib/api/admin-analytics';
+import { getClinicDate } from '@/lib/home-dashboard';
+
+const RANGE_PRESETS = [
+  { value: 'week', label: '7 days' },
+  { value: 'month', label: '1 month' },
+  { value: 'year', label: '1 year' },
+] as const;
+
+type RangePreset = (typeof RANGE_PRESETS)[number]['value'];
 
 type Filters = {
   doctorId: string;
   from: string;
   to: string;
+  preset: RangePreset | null;
 };
 
 type LoadState =
@@ -30,7 +40,7 @@ type LoadState =
       updateFailed: boolean;
     };
 
-const DEFAULT_FILTERS: Filters = { doctorId: 'all', from: '', to: '' };
+const DEFAULT_FILTERS: Filters = { doctorId: 'all', from: '', to: '', preset: 'month' };
 const INPUT_CLASS =
   'mt-1.5 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50 disabled:text-slate-400';
 const PRIMARY_BUTTON =
@@ -53,6 +63,22 @@ function inclusiveRangeDays(from: string, to: string) {
   const start = Date.parse(`${from}T00:00:00Z`);
   const end = Date.parse(`${to}T00:00:00Z`);
   return Math.floor((end - start) / 86_400_000) + 1;
+}
+
+function datesForPreset(preset: RangePreset, timezone: string | undefined) {
+  // With no dates the API uses the clinic's current calendar month.
+  if (preset === 'month') return { from: '', to: '' };
+  if (!timezone) return null;
+
+  const today = getClinicDate(new Date(), timezone);
+  if (preset === 'year') {
+    const year = today.slice(0, 4);
+    return { from: `${year}-01-01`, to: `${year}-12-31` };
+  }
+
+  const from = new Date(`${today}T00:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - 6);
+  return { from: from.toISOString().slice(0, 10), to: today };
 }
 
 export function AdminAnalyticsPageContent() {
@@ -128,14 +154,32 @@ export function AdminAnalyticsPageContent() {
 
   const readyState =
     loadState.status === 'ready' && loadState.identity === identity ? loadState : null;
+  const response = readyState?.response ?? null;
+  const refreshing = readyState?.refreshing ?? false;
+  const timezone = response?.filters.timezone;
   const doctors = useMemo(
     () =>
-      [...(readyState?.response.doctors ?? [])].sort(
+      [...(response?.doctors ?? [])].sort(
         (left, right) =>
           Number(right.active) - Number(left.active) || left.name.localeCompare(right.name),
       ),
-    [readyState?.response.doctors],
+    [response?.doctors],
   );
+
+  function applySelection(filters: Filters) {
+    setFilterError('');
+    setDraftFilters(filters);
+    if (sameFilters(filters, appliedFilters)) {
+      setReloadKey((value) => value + 1);
+    } else {
+      setAppliedFilters(filters);
+    }
+  }
+
+  function selectPreset(preset: RangePreset) {
+    const dates = datesForPreset(preset, timezone);
+    if (dates) applySelection({ ...draftFilters, ...dates, preset });
+  }
 
   function applyFilters() {
     if (Boolean(draftFilters.from) !== Boolean(draftFilters.to)) {
@@ -155,12 +199,7 @@ export function AdminAnalyticsPageContent() {
       return;
     }
 
-    setFilterError('');
-    if (sameFilters(draftFilters, appliedFilters)) {
-      setReloadKey((value) => value + 1);
-    } else {
-      setAppliedFilters({ ...draftFilters });
-    }
+    applySelection(draftFilters.from ? draftFilters : { ...draftFilters, preset: 'month' });
   }
 
   function resetFilters() {
@@ -175,7 +214,6 @@ export function AdminAnalyticsPageContent() {
     }
   }
 
-  const response = readyState?.response ?? null;
   const selectedDoctor = response?.filters.doctor_id
     ? doctors.find((doctor) => doctor.id === response.filters.doctor_id)
     : null;
@@ -215,6 +253,33 @@ export function AdminAnalyticsPageContent() {
             aria-label="Analytics filters"
             className="rounded-[22px] border border-slate-200 bg-white p-5 shadow-sm"
           >
+            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-100 pb-4">
+              <span className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                Date range
+              </span>
+              <div
+                role="group"
+                aria-label="Date range presets"
+                className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
+              >
+                {RANGE_PRESETS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={draftFilters.preset === value}
+                    disabled={!timezone && value !== 'month'}
+                    onClick={() => selectPreset(value)}
+                    className={`min-h-9 rounded-[10px] border px-3 text-sm font-bold transition-colors disabled:opacity-50 max-sm:min-h-11 ${
+                      draftFilters.preset === value
+                        ? 'border-brand-600 bg-brand-50 text-brand-700'
+                        : 'border-transparent bg-white text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,1.2fr)_1fr_1fr_auto] xl:items-end">
               <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Doctor
@@ -244,7 +309,11 @@ export function AdminAnalyticsPageContent() {
                   value={draftFilters.from}
                   max={draftFilters.to || undefined}
                   onChange={(event) =>
-                    setDraftFilters((current) => ({ ...current, from: event.target.value }))
+                    setDraftFilters((current) => ({
+                      ...current,
+                      from: event.target.value,
+                      preset: null,
+                    }))
                   }
                   className={INPUT_CLASS}
                 />
@@ -256,7 +325,11 @@ export function AdminAnalyticsPageContent() {
                   value={draftFilters.to}
                   min={draftFilters.from || undefined}
                   onChange={(event) =>
-                    setDraftFilters((current) => ({ ...current, to: event.target.value }))
+                    setDraftFilters((current) => ({
+                      ...current,
+                      to: event.target.value,
+                      preset: null,
+                    }))
                   }
                   className={INPUT_CLASS}
                 />
@@ -279,11 +352,6 @@ export function AdminAnalyticsPageContent() {
               Leave both dates blank to view the current month. Custom ranges require both dates and
               can cover up to 366 days.
             </p>
-            {readyState?.refreshing ? (
-              <p role="status" className="mt-2 text-xs font-semibold text-brand-700">
-                Updating analytics…
-              </p>
-            ) : null}
           </section>
 
           {loadState.status === 'loading' || !response ? (
@@ -323,19 +391,30 @@ export function AdminAnalyticsPageContent() {
                   </button>
                 </div>
               ) : null}
-              {scopeLabel ? (
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  Showing {scopeLabel}
-                </p>
-              ) : null}
-              <AnalyticsDashboard
-                analytics={response.analytics}
-                scope={
-                  response.filters.defaulted_to_current_month ? 'current-month' : 'custom-range'
-                }
-                chartIdPrefix="admin-"
-                testIdPrefix="admin"
-              />
+              <div className="relative isolate">
+                <section aria-label="Analytics results" aria-busy={refreshing} inert={refreshing}>
+                  {scopeLabel ? (
+                    <p className="mb-5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                      Showing {scopeLabel}
+                    </p>
+                  ) : null}
+                  <AnalyticsDashboard
+                    analytics={response.analytics}
+                    scope={
+                      response.filters.defaulted_to_current_month ? 'current-month' : 'custom-range'
+                    }
+                    chartIdPrefix="admin-"
+                    testIdPrefix="admin"
+                  />
+                </section>
+                {refreshing ? (
+                  <div className="absolute inset-0 z-20 bg-slate-50/80 px-4 py-6 backdrop-blur-[2px]">
+                    <div className="sticky top-6 mx-auto w-full max-w-sm">
+                      <LoadingState title="Loading analytics" />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             </>
           )}
         </>

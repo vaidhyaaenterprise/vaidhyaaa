@@ -1,19 +1,25 @@
-import { and, eq, sql as drizzleSql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, sql as drizzleSql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 
-import { AppError, type ApiErrorCode } from '@vaidya/shared';
+import { AppError, CLINIC_ACCOUNT_DELETED_EVENT, type ApiErrorCode } from '@vaidya/shared';
 import { getLogger } from '@vaidya/logging';
 
 import type { Database } from '../client';
 import { slotConfigurationReady } from './slot-configuration-ready';
 import { slotMatchesEffectiveRule } from './slot-effective-rule';
 import {
+  apiRequestWindows,
   appointmentSlots,
   auditLogs,
+  backgroundJobs,
   clinicServices,
+  clinicSettings,
+  clinicTelephonySettings,
+  clinicUsers,
   clinics,
   doctorServices,
   doctors,
+  notificationEvents,
 } from '../schema';
 
 type ClinicScopedTable = PgTable & {
@@ -71,6 +77,130 @@ export class DatabaseService {
 
   async withTransaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => fn(tx));
+  }
+
+  async lockClinicSettings(clinicId: string, tx: Database) {
+    const [settings] = await tx
+      .select()
+      .from(clinicSettings)
+      .where(eq(clinicSettings.clinicId, clinicId))
+      .for('update')
+      .limit(1);
+    if (!settings) throw new AppError('NOT_FOUND', 'Clinic settings not found.');
+    if (await this.isClinicDeleted(clinicId, tx)) {
+      throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+    }
+    return settings;
+  }
+
+  async isClinicDeleted(clinicId: string, db: Database = this.db): Promise<boolean> {
+    const [clinic] = await db
+      .select({ id: clinics.id })
+      .from(clinics)
+      .where(and(eq(clinics.id, clinicId), isNotNull(clinics.deletedAt)))
+      .limit(1);
+    return Boolean(clinic);
+  }
+
+  async softDeleteClinicAccount(clinicId: string, actorUserId: string, tx: Database) {
+    // Use the slot generator's lock so it completes before the clinic is archived.
+    await tx.execute(
+      drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`clinic-schedule:${clinicId}`}))`,
+    );
+    const now = new Date();
+    const [clinic] = await tx
+      .update(clinics)
+      .set({
+        active: false,
+        onboardingStatus: 'archived',
+        deletedAt: now,
+        deletedByUserId: actorUserId,
+        updatedAt: now,
+      })
+      .where(and(eq(clinics.id, clinicId), isNull(clinics.deletedAt)))
+      .returning({ id: clinics.id, name: clinics.name, uniqueNumber: clinics.uniqueNumber });
+    if (!clinic) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+
+    await tx
+      .update(clinicUsers)
+      .set({ active: false, updatedAt: now })
+      .where(and(eq(clinicUsers.clinicId, clinicId), eq(clinicUsers.active, true)));
+    await tx
+      .update(clinicTelephonySettings)
+      .set({ active: false, updatedAt: now })
+      .where(
+        and(eq(clinicTelephonySettings.clinicId, clinicId), eq(clinicTelephonySettings.active, true)),
+      );
+    await tx
+      .update(backgroundJobs)
+      .set({ status: 'cancelled', lockedAt: null, lockedBy: null, updatedAt: now })
+      .where(
+        and(eq(backgroundJobs.clinicId, clinicId), inArray(backgroundJobs.status, ['pending', 'processing'])),
+      );
+    const deletionError = drizzleSql`CASE WHEN ${notificationEvents.channel} = 'whatsapp'
+      THEN 'whatsapp_clinic_account_deleted' ELSE 'clinic_account_deleted' END`;
+    await tx
+      .update(notificationEvents)
+      .set({ status: 'cancelled', lastError: deletionError, updatedAt: now })
+      .where(
+        and(
+          eq(notificationEvents.clinicId, clinicId),
+          inArray(notificationEvents.status, ['pending', 'failed']),
+          drizzleSql`${notificationEvents.attemptCount} < ${notificationEvents.maxAttempts}`,
+        ),
+      );
+    // A worker may already have handed a processing notification to its provider.
+    await tx
+      .update(notificationEvents)
+      .set({
+        status: 'uncertain',
+        lastError: deletionError,
+        deliveryLeaseExpiresAt: null,
+        updatedAt: now,
+      })
+      .where(
+        and(eq(notificationEvents.clinicId, clinicId), eq(notificationEvents.status, 'processing')),
+      );
+
+    await tx.insert(auditLogs).values({
+      clinicId,
+      actorUserId,
+      actorType: 'clinic_admin',
+      eventType: CLINIC_ACCOUNT_DELETED_EVENT,
+      entityType: 'clinic',
+      entityId: clinicId,
+      newValuesJson: { deleted_at: now.toISOString(), active: false },
+      source: 'clinic_settings',
+    });
+
+    return { ...clinic, deletedAt: now };
+  }
+
+  async claimApiRequest(requestKey: string): Promise<boolean> {
+    // The unique row serializes identical requests across instances. A rejected
+    // request leaves the first request's expiry in place.
+    const [result] = await this.db.execute<{ accepted: boolean }>(drizzleSql`
+      WITH claimed AS (
+        INSERT INTO ${apiRequestWindows} (request_key, expires_at)
+        VALUES (${requestKey}, statement_timestamp() + interval '1 second')
+        ON CONFLICT (request_key) DO UPDATE SET expires_at = excluded.expires_at
+        WHERE ${apiRequestWindows.expiresAt} <= statement_timestamp()
+        RETURNING 1
+      ), expired AS (
+        DELETE FROM ${apiRequestWindows}
+        WHERE request_key IN (
+          SELECT request_key FROM ${apiRequestWindows}
+          WHERE expires_at <= statement_timestamp()
+            AND request_key <> ${requestKey}
+            AND EXISTS (SELECT 1 FROM claimed)
+          ORDER BY expires_at
+          LIMIT 32
+          FOR UPDATE SKIP LOCKED
+        )
+      )
+      SELECT EXISTS (SELECT 1 FROM claimed) AS accepted
+    `);
+    return result?.accepted === true;
   }
 
   async getClinicScopedRecordOrThrow<T extends Record<string, unknown>>(
@@ -160,6 +290,7 @@ export class DatabaseService {
     clinicId: string,
     slotId: string,
     fn: (slot: typeof appointmentSlots.$inferSelect, tx: Database) => Promise<T>,
+    options?: { futureOnly?: boolean },
   ): Promise<T> {
     return this.withTransaction(async (tx) => {
       // Schedule writes take the exclusive version of this lock, so an in-flight
@@ -174,6 +305,12 @@ export class DatabaseService {
           and(
             eq(appointmentSlots.clinicId, clinicId),
             eq(appointmentSlots.id, slotId),
+            options?.futureOnly
+              ? gt(
+                  appointmentSlots.startTime,
+                  drizzleSql`(SELECT now() AT TIME ZONE ${clinics.timezone} FROM ${clinics} WHERE ${clinics.id} = ${clinicId})`,
+                )
+              : undefined,
             slotConfigurationReady(),
             slotMatchesEffectiveRule(),
           ),

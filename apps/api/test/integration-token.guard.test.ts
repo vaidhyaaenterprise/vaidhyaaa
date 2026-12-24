@@ -33,6 +33,7 @@ import { StaffNotificationService } from '../src/modules/patient-action/staff-no
 
 const TOKEN = 'integration-test-current-token-0123456789abcdef';
 const PREVIOUS = 'integration-test-previous-token-0123456789abcdef';
+const callerSessionId = '00000000-0000-4000-8000-000000000019';
 
 describe('IntegrationTokenGuard credential validation', () => {
   function authorize(headers: Record<string, unknown>, env: Partial<ApiEnv> = {}) {
@@ -106,13 +107,12 @@ class PortalController {
 describe('integration authentication over real HTTP routes', () => {
   let app: NestFastifyApplication;
   const clinicId = '00000000-0000-0000-0000-000000000001';
-  const booking = vi
-    .fn()
-    .mockResolvedValue({
-      appointment: { id: 'appointment-1', status: 'confirmed' },
-      hold: { id: 'hold-1' },
-    });
+  const booking = vi.fn().mockResolvedValue({
+    appointment: { id: 'appointment-1', status: 'confirmed' },
+    hold: { id: 'hold-1' },
+  });
   const patientNames = vi.fn().mockResolvedValue([{ patientName: 'Patient' }]);
+  const findClinicById = vi.fn().mockResolvedValue([{ id: clinicId, deletedAt: null }]);
   const upsert = vi.fn().mockResolvedValue([{ id: 'patient-1' }]);
   const logger = { error: vi.fn(), warn: vi.fn() };
   const env = {
@@ -177,18 +177,28 @@ describe('integration authentication over real HTTP routes', () => {
     app.useGlobalFilters(new AllExceptionsFilter(logger as unknown as AppLogger));
     Object.defineProperty(app.get(SarvamToolsController), 'repos', {
       value: {
+        clinics: { findClinicById },
         patients: { listNamesByPhoneAndService: patientNames, upsertByPhone: upsert },
+        conversationSessions: {
+          findById: vi.fn().mockResolvedValue([
+            {
+              id: callerSessionId,
+              channel: 'voice_call',
+              status: 'active',
+              verifiedCallerPhone: '+919876543210',
+              createdAt: new Date(),
+            },
+          ]),
+        },
         clinical: {
-          listServices: vi
-            .fn()
-            .mockResolvedValue([
-              {
-                id: 'service-1',
-                serviceKey: 'general_consultation',
-                serviceName: 'General',
-                active: true,
-              },
-            ]),
+          listServices: vi.fn().mockResolvedValue([
+            {
+              id: 'service-1',
+              serviceKey: 'general_consultation',
+              serviceName: 'General',
+              active: true,
+            },
+          ]),
           listActiveDoctorServices: vi
             .fn()
             .mockResolvedValue([
@@ -255,7 +265,7 @@ describe('integration authentication over real HTTP routes', () => {
   });
 
   it('allows an authorized lookup and rejects an incorrect token without hitting the repository', async () => {
-    const url = `/v1/api/tools/patient-names?clinic_id=${clinicId}&phone=9876543210&service_key=general_consultation`;
+    const url = `/v1/api/tools/patient-names?clinic_id=${clinicId}&session_id=${callerSessionId}&phone=9876543210&service_key=general_consultation`;
     expect(
       (await app.inject({ method: 'GET', url, headers: { 'x-api-key': 'x'.repeat(64) } }))
         .statusCode,
@@ -266,6 +276,44 @@ describe('integration authentication over real HTTP routes', () => {
     expect(response.json()).toMatchObject({ found: true, patientNamesText: 'Patient' });
     expect(patientNames).toHaveBeenCalledOnce();
     expect(response.body).not.toContain(TOKEN);
+  });
+
+  it('accepts hosted tool requests and enforces the configured operation scopes', async () => {
+    const previousAppEnv = env.APP_ENV;
+    env.APP_ENV = 'production';
+    env.INTEGRATION_API_SCOPES = ['tools:read'];
+    const headers = { 'x-api-key': TOKEN };
+    try {
+      const allowed = await app.inject({
+        method: 'GET',
+        url: `/v1/api/tools/patient-names?clinic_id=${clinicId}&session_id=${callerSessionId}&phone=9876543210&service_key=general_consultation`,
+        headers,
+      });
+      expect(allowed.statusCode).toBe(200);
+      const readOnly = await app.inject({
+        method: 'POST',
+        url: '/v1/api/tools/create-appointment-fast',
+        payload: { clinic_id: clinicId },
+        headers,
+      });
+      expect(readOnly.statusCode).toBe(403);
+      expect(patientNames).toHaveBeenCalledOnce();
+      expect(booking).not.toHaveBeenCalled();
+    } finally {
+      env.APP_ENV = previousAppEnv;
+      delete env.INTEGRATION_API_SCOPES;
+    }
+  });
+
+  it('blocks tool access for a deleted clinic even with a valid integration token', async () => {
+    findClinicById.mockResolvedValueOnce([{ id: clinicId, deletedAt: new Date() }]);
+    const response = await app.inject({
+      method: 'GET',
+      url: `/v1/api/tools/patient-names?clinic_id=${clinicId}&session_id=${callerSessionId}&phone=9876543210&service_key=general_consultation`,
+      headers: { 'x-api-key': TOKEN },
+    });
+    expect(response.statusCode, response.body).toBe(404);
+    expect(patientNames).not.toHaveBeenCalled();
   });
 
   it('allows an authorized booking using a bearer integration token', async () => {

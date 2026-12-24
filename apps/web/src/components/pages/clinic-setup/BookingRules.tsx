@@ -10,6 +10,7 @@ import { DigitsInput } from '@/components/ui/DigitsInput';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { ApiRequestError } from '@/lib/api/client';
 import {
+  confirmBookingRule,
   fetchBookingRules,
   fetchDoctors,
   patchBookingRule,
@@ -349,6 +350,11 @@ export function BookingRules() {
           return updated ? { ...row, ...updated } : row;
         }),
       );
+    } else if (isAdmin) {
+      await confirmBookingRule(clinicId, rules.ruleId, {
+        slot_duration_minutes: rules.slotDurationMinutes,
+        capacity_per_slot: rules.capacityPerSlot,
+      });
     }
 
     if (!isActive()) {
@@ -509,7 +515,7 @@ export function BookingRules() {
   if (!rules || !tempRules) {
     return (
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-3 text-lg font-bold text-slate-900">Booking rules</h3>
+        <h2 className="mb-3 text-lg font-bold text-slate-900">Booking rules</h2>
         <p className="text-sm text-slate-500">No active doctor-specific booking rule found.</p>
       </div>
     );
@@ -519,11 +525,11 @@ export function BookingRules() {
     <>
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-bold text-slate-900">Booking rules</h3>
+          <h2 className="text-lg font-bold text-slate-900">Booking rules</h2>
           {!isEditing && (isAdmin || selectedDoctorId === myDoctorId) && (
             <button
               onClick={handleEdit}
-              className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
             >
               Edit
             </button>
@@ -532,10 +538,11 @@ export function BookingRules() {
 
         {isAdmin && (
           <div className="mb-4">
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+            <label htmlFor="booking-rules-doctor" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
               Select doctor
             </label>
             <select
+              id="booking-rules-doctor"
               value={selectedDoctorId}
               onChange={(event) => {
                 setSelectedDoctorId(event.target.value);

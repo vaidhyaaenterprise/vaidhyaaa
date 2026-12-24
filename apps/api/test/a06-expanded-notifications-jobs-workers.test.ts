@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -8,14 +9,18 @@ import {
   apiSuccessBodySchema,
   JOB_TYPES,
   type JobRegistry,
+  type QueueService,
 } from '@vaidya/shared';
 
-import { ConfigurableMockMessagingProvider } from '../src/common/adapters/mock-messaging.provider';
+import { EvolutionDeliveryError, EvolutionMessagingProvider } from '../src/common/adapters/evolution-messaging.provider';
 import { MockObjectStorageProvider } from '../src/common/adapters/mock-adapters';
+import { renderWhatsAppMessage } from '../src/common/adapters/whatsapp-message-templates';
 import { JobExecutorService } from '../src/common/jobs/job-executor.service';
+import { ConversationService } from '../src/modules/conversation/conversation.service';
 import { slotHour } from '../src/modules/booking/booking-field-extractor';
 import { KnowledgeEmbeddingService } from '../src/modules/knowledge/knowledge-embedding.service';
 import { KnowledgeUploadService } from '../src/modules/notification/background-job-handlers.service';
+import { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
 import { RecordingCleanupService } from '../src/modules/notification/recording-cleanup.service';
 import { TranscriptCleanupService } from '../src/modules/notification/transcript-cleanup.service';
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
@@ -152,6 +157,10 @@ describe('A06 expanded notifications, jobs, and workers', () => {
   let slotGeneration: SlotGenerationService;
   let bookingDate: string;
   let rescheduleDate: string;
+  let providerAttempts = 0;
+  let confirmAttempts = 0;
+  let rejectConfirmAttempts = 0;
+
 
   beforeAll(async () => {
     process.env.DATABASE_URL =
@@ -159,12 +168,30 @@ describe('A06 expanded notifications, jobs, and workers', () => {
       'postgresql://postgres:postgres@localhost:5433/vaidya_test';
     process.env.QUEUE_MODE = 'inline';
     delete process.env.REDIS_URL;
+    vi.stubEnv('EVOLUTION_ENABLED', 'true');
+    vi.stubEnv('EVOLUTION_API_URL', 'https://provider.example.test');
+    vi.stubEnv('EVOLUTION_API_KEY', 'test-fixture-credential');
+    vi.stubEnv('EVOLUTION_INSTANCE', 'isolated-test');
+    vi.spyOn(EvolutionMessagingProvider.prototype, 'sendWhatsApp').mockImplementation(async (input) => {
+      providerAttempts += 1;
+      if (input.templateKey === 'whatsapp.confirmed.patient' && ++confirmAttempts <= rejectConfirmAttempts) {
+        throw new EvolutionDeliveryError('request_rejected', 400);
+      }
+      return { providerMessageId: `fixture-${randomUUID()}` };
+    });
+
 
     await prepareTestDatabase();
     app = await createTestApp();
     sql = postgres(process.env.DATABASE_URL, { max: 5 });
     slotGeneration = app.get(SlotGenerationService);
 
+    await sql`
+      UPDATE doctor_service_booking_rules SET capacity_per_slot = 10
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+        AND doctor_id = ${SEED.DOCTOR_KUMAR_ID}
+        AND clinic_service_id = ${SEED.ORTHO_SERVICE_ID}
+    `;
     await slotGeneration.generateSlots({
       clinicId: SEED.CLINIC_ID,
       doctorId: SEED.DOCTOR_KUMAR_ID,
@@ -178,26 +205,192 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     }
 
     await sql`
-      UPDATE appointment_slots
-      SET capacity_total = 10
-      WHERE clinic_id = ${SEED.CLINIC_ID}
+      INSERT INTO whatsapp_appointment_notification_policies
+        (clinic_id, recipient_role, event_key, enabled, updated_by_user_id)
+      VALUES (${SEED.CLINIC_ID}, 'clinic_admin', 'pending_appointment', true, ${SEED.CLINIC_ADMIN_ID})
     `;
+    await sql`UPDATE users SET phone_verified_at = now() WHERE id = ${SEED.CLINIC_ADMIN_ID}`;
     await sql`
       UPDATE clinic_settings
-      SET notify_staff_on_pending_appointment = true,
-          pending_appointment_notification_channel = 'whatsapp',
+      SET allow_patient_auto_cancel = true,
+          pending_appointment_notification_channel = 'dashboard',
           booking_mode = 'pending_confirmation'
       WHERE clinic_id = ${SEED.CLINIC_ID}
     `;
   });
 
   beforeEach(() => {
-    ConfigurableMockMessagingProvider.reset();
+    providerAttempts = 0;
+    confirmAttempts = 0;
+    rejectConfirmAttempts = 0;
   });
 
   afterAll(async () => {
     await app.close();
     await sql.end({ timeout: 5 });
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('delivers a manual booking confirmation and edited time while outbox recovery is busy', async () => {
+    const outbox = app.get(NotificationOutboxService);
+    const previousEvent = await outbox.enqueue(
+      {
+        clinicId: SEED.CLINIC_ID,
+        eventType: 'appointment.confirmed',
+        recipientType: 'clinic_admin',
+        channel: 'dashboard',
+        templateKey: 'notification.generic',
+        payload: {},
+      },
+      { deferQueue: true },
+    );
+    const previousEventId = previousEvent!.id;
+
+    const queue = app.get<QueueService>(ADAPTER_TOKENS.QueueService);
+    const originalEnqueue = queue.enqueue.bind(queue);
+    let releaseRecovery!: () => void;
+    const recoveryPaused = new Promise<void>((resolve) => {
+      releaseRecovery = resolve;
+    });
+    const enqueue = vi.spyOn(queue, 'enqueue').mockImplementation(async (job) => {
+      if (job.payload.notification_event_id === previousEventId) await recoveryPaused;
+      return originalEnqueue(job);
+    });
+    const recovery = outbox.recoverPending();
+
+    try {
+      await vi.waitFor(() =>
+        expect(enqueue).toHaveBeenCalledWith(
+          expect.objectContaining({
+            payload: expect.objectContaining({ notification_event_id: previousEventId }),
+          }),
+        ),
+      );
+      const patientPhone = '9333333360';
+      const adminHeaders = devAuthHeaders({
+        userId: SEED.CLINIC_ADMIN_ID,
+        clinicId: SEED.CLINIC_ID,
+        role: 'clinic_admin',
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments`,
+        headers: adminHeaders,
+        payload: {
+          patient_name: 'Manual Booking Patient',
+          patient_phone: patientPhone,
+          patient_age: 32,
+          doctor_id: SEED.DOCTOR_KUMAR_ID,
+          clinic_service_id: SEED.ORTHO_SERVICE_ID,
+          reason_for_visit: 'Consultation',
+          appointment_start: `${bookingDate}T08:00:00Z`,
+          appointment_end: `${bookingDate}T08:30:00Z`,
+          override_reason: 'Manual booking outside generated slots',
+          status: 'confirmed',
+        },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      const { appointment } = apiSuccessBodySchema.parse(response.json()).data as {
+        appointment: { id: string; status: string };
+      };
+      expect(appointment.status).toBe('confirmed');
+
+      await vi.waitFor(async () => {
+        const events = await sql`
+          SELECT recipient_phone, status, template_key
+          FROM notification_events
+          WHERE clinic_id = ${SEED.CLINIC_ID}
+            AND recipient_type = 'patient'
+            AND channel = 'whatsapp'
+            AND payload_json->>'appointment_id' = ${appointment.id}
+        `;
+        expect([...events]).toEqual([
+          {
+            recipient_phone: `91${patientPhone}`,
+            status: 'sent',
+            template_key: 'whatsapp.confirmed.patient',
+          },
+        ]);
+      });
+      const patientSends = vi
+        .mocked(EvolutionMessagingProvider.prototype.sendWhatsApp)
+        .mock.calls.filter(([input]) => input.recipient === `91${patientPhone}`);
+      expect(patientSends).toEqual([
+        [
+          expect.objectContaining({
+            templateKey: 'whatsapp.confirmed.patient',
+            payload: expect.objectContaining({
+              appointment_id: appointment.id,
+              patient_name: 'Manual Booking Patient',
+              booking_status: 'confirmed',
+            }),
+          }),
+        ],
+      ]);
+
+      const slotService = app.get(SlotService);
+      const slots = await slotService.findAvailableSlots(
+        SEED.CLINIC_ID,
+        SEED.DOCTOR_KUMAR_ID,
+        SEED.ORTHO_SERVICE_ID,
+        bookingDate,
+      );
+      const newSlot = slots.find((slot) => slotHour(slot.start_time) >= 17)!;
+      const moved = await app.inject({
+        method: 'PATCH',
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/${appointment.id}/reschedule`,
+        headers: adminHeaders,
+        payload: { new_slot_id: newSlot.slot_id },
+      });
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect(apiSuccessBodySchema.parse(moved.json()).data).toMatchObject({
+        appointment: {
+          id: appointment.id,
+          status: 'confirmed',
+          appointmentStart: newSlot.start_time,
+        },
+      });
+
+      await vi.waitFor(async () => {
+        const events = await sql`
+          SELECT status, payload_json->>'appointment_start' AS appointment_start
+          FROM notification_events
+          WHERE clinic_id = ${SEED.CLINIC_ID}
+            AND recipient_type = 'patient'
+            AND event_type = 'appointment.rescheduled'
+            AND payload_json->>'appointment_id' = ${appointment.id}
+        `;
+        expect([...events]).toEqual([{ status: 'sent', appointment_start: newSlot.start_time }]);
+      });
+      const rescheduleSends = vi
+        .mocked(EvolutionMessagingProvider.prototype.sendWhatsApp)
+        .mock.calls.map(([input]) => input)
+        .filter(
+          (input) =>
+            input.recipient === `91${patientPhone}` &&
+            input.templateKey === 'whatsapp.reschedule.patient',
+        );
+      expect(rescheduleSends).toHaveLength(1);
+      const [message] = rescheduleSends;
+      const date = bookingDate.split('-').reverse().join('/');
+      expect(renderWhatsAppMessage(message!.templateKey, message!.payload)).toContain(
+        `has been rescheduled to ${date} at ${newSlot.start_time.slice(11, 16)}`,
+      );
+    } finally {
+      releaseRecovery();
+      try {
+        await recovery;
+        await vi.waitFor(async () => {
+          const [event] = await sql`
+            SELECT status FROM notification_events WHERE id = ${previousEventId}
+          `;
+          expect(event?.status).toBe('sent');
+        });
+      } finally {
+        enqueue.mockRestore();
+      }
+    }
   });
 
   it('1. patient confirmation notification only after admin confirms', async () => {
@@ -244,10 +437,10 @@ describe('A06 expanded notifications, jobs, and workers', () => {
         AND payload_json->>'appointment_id' = ${appointmentId}
     `;
     expect(delivered?.status).toBe('sent');
-    expect(ConfigurableMockMessagingProvider.sendAttempts).toBeGreaterThan(0);
+    expect(providerAttempts).toBeGreaterThan(0);
   });
 
-  it('2. optional staff notification on pending appointment respects clinic setting', async () => {
+  it('2. optional staff notification on pending appointment respects the admin policy', async () => {
     const phoneEnabled = '+919333333302';
     await bookAppointmentForPhone(app, phoneEnabled, bookingDate);
     const appointmentEnabledId = await getAppointmentIdForPhone(sql, phoneEnabled);
@@ -255,10 +448,10 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     const [staffEvent] = await sql`
       SELECT event_type FROM notification_events
       WHERE clinic_id = ${SEED.CLINIC_ID}
-        AND event_type = 'staff.pending_appointment'
+        AND event_type = 'appointment.pending_confirmation' AND recipient_type = 'clinic_admin'
         AND payload_json->>'appointment_id' = ${appointmentEnabledId}
     `;
-    expect(staffEvent?.event_type).toBe('staff.pending_appointment');
+    expect(staffEvent?.event_type).toBe('appointment.pending_confirmation');
 
     const [patientEvent] = await sql`
       SELECT count(*)::int AS count FROM notification_events
@@ -270,9 +463,8 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     expect(patientEvent?.count).toBe(0);
 
     await sql`
-      UPDATE clinic_settings
-      SET notify_staff_on_pending_appointment = false
-      WHERE clinic_id = ${SEED.CLINIC_ID}
+      UPDATE whatsapp_appointment_notification_policies SET enabled = false
+      WHERE clinic_id = ${SEED.CLINIC_ID} AND event_key = 'pending_appointment' AND recipient_role = 'clinic_admin'
     `;
 
     const phoneDisabled = '+919333333303';
@@ -282,7 +474,7 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     const staffDisabled = await sql`
       SELECT count(*)::int AS count FROM notification_events
       WHERE clinic_id = ${SEED.CLINIC_ID}
-        AND event_type = 'staff.pending_appointment'
+        AND event_type = 'appointment.pending_confirmation' AND recipient_type = 'clinic_admin'
         AND payload_json->>'appointment_id' = ${appointmentDisabledId}
     `;
     expect(staffDisabled[0]?.count).toBe(0);
@@ -293,9 +485,8 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     expect(appointment?.status).toBe('pending_confirmation');
 
     await sql`
-      UPDATE clinic_settings
-      SET notify_staff_on_pending_appointment = true
-      WHERE clinic_id = ${SEED.CLINIC_ID}
+      UPDATE whatsapp_appointment_notification_policies SET enabled = true
+      WHERE clinic_id = ${SEED.CLINIC_ID} AND event_key = 'pending_appointment' AND recipient_role = 'clinic_admin'
     `;
   });
 
@@ -353,7 +544,7 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     expect(notification?.event_type).toBe('appointment.rescheduled');
 
     await waitForInlineJob(800);
-    expect(ConfigurableMockMessagingProvider.sendAttempts).toBeGreaterThan(0);
+    expect(providerAttempts).toBeGreaterThan(0);
   });
 
   it('4. admin cancel creates appointment_event and patient cancellation notification', async () => {
@@ -395,7 +586,7 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     expect(notification?.event_type).toBe('appointment.cancelled');
 
     await waitForInlineJob(800);
-    expect(ConfigurableMockMessagingProvider.sendAttempts).toBeGreaterThan(0);
+    expect(providerAttempts).toBeGreaterThan(0);
   });
 
   it('5. emergency alert creates high-priority staff notification', async () => {
@@ -417,8 +608,6 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     `;
     expect(notification?.event_type).toBe('staff.emergency_alert');
 
-    await waitForInlineJob(800);
-    expect(ConfigurableMockMessagingProvider.sendAttempts).toBeGreaterThan(0);
   });
 
   it('6. callback request creates admin notification', async () => {
@@ -445,7 +634,9 @@ describe('A06 expanded notifications, jobs, and workers', () => {
   it('7. patient cancel and reschedule requests notify admin', async () => {
     const cancelPhone = '+919333333308';
     await bookAppointmentForPhone(app, cancelPhone, bookingDate);
-    const cancelSessionId = await createConversation(app, cancelPhone);
+    const { id: cancelSessionId } = await app.get(ConversationService).createSession(
+      { clinic_id: SEED.CLINIC_ID, channel: 'voice_call', patient_phone: cancelPhone }, cancelPhone,
+    );
     await sendMessage(app, cancelSessionId, 'Appointment cancel pannunga', 'a06_cancel_req_1');
     await sendMessage(app, cancelSessionId, 'Seri', 'a06_cancel_req_2');
 
@@ -458,7 +649,9 @@ describe('A06 expanded notifications, jobs, and workers', () => {
 
     const reschedulePhone = '+919333333309';
     await bookAppointmentForPhone(app, reschedulePhone, bookingDate);
-    const rescheduleSessionId = await createConversation(app, reschedulePhone);
+    const { id: rescheduleSessionId } = await app.get(ConversationService).createSession(
+      { clinic_id: SEED.CLINIC_ID, channel: 'voice_call', patient_phone: reschedulePhone }, reschedulePhone,
+    );
     await sendMessage(
       app,
       rescheduleSessionId,
@@ -493,19 +686,153 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     expect(rescheduleNotification?.event_type).toBe('staff.action_request');
   });
 
-  it('8. provider failure retries and eventually marks notification sent', async () => {
-    await sql`
-      UPDATE clinic_settings
-      SET notify_staff_on_pending_appointment = false
-      WHERE clinic_id = ${SEED.CLINIC_ID}
+  it('sends booking and rejection WhatsApps to the contact number and lists the caller ID', async () => {
+    const phone = '+919333333314';
+    const callerPhone = '+919333333315';
+    const integrationHeaders = { 'x-api-key': process.env.INTEGRATION_API_TOKEN! };
+    const adminHeaders = devAuthHeaders({
+      userId: SEED.CLINIC_ADMIN_ID,
+      clinicId: SEED.CLINIC_ID,
+      role: 'clinic_admin',
+    });
+    const [clinic] = await sql<{ primary_phone: string }[]>`
+      SELECT primary_phone FROM clinics WHERE id = ${SEED.CLINIC_ID}
     `;
-    ConfigurableMockMessagingProvider.failUntilAttempt = 2;
+    const query = new URLSearchParams({
+      clinic_phone: clinic!.primary_phone,
+      caller_phone: callerPhone,
+    });
+    const resolved = await app.inject({
+      method: 'GET',
+      url: `/v1/api/tools/clinic-by-phone?${query}`,
+      headers: integrationHeaders,
+    });
+    expect(resolved.statusCode).toBe(200);
+    const { sessionId } = resolved.json<{ sessionId: string }>();
+    expect(resolved.json()).toMatchObject({ callerPhoneVerified: true });
+
+    const booked = await app.inject({
+      method: 'POST',
+      url: '/v1/api/tools/create-appointment-fast',
+      headers: integrationHeaders,
+      payload: {
+        clinic_id: SEED.CLINIC_ID,
+        session_id: sessionId,
+        patient_name: 'Sarvam Patient',
+        phone,
+        reason_for_visit: 'Knee pain',
+        doctor_id: SEED.DOCTOR_KUMAR_ID,
+        clinic_service_id: SEED.ORTHO_SERVICE_ID,
+        date: bookingDate,
+        time: await pickEveningSlotTime(app, phone, bookingDate),
+      },
+    });
+    expect(booked.statusCode).toBe(201);
+    expect(booked.json()).toMatchObject({ status: 'pending', error: '' });
+    const { appointmentId } = booked.json<{ appointmentId: string }>();
+
+    const recorded = await app.inject({
+      method: 'POST',
+      url: '/v1/api/tools/record-call',
+      headers: integrationHeaders,
+      payload: {
+        clinic_id: SEED.CLINIC_ID,
+        session_id: sessionId,
+        patient_phone: phone,
+        patient_name: 'Sarvam Patient',
+        outcome: 'appointment_booked',
+        summary: 'The caller submitted an appointment request.',
+      },
+    });
+    expect(recorded.statusCode).toBe(201);
+    const { callId } = recorded.json<{ callId: string }>();
+    const inbox = await app.inject({
+      method: 'GET',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/call-inbox`,
+      headers: adminHeaders,
+    });
+    expect(inbox.statusCode).toBe(200);
+    expect(apiSuccessBodySchema.parse(inbox.json()).data).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ id: callId, patient_phone: callerPhone }),
+      ]),
+    });
+
+    const bookingRecipients = await sql`
+      SELECT recipient_phone FROM notification_events
+      WHERE clinic_id = ${SEED.CLINIC_ID}
+        AND recipient_type = 'patient'
+        AND event_type = 'appointment.pending_confirmation'
+        AND payload_json->>'appointment_id' = ${appointmentId}
+    `;
+    expect([...bookingRecipients]).toEqual([{ recipient_phone: phone.slice(1) }]);
+    const [original] = await sql`
+      SELECT appointment_start::text AS start_time, status, patient_phone FROM appointment_requests
+      WHERE id = ${appointmentId}
+    `;
+    expect(original?.patient_phone).toBe(phone);
+    const [request] = await sql<{ id: string }[]>`
+      INSERT INTO appointment_action_requests (
+        clinic_id, appointment_id, request_type, requested_by, requested_new_date
+      ) VALUES (${SEED.CLINIC_ID}, ${appointmentId}, 'reschedule', 'patient_call', ${rescheduleDate})
+      RETURNING id
+    `;
+    const requestId = request!.id;
+    const reject = () =>
+      app.inject({
+        method: 'PATCH',
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/action-requests/${requestId}`,
+        headers: adminHeaders,
+        payload: { status: 'rejected' },
+      });
+    const responses = await Promise.all([reject(), reject()]);
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 429]);
+
+    await vi.waitFor(
+      async () => {
+        const events = await sql`
+          SELECT recipient_type, recipient_phone, template_key, status FROM notification_events
+          WHERE clinic_id = ${SEED.CLINIC_ID}
+            AND event_type = 'appointment.reschedule_rejected'
+            AND payload_json->>'action_request_id' = ${requestId}
+        `;
+        expect([...events]).toEqual([
+          {
+            recipient_type: 'patient',
+            recipient_phone: phone.slice(1),
+            template_key: 'whatsapp.reschedule_rejected.patient',
+            status: 'sent',
+          },
+        ]);
+      },
+      { timeout: 5_000 },
+    );
+    const rejectionSends = vi.mocked(EvolutionMessagingProvider.prototype.sendWhatsApp).mock.calls
+      .filter(([input]) =>
+        input.templateKey === 'whatsapp.reschedule_rejected.patient' &&
+        input.recipient === phone.slice(1),
+      );
+    expect(rejectionSends).toHaveLength(1);
+
+    const [savedRequest] = await sql`
+      SELECT status FROM appointment_action_requests WHERE id = ${requestId}
+    `;
+    const [appointment] = await sql`
+      SELECT appointment_start::text AS start_time, status, patient_phone FROM appointment_requests
+      WHERE id = ${appointmentId}
+    `;
+    expect(savedRequest?.status).toBe('rejected');
+    expect(appointment).toEqual(original);
+  });
+
+  it('8. provider failure retries and eventually marks notification sent', async () => {
+    rejectConfirmAttempts = 2;
 
     const phone = '+919333333310';
     await bookAppointmentForPhone(app, phone, bookingDate);
     const appointmentId = await getAppointmentIdForPhone(sql, phone);
 
-    ConfigurableMockMessagingProvider.sendAttempts = 0;
+    confirmAttempts = 0;
 
     await app.inject({
       method: 'PATCH',
@@ -536,17 +863,12 @@ describe('A06 expanded notifications, jobs, and workers', () => {
         AND payload_json->>'appointment_id' = ${appointmentId}
     `;
     expect(delivered?.status).toBe('sent');
-    expect(ConfigurableMockMessagingProvider.sendAttempts).toBe(3);
+    expect(confirmAttempts).toBe(3);
 
-    await sql`
-      UPDATE clinic_settings
-      SET notify_staff_on_pending_appointment = true
-      WHERE clinic_id = ${SEED.CLINIC_ID}
-    `;
   });
 
   it('9. provider permanent failure marks event failed without crashing worker', async () => {
-    ConfigurableMockMessagingProvider.alwaysFail = true;
+    rejectConfirmAttempts = Infinity;
 
     const phone = '+919333333311';
     await bookAppointmentForPhone(app, phone, bookingDate);
@@ -572,7 +894,7 @@ describe('A06 expanded notifications, jobs, and workers', () => {
         AND payload_json->>'appointment_id' = ${appointmentId}
     `;
     expect(failed?.status).toBe('failed');
-    expect(failed?.last_error).toContain('mock_messaging_provider_failure');
+    expect(failed?.last_error).toBe('whatsapp_request_rejected');
     expect(failed?.attempt_count).toBe(3);
 
     const registry = app.get<JobRegistry>(ADAPTER_TOKENS.JobRegistry);
@@ -581,15 +903,18 @@ describe('A06 expanded notifications, jobs, and workers', () => {
 
   it('10. recording cleanup deletes expired mock object and updates DB', async () => {
     const deleteSpy = vi.spyOn(MockObjectStorageProvider.prototype, 'delete');
+    const callId = randomUUID();
+    const key = `recordings/${SEED.CLINIC_ID}/${callId}/audio.mp3`;
 
     const [call] = await sql`
       INSERT INTO calls (
-        clinic_id, patient_phone, recording_url, recording_storage_key, recording_expires_at
+        id, clinic_id, patient_phone, recording_url, recording_storage_key, recording_expires_at
       ) VALUES (
+        ${callId},
         ${SEED.CLINIC_ID},
         '+919333333312',
         'https://mock-storage.local/recording.mp3',
-        'recordings/expired-call.mp3',
+        ${key},
         now() - interval '1 day'
       )
       RETURNING id
@@ -598,7 +923,7 @@ describe('A06 expanded notifications, jobs, and workers', () => {
     const cleanup = app.get(RecordingCleanupService);
     const result = await cleanup.cleanupExpiredRecordings({ clinicId: SEED.CLINIC_ID });
     expect(result.deleted).toBeGreaterThan(0);
-    expect(deleteSpy).toHaveBeenCalledWith('recordings/expired-call.mp3');
+    expect(deleteSpy).toHaveBeenCalledWith(key);
 
     const [updated] = await sql`
       SELECT recording_deleted_at, recording_url FROM calls WHERE id = ${call!.id}

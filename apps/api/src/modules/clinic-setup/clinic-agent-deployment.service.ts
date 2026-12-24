@@ -8,23 +8,28 @@ import {
   eq,
   type Database,
   type DatabaseConnection,
+  type NotificationEventRow,
   type Repositories,
   type SarvamDeploymentOperation,
 } from '@vaidya/db';
-import { AppError } from '@vaidya/shared';
+import { AppError, CLINIC_ACCOUNT_DELETED_EVENT, PLATFORM_OPERATIONS_EMAIL } from '@vaidya/shared';
 import {
   SarvamDeploymentError,
   SarvamDeploymentProvider,
 } from '../../common/adapters/sarvam-deployment.provider';
+import { scheduleBackgroundWork } from '../../common/jobs/background-work';
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { NotificationOutboxService } from '../notification/notification-outbox.service';
 
 type Settings = typeof clinicSettings.$inferSelect;
 type SettingsPatch = Partial<typeof clinicSettings.$inferInsert>;
+type FinalizeSettings = (tx: Database) => Promise<void>;
 type OperationPlan = {
   kind: 'operation';
   operation: SarvamDeploymentOperation;
   token: string;
   deploymentId: string | null;
+  agentPhoneNumber: string | null;
   previousState: 'not_created' | 'active' | 'paused';
   previousCertain: boolean;
 };
@@ -56,6 +61,7 @@ export class ClinicAgentDeploymentService {
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(SarvamDeploymentProvider) private readonly provider: SarvamDeploymentProvider,
+    @Inject(NotificationOutboxService) private readonly outbox: NotificationOutboxService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -65,19 +71,20 @@ export class ClinicAgentDeploymentService {
     enabled: boolean,
     patch: SettingsPatch,
     actorUserId: string,
+    finalize?: FinalizeSettings,
   ): Promise<Settings> {
     const clinic = enabled ? await this.dbService.findClinicById(clinicId) : null;
-    const plan = await this.prepare(clinicId, enabled, patch, actorUserId);
+    const plan = await this.prepare(clinicId, enabled, patch, actorUserId, finalize);
     if (plan.kind === 'saved') return plan.settings;
     if (plan.kind === 'uncertain') throw uncertain('outcome_uncertain');
     let confirmed = false;
     let createdId: string | null = null;
     try {
       if (plan.operation === 'create') {
-        if (!clinic) throw new SarvamDeploymentError('invalid_input');
+        if (!clinic || !plan.agentPhoneNumber) throw new SarvamDeploymentError('invalid_input');
         const result = await this.provider.create({
           clinicName: clinic.name,
-          clinicPhone: clinic.primaryPhone ?? '',
+          clinicPhone: plan.agentPhoneNumber,
           timezone: clinic.timezone,
         });
         confirmed = true;
@@ -94,14 +101,14 @@ export class ClinicAgentDeploymentService {
         confirmed = true;
       }
       return await this.dbService.withTransaction(async (tx) => {
-        const current = await this.lockSettings(tx, clinicId);
+        const current = await this.dbService.lockClinicSettings(clinicId, tx);
         const completed = await createRepositories(tx).sarvamDeployments.complete({
           clinicId,
           token: plan.token,
           state: enabled ? 'active' : 'paused',
         });
         if (!completed) throw busy();
-        return this.saveSettings(
+        const settings = await this.saveSettings(
           tx,
           current,
           patch,
@@ -109,6 +116,8 @@ export class ClinicAgentDeploymentService {
           actorUserId,
           plan.operation === 'create',
         );
+        await finalize?.(tx);
+        return settings;
       });
     } catch (error) {
       // Re-linking a known ID/token is safe; repeating a provider POST is not.
@@ -143,14 +152,44 @@ export class ClinicAgentDeploymentService {
       throw uncertain('outcome_uncertain', Boolean(plan.deploymentId));
     }
   }
+
+  async deleteClinicAccount(clinicId: string, actorUserId: string): Promise<void> {
+    const events: NotificationEventRow[] = [];
+    await this.apply(clinicId, false, { answeringMode: 'off' }, actorUserId, async (tx) => {
+      const clinic = await this.dbService.softDeleteClinicAccount(clinicId, actorUserId, tx);
+      const event = await this.outbox.enqueue(
+        {
+          clinicId,
+          eventType: CLINIC_ACCOUNT_DELETED_EVENT,
+          recipientType: 'platform_admin',
+          recipientEmail: PLATFORM_OPERATIONS_EMAIL,
+          channel: 'email',
+          templateKey: CLINIC_ACCOUNT_DELETED_EVENT,
+          payload: {
+            clinic_name: clinic.name,
+            clinic_number: String(clinic.uniqueNumber),
+            clinic_id: clinic.id,
+            deleted_at: clinic.deletedAt.toISOString(),
+          },
+          deduplicationKey: CLINIC_ACCOUNT_DELETED_EVENT,
+        },
+        { db: tx, deferQueue: true },
+      );
+      if (!event) throw new AppError('INTERNAL_ERROR', 'Could not record the clinic deletion notice.');
+      events.push(event);
+    });
+    scheduleBackgroundWork(() => this.outbox.dispatchCommitted(events));
+  }
+
   private async prepare(
     clinicId: string,
     enabled: boolean,
     patch: SettingsPatch,
     actorUserId: string,
+    finalize?: FinalizeSettings,
   ): Promise<Plan> {
     return this.dbService.withTransaction(async (tx): Promise<Plan> => {
-      const current = await this.lockSettings(tx, clinicId);
+      const current = await this.dbService.lockClinicSettings(clinicId, tx);
       const repository = createRepositories(tx).sarvamDeployments;
       const row = await repository.find(clinicId);
       const now = Date.now();
@@ -171,24 +210,24 @@ export class ClinicAgentDeploymentService {
         }
         return { kind: 'uncertain' };
       }
-      if (!enabled && (!row || (!row.deploymentId && row.state === 'not_created'))) {
-        return {
-          kind: 'saved',
-          settings: await this.saveSettings(tx, current, patch, false, actorUserId),
-        };
-      }
-      if (
+      const noDeploymentToPause =
+        !enabled && (!row || (!row.deploymentId && row.state === 'not_created'));
+      const alreadyInDesiredState =
         row?.deploymentId &&
         row.state === (enabled ? 'active' : 'paused') &&
-        !row.operationToken
-      ) {
-        return {
-          kind: 'saved',
-          settings: await this.saveSettings(tx, current, patch, enabled, actorUserId),
-        };
+        !row.operationToken;
+      if (noDeploymentToPause || alreadyInDesiredState) {
+        const settings = await this.saveSettings(tx, current, patch, enabled, actorUserId);
+        await finalize?.(tx);
+        return { kind: 'saved', settings };
       }
       if (row && !row.deploymentId && row.state !== 'not_created')
         throw uncertain('outcome_uncertain');
+      if (enabled && !row?.deploymentId && !current.agentPhoneNumber) {
+        throw new AppError('CONFLICT', 'Request an agent number before enabling the voice agent.', {
+          reason: 'agent_number_required',
+        });
+      }
       const scope = this.provider.getScope();
       if (
         row &&
@@ -221,6 +260,7 @@ export class ClinicAgentDeploymentService {
         operation,
         token,
         deploymentId: claimed.deploymentId,
+        agentPhoneNumber: current.agentPhoneNumber,
         previousState: row?.deploymentId
           ? row.state === 'active' || row.state === 'paused'
             ? row.state
@@ -235,16 +275,6 @@ export class ClinicAgentDeploymentService {
           row.state === 'paused',
       };
     });
-  }
-  private async lockSettings(tx: Database, clinicId: string): Promise<Settings> {
-    const [current] = await tx
-      .select()
-      .from(clinicSettings)
-      .where(eq(clinicSettings.clinicId, clinicId))
-      .for('update')
-      .limit(1);
-    if (!current) throw new AppError('NOT_FOUND', 'Clinic settings not found.');
-    return current;
   }
   private async saveSettings(
     tx: Database,

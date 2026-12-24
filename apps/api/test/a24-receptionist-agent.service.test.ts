@@ -5,6 +5,7 @@ import { parseApiEnv } from '@vaidya/config';
 
 import { API_ENV } from '../src/config/api-config.module';
 import { AgentTurnAuditService } from '../src/modules/conversation/agent-turn-audit.service';
+import { isPatientActionConfirmed } from '../src/modules/conversation/receptionist-agent-confirmation';
 import { ReceptionistAgentToolsService } from '../src/modules/conversation/receptionist-agent-tools';
 import { ReceptionistAgentService } from '../src/modules/conversation/receptionist-agent.service';
 import {
@@ -24,6 +25,24 @@ const testEnv = parseApiEnv({
 });
 
 describe('A24 receptionist agent service', () => {
+  it('requires assent to an action rather than slot selection or a negative reply', () => {
+    const toolArguments = { confirmedByPatient: true };
+    expect(isPatientActionConfirmed({
+      ...toolArguments,
+      lastAssistantMessageText: 'Which slot would you like?',
+      patientMessageText: 'First slot please',
+    })).toBe(false);
+    expect(isPatientActionConfirmed({
+      ...toolArguments,
+      lastAssistantMessageText: 'Shall I confirm the appointment?',
+      patientMessageText: 'No, do not confirm it',
+    })).toBe(false);
+    expect(isPatientActionConfirmed({
+      ...toolArguments,
+      lastAssistantMessageText: 'Shall I confirm the appointment?',
+      patientMessageText: 'Yes, please confirm',
+    })).toBe(true);
+  });
   it('executes a tool call then returns the final LLM text as replyText', async () => {
     const llmChat = vi.fn<ReceptionistAgentLlmPort['chat']>();
     llmChat.mockResolvedValueOnce({

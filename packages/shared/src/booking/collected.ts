@@ -29,6 +29,7 @@ export const bookingCollectedSchema = z.object({
   selected_slot_id: z.string().uuid().optional(),
   hold_id: z.string().uuid().optional(),
   patient_name: z.string().optional(),
+  patient_phone: z.string().optional(),
   patient_id: z.string().uuid().optional(),
   is_followup: z.boolean().optional(),
   appointment_id: z.string().uuid().optional(),

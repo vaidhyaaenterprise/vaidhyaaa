@@ -1,12 +1,8 @@
-import { apiPost } from '@/lib/api/client';
+import { apiPost, apiRequest } from '@/lib/api/client';
 import type { MeResponse } from '@/lib/api/types';
 import type { ClinicRole } from '@vaidya/shared';
 
-export type UsernamePasswordLoginResult = {
-  access_token: string;
-  user: MeResponse['user'];
-  clinics: MeResponse['clinics'];
-};
+export type UsernamePasswordLoginResult = MeResponse & { access_token: string };
 
 export async function loginWithUsernamePassword(
   username: string,
@@ -14,7 +10,7 @@ export async function loginWithUsernamePassword(
   role: ClinicRole,
 ) {
   // Login retries reuse the request ID, which deduplicates sign-in activity
-  // while credentials are checked and a stateless token is returned. A single
+  // while credentials are checked and a new session is issued. A single
   // bounded retry prevents a transient serverless cold start or connection
   // pool hand-off from surfacing as a failed sign-in.
   return apiPost<UsernamePasswordLoginResult>(
@@ -22,6 +18,20 @@ export async function loginWithUsernamePassword(
     { username, password, role },
     { retryTransient: true },
   );
+}
+
+export function revokePortalSession(signal: AbortSignal) {
+  return apiRequest<{ ok: true }>('/v1/auth/logout', { method: 'POST', signal });
+}
+
+export function recordPortalSessionActivity(token: string, idleForMs: number) {
+  return apiRequest<{ session_expires_in_ms: number }>('/v1/auth/session/activity', {
+    method: 'POST',
+    // A queued interaction belongs to the session that received it.
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ idle_for_ms: idleForMs }),
+    keepalive: true,
+  });
 }
 
 export type RegisterClinicAdminPayload = {

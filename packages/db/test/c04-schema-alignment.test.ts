@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   getAppliedMigrations,
+  listMigrationFiles,
   resetDatabase,
   runMigrations,
   runSeed,
@@ -94,16 +95,7 @@ describe('C04 final schema alignment', () => {
     expect(appliedAgain).toEqual([]);
 
     const status = await getAppliedMigrations(TEST_DATABASE_URL);
-    expect(status.map((row) => row.name)).toEqual([
-      '001_initial_schema_production.sql',
-      '002_c04_schema_alignment.sql',
-      '003_slot_clinic_local_timestamps.sql',
-      '004_knowledge_embedding_metadata.sql',
-      '005_patient_visit_examination_fields.sql',
-      '006_patient_age_years.sql',
-      '007_backfill_patient_normalized_name_age.sql',
-      '008_doctor_specific_holidays.sql',
-    ]);
+    expect(status.map((row) => row.name).sort()).toEqual(listMigrationFiles());
   });
 
   it('3. seed data loads successfully', async () => {
@@ -274,8 +266,10 @@ describe('C04 final schema alignment', () => {
     const otherDoctorId = '00000000-0000-0000-0000-000000000299';
 
     await sql`
-      INSERT INTO clinics (id, name, primary_phone, address_line1, city, state, country, timezone, default_language_code)
-      VALUES (${otherClinicId}::uuid, 'Other Clinic', '+914400000099', 'Test', 'Chennai', 'TN', 'India', 'Asia/Kolkata', 'english')
+      INSERT INTO clinics (id, name, primary_phone, address_line1, city, state, country,
+        timezone, default_language_code, unique_number)
+      VALUES (${otherClinicId}::uuid, 'Other Clinic', '+914400000099', 'Test', 'Chennai', 'TN',
+        'India', 'Asia/Kolkata', 'english', nextval('clinic_unique_number_seq'))
       ON CONFLICT (id) DO NOTHING
     `;
 

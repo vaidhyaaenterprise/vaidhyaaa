@@ -10,7 +10,14 @@ const requiredText = (label: string, maxLength: number) =>
     .min(1, `${label} is required.`)
     .max(maxLength, `${label} must not exceed ${maxLength} characters.`);
 
-// Responses remain nullable so existing incomplete profiles can still be opened and corrected.
+export const clinicNameSchema = z
+  .string()
+  .min(1, 'Clinic name is required.')
+  .refine((name) => !/clinic|hospital/i.test(name), {
+    message: 'Remove "clinic" or "hospital" from the name.',
+  });
+
+// Existing names may contain terms that are now rejected on create or rename.
 export const clinicProfileDetailsSchema = z
   .object({
     name: requiredText('Clinic name', 160),
@@ -18,8 +25,8 @@ export const clinicProfileDetailsSchema = z
       /^[0-9]{10}$/,
       'Enter a 10-digit clinic phone number without +91 or other characters.',
     ),
-    address_line1: requiredText('Address line 1', 255),
-    address_line2: requiredText('Address line 2', 255),
+    address_line1: requiredText('Address', 255),
+    address_line2: z.string().nullish(),
     city: requiredText('City', 120),
     state: requiredText('State', 120),
     postal_code: requiredText('PIN code', 6).regex(
@@ -30,6 +37,12 @@ export const clinicProfileDetailsSchema = z
   })
   .strict();
 
+export const clinicProfileSaveSchema = clinicProfileDetailsSchema.extend({
+  name: clinicProfileDetailsSchema.shape.name.pipe(clinicNameSchema).optional(),
+  address_line2: requiredText('Address line 2', 255).optional(),
+});
+
+// Responses remain nullable so existing incomplete profiles can still be opened and corrected.
 export const clinicProfileResponseSchema = z.object({
   name: z.string().min(1),
   clinic_unique_number: z.number().int().positive(),
@@ -43,7 +56,7 @@ export const clinicProfileResponseSchema = z.object({
   timezone: z.string().min(1),
 });
 
-export const clinicProfilePatchSchema = clinicProfileDetailsSchema
+export const clinicProfilePatchSchema = clinicProfileSaveSchema
   .partial()
   .refine((value) => Object.values(value).some((field) => field !== undefined), {
     message: 'At least one clinic profile field is required.',

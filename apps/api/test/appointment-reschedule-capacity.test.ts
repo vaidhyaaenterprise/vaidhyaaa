@@ -54,6 +54,7 @@ function createHarness(input?: {
   const appointmentLifecycle = {
     findAppointmentByIdForUpdate: vi.fn().mockResolvedValue([appointment]),
     insertAppointmentEvent: vi.fn().mockResolvedValue([]),
+    updateActionRequest: vi.fn().mockResolvedValue([]),
   };
   const slots = {
     findActiveHoldForSession: vi
@@ -74,7 +75,8 @@ function createHarness(input?: {
       callback: (slot: typeof targetSlot, transaction: typeof tx) => Promise<unknown>,
     ) => callback(targetSlot, tx),
   );
-  const changed = vi.fn().mockResolvedValue(undefined);
+  const notifications = [{ id: 'reschedule-notification' }];
+  const changed = vi.fn().mockResolvedValue(notifications);
   const kick = vi.fn();
   const service = Object.create(
     AppointmentLifecycleService.prototype,
@@ -93,6 +95,7 @@ function createHarness(input?: {
     appointmentLifecycle,
     slots,
     withSlotForUpdate,
+    notifications,
     changed,
     kick,
   };
@@ -177,6 +180,7 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
         'clinic-1',
         'slot-new',
         expect.any(Function),
+        { futureOnly: false },
       );
       expect(harness.slots.updateHoldStatus).toHaveBeenCalledWith(
         'clinic-1',
@@ -215,6 +219,7 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
         previousStart: harness.appointment.appointmentStart,
       });
       expect(harness.kick).toHaveBeenCalledOnce();
+      expect(harness.kick).toHaveBeenCalledWith(harness.notifications);
     },
   );
 
@@ -229,14 +234,28 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
       slotLoad: { activeAppointments: 0, activeHolds: 0 },
     });
 
-    await harness.service.rescheduleAppointmentTime({
+    const approvedRequest = { id: 'request-1', status: 'approved' };
+    harness.appointmentLifecycle.updateActionRequest.mockResolvedValue([approvedRequest]);
+
+    const result = await harness.service.approveRescheduleRequest({
       clinicId: 'clinic-1',
       appointmentId: 'appointment-1',
       newSlotId: 'slot-new',
+      rescheduleRequestId: 'request-1',
       actorUserId: 'admin-1',
       reservationSessionId: 'session-1',
     });
 
+    expect(result).toEqual({
+      appointment: harness.updatedAppointment,
+      action_request: approvedRequest,
+    });
+    expect(harness.appointmentLifecycle.updateActionRequest).toHaveBeenCalledWith(
+      'clinic-1',
+      'request-1',
+      { status: 'approved', requestedNewSlotId: 'slot-new' },
+      { db: harness.tx, pendingOnly: true },
+    );
     expect(harness.slots.findActiveHoldForSession).toHaveBeenCalledWith(
       'clinic-1',
       'session-1',
@@ -268,5 +287,19 @@ describe('AppointmentLifecycleService reschedule capacity', () => {
       'converted',
       harness.tx,
     );
+  });
+
+  it('keeps the original slot if a reschedule request was already rejected', async () => {
+    const harness = createHarness();
+    await expect(
+      harness.service.approveRescheduleRequest({
+        clinicId: 'clinic-1',
+        appointmentId: 'appointment-1',
+        newSlotId: 'slot-new',
+        rescheduleRequestId: 'request-1',
+      }),
+    ).rejects.toThrow('Action request is not pending.');
+    expect(harness.slots.updateAppointmentSlotAndTime).not.toHaveBeenCalled();
+    expect(harness.changed).not.toHaveBeenCalled();
   });
 });

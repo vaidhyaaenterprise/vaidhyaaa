@@ -12,6 +12,7 @@ import {
 import {
   fetchClinicSettings,
   patchClinicSettings,
+  requestClinicAgentNumber,
   type ClinicSettingsResponse,
 } from '@/lib/api/clinic-settings';
 
@@ -47,6 +48,9 @@ function clinicSettings(clinicId: string): ClinicSettingsResponse {
   return {
     clinic_id: clinicId,
     agent_enabled: true,
+    booking_rules_confirmed: true,
+    agent_phone_number: '+918064264948',
+    agent_number_required: false,
     answering_mode: 'always',
     fallback_phone: null,
     overflow_after_rings: null,
@@ -100,6 +104,7 @@ vi.mock('@/hooks/useActiveClinicId', () => ({
 vi.mock('@/lib/api/clinic-settings', () => ({
   fetchClinicSettings: vi.fn(),
   patchClinicSettings: vi.fn(),
+  requestClinicAgentNumber: vi.fn(),
   subscribeClinicSettings: vi.fn(() => () => undefined),
 }));
 
@@ -152,6 +157,49 @@ afterEach(() => {
 });
 
 describe('SettingsPageContent navigation safety', () => {
+  it('requests the number before enabling and clears the pending notice after assignment', async () => {
+    const initial = {
+      ...clinicSettings(FIRST_CLINIC_ID),
+      agent_enabled: false,
+      agent_phone_number: null,
+      agent_number_required: true,
+    };
+    mockedFetchClinicSettings.mockResolvedValue(initial);
+    vi.mocked(requestClinicAgentNumber).mockResolvedValueOnce({
+      ...initial, agent_number_requested_at: '2026-12-21T16:00:00.000Z',
+    });
+    render(<SettingsPageContent />);
+    const request = await screen.findByRole('button', { name: 'Request agent number' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    expect(screen.queryByRole('checkbox', { name: 'Enable voice agent' })).not.toBeInTheDocument();
+    fireEvent.click(request);
+
+    expect(await screen.findByText('We’ll email you when your agent number is ready.')).toBeInTheDocument();
+    expect(requestClinicAgentNumber).toHaveBeenCalledWith(FIRST_CLINIC_ID);
+    expect(mockedPatchClinicSettings).not.toHaveBeenCalled();
+
+    mockedFetchClinicSettings.mockResolvedValue({ ...clinicSettings(FIRST_CLINIC_ID), agent_enabled: false });
+    fireEvent.focus(window);
+    expect(await screen.findByText('+918064264948')).toBeInTheDocument();
+    expect(screen.queryByText('Agent number requested')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Enable voice agent' })).toBeEnabled();
+  });
+
+  it('keeps activation disabled for an assigned number until booking rules are confirmed', async () => {
+    mockedFetchClinicSettings.mockResolvedValue({
+      ...clinicSettings(FIRST_CLINIC_ID),
+      agent_enabled: false,
+      booking_rules_confirmed: false,
+    });
+    render(<SettingsPageContent />);
+    expect(await screen.findByRole('link', { name: 'Go to booking rules' })).toHaveAttribute(
+      'href',
+      '/clinic-setup?section=booking',
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+    expect(screen.getByRole('checkbox', { name: 'Enable voice agent' })).toBeDisabled();
+  });
+
   it('activates with no saved staff contact and sends only the agent change', async () => {
     mockedFetchClinicSettings.mockResolvedValue({
       ...clinicSettings(FIRST_CLINIC_ID),

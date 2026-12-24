@@ -34,7 +34,7 @@ All application instances must use the same Supabase PostgreSQL connection strin
 4. Run `pnpm install` and `pnpm db:migrate` against the Supabase database.
 5. Start the API and web applications. Every clone configured with the same `DATABASE_URL` will read and write the same Supabase data.
 
-The web application also needs `apps/web/.env.local` with `API_BASE_URL` pointing to the running backend. In hosted environments, configure `API_BASE_URL` as a server-side environment variable (for example, `https://api.example.com`) and do not expose backend secrets to the browser. The web app sends browser requests through its same-origin `/api/backend` proxy, avoiding cross-origin and mixed-content failures. `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are only used for browser Realtime subscriptions; they are not database credentials. The current Realtime subscription refreshes the knowledge-base page when `clinic_knowledge_base` changes.
+The web application also needs `apps/web/.env.local` with `API_BASE_URL` pointing to the running backend. In hosted environments, configure `API_BASE_URL` as a server-side environment variable (for example, `https://api.example.com`) and do not expose backend secrets to the browser. The web app sends browser requests through its same-origin `/api/backend` proxy, avoiding cross-origin and mixed-content failures. Knowledge Base refreshes through the authenticated clinic API while its tab is visible and when you return to the tab.
 
 ### API authorization
 
@@ -42,7 +42,7 @@ Portal APIs require the signed-in user's bearer token and existing role/clinic p
 
 Generate a random token with `openssl rand -hex 32`, save it as **`INTEGRATION_API_TOKEN`** in the **API project's** server environment, and redeploy. Configure Sarvam tools and post-call/voice callbacks with `X-API-Key: <token>` or `Authorization: Bearer <token>`. Use HTTPS for deployed integrations. The token is separate from both Sarvam provider keys, must not be included in prompts/URLs/bodies, and must not be embedded in the public browser/mobile application. The proxy only forwards credentials supplied by the caller; it never authenticates an anonymous request using a server integration key. The optional local HTML console accepts a manually entered test token in memory, and the CLI reads `INTEGRATION_API_TOKEN` from its process environment.
 
-Missing, malformed or incorrect credentials return HTTP 401 before business logic; a missing server token also fails closed in development. Vercel deployment validation requires the token. `INTEGRATION_API_TOKEN_PREVIOUS` optionally accepts the old token during rotation: deploy both, update clients, then remove the previous token and redeploy to revoke it. No migration is required.
+Missing, malformed or incorrect credentials return HTTP 401 before business logic; a missing server token also fails closed in development. Vercel deployment validation requires **`INTEGRATION_API_TOKEN`**. **`INTEGRATION_API_SCOPES`** defaults to `tools:read,tools:write,health` on hosted deployments. Add `voice` or `conversations` only if your integration uses those APIs. `INTEGRATION_API_TOKEN_PREVIOUS` optionally accepts the old token during rotation: deploy both, update clients, then remove the previous token and redeploy to revoke it.
 
 Login, registration, verification/password-reset entry points and basic `/v1/health` remain public by design. Cron jobs still require `CRON_SECRET`, and Evolution callbacks still require their own webhook secret. An integration token does not grant portal permissions or bypass user/clinic authorization. See [Sarvam configuration](docs/sarvam-tool-configuration.md#required-authorization-for-every-tool) for deployment and tool-header instructions.
 
@@ -180,7 +180,7 @@ Apply `packages/db/migrations/029_whatsapp_notifications.sql` before deploying t
 
 ```dotenv
 EVOLUTION_ENABLED=true
-EVOLUTION_API_URL=http://your-evolution-server:8080
+EVOLUTION_API_URL=https://evolution.example.com
 EVOLUTION_API_KEY=<server-api-key>
 EVOLUTION_INSTANCE=vaidhyaa
 WHATSAPP_DEFAULT_COUNTRY_CODE=91
@@ -189,23 +189,36 @@ EVOLUTION_WEBHOOK_SECRET=<separate-random-secret-at-least-16-characters>
 CRON_SECRET=<random-scheduler-secret>
 ```
 
+Use the Evolution server’s HTTPS base URL for hosted APIs and workers. After updating `EVOLUTION_API_URL` in Vercel, redeploy the API in the affected environment.
+
 The connected instance sends text through `POST /message/sendText/{instance}` with the `apikey` header. The only supported notifications are:
 
 | Trigger                                    | Recipients                                     | Details                                                                  |
 | ------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------ |
 | Login, phone verification, password reset  | User                                           | OTP; existing email verification remains enabled                         |
 | Booking created                            | Patient, assigned doctor, active clinic admins | Doctor, date/time, clinic and location; admin gets patient/doctor summary |
-| Appointment actually rescheduled/cancelled | Patient, assigned doctor, active clinic admins | Updated booking and action reason (or “Not provided”)                    |
-| 24-hour and 1-hour reminder                | Patient                                        | Current confirmed appointment only                                       |
+| Appointment actually rescheduled/cancelled | Patient, assigned doctor, active clinic admins | Updated booking details                                                 |
+| Appointment reminder                       | Patient                                        | Within 3 hours of the start, plus a day-before reminder for appointments booked more than 24 hours ahead |
 | Daily digest, 08:00 IST                    | Active clinic admins                           | Previous IST day's bookings/cancellations, pending approvals, revenue    |
 
 There is no payment ledger, so digest revenue reads **Not recorded**. Patients receive their own appointment notifications. Reads, settings edits, and temporary queue skips do not send extra WhatsApp messages. Missing/invalid recipient numbers are skipped; there are no invented destinations. Admins and doctors can update their notification number after WhatsApp OTP verification. The admin number control is included in appointment notification settings. WhatsApp app-update announcements and opt-ins are disabled; previously queued announcements are cancelled rather than delivered. Existing appointment notifications, OTPs, reminders, and digests continue through their current policies.
 
-**Scheduling must run continuously.** Start the built API worker (`pnpm --filter @vaidya/api worker`) with the same database/provider environment, or call `GET /internal/jobs/notifications` every minute with `Authorization: Bearer <CRON_SECRET>`. The worker scans schedules every minute and recovers persisted delivery jobs every five seconds. Reminders allow five minutes of scheduling delay, then expire instead of sending a misleading late reminder. Concurrent runs use database deduplication and delivery leases.
+Call `GET /internal/jobs/notifications` every 15 minutes with `Authorization: Bearer <CRON_SECRET>`, or start the built API worker (`pnpm --filter @vaidya/api worker`) with the same database and provider environment. The worker scans schedules every minute and recovers persisted delivery jobs every five seconds. Confirmed appointments are eligible for the three-hour reminder on the first check within three hours of their start. A day-before reminder is eligible from 24 hours to 23 hours 30 minutes before the start, provided the appointment was created more than 24 hours ahead. The outbox keeps one reminder per lead time and appointment schedule across concurrent runs. A rescheduled appointment becomes eligible for its new time.
 
-The checked-in Vercel cron is a daily digest/recovery fallback at `02:30 UTC` (08:00 IST). **It does not provide minute-level reminders on its own.** Vercel Hobby allows daily crons with hourly precision; a minute cron requires an eligible plan. Use the worker or an external minute timer for reminders and the 08:00 digest. See [Vercel cron limits](https://vercel.com/docs/cron-jobs/usage-and-pricing).
+The Vercel cron runs at `02:30 UTC` (08:00 IST) as a daily fallback for digests and recovery. Use the worker or an external timer to check for reminders throughout the day on Vercel Hobby. [Vercel cron limits](https://vercel.com/docs/cron-jobs/usage-and-pricing)
 
-For a Linux scheduler, install `scripts/run-notification-scheduler.mjs` at `/opt/vaidhyaa/run-notification-scheduler.mjs`, copy the service/timer from `infra/notification-scheduler/` to `/etc/systemd/system/`, and create a root-readable `/etc/vaidhyaa-notifications.env` containing `NOTIFICATION_API_BASE_URL=https://your-api-deployment` and `CRON_SECRET` matching the API. Use the API origin, or include `/api/backend` when using the web proxy. Enable with `systemctl daemon-reload` and `systemctl enable --now vaidhyaa-notifications.timer`. These files are deployment artifacts; local tests do not install or activate a timer.
+On Vercel Hobby with Supabase, deploy the API and save its URL and cron secret in **Supabase Vault**.
+
+| Vault secret | Value |
+| --- | --- |
+| `vaidhyaa_notification_api_base_url` | The HTTPS origin of the deployed API. |
+| `vaidhyaa_notification_cron_secret` | The same value as `CRON_SECRET` in the API project on Vercel. |
+
+Run [the notification cron SQL](infra/notification-scheduler/supabase.sql) in the deployment database's SQL Editor. It enables `vaidhyaa-notifications` on `*/15 * * * *` and reads the credentials at runtime. Open the job's **History** in Supabase Cron and check for successful runs 15 minutes apart. An HTTP failure or disabled WhatsApp scheduling appears as a failed run. [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart#inspecting-job-runs) · [Supabase Vault](https://supabase.com/docs/guides/database/vault)
+
+For a Linux scheduler, install `scripts/run-notification-scheduler.mjs` at `/opt/vaidhyaa/run-notification-scheduler.mjs`, copy the service and 15-minute timer from `infra/notification-scheduler/` to `/etc/systemd/system/`, and create a root-readable `/etc/vaidhyaa-notifications.env` containing `NOTIFICATION_API_BASE_URL=https://your-api-deployment` and `CRON_SECRET` matching the API. Use the API origin, or include `/api/backend` when using the web proxy. Enable with `systemctl daemon-reload` and `systemctl enable --now vaidhyaa-notifications.timer`. If you already installed the minute timer, replace its file, reload systemd, and run `systemctl restart vaidhyaa-notifications.timer`.
+
+Point the external scheduler at the API serving the portal. The runner logs the target hostname and queue counts. The scheduler response reports `reminderLeadHours: 3` and `dayBeforeReminderLeadHours: 24`.
 
 Configure the Evolution instance webhook for `MESSAGES_UPDATE`, `webhookByEvents=false`, callback `https://your-api-deployment/v1/webhooks/evolution`, and header `x-evolution-webhook-secret` matching `EVOLUTION_WEBHOOK_SECRET`. Without a separate webhook secret the API key is accepted as the configured fallback. The callback checks the instance and stores only message ID/status; it sends no automatic replies.
 

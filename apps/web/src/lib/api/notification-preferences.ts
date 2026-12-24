@@ -3,6 +3,7 @@ import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
 export type PersonalNotificationPreferences = {
   major_updates_opt_in: boolean;
   whatsapp_phone: string | null;
+  whatsapp_phone_verified?: boolean;
 };
 
 export const APPOINTMENT_NOTIFICATION_EVENTS = [

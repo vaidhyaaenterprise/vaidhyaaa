@@ -52,7 +52,10 @@ function setup(rows = slots) {
     {} as ApiEnv,
   );
   const repos = {
-    clinics: { getClinicLocation: vi.fn().mockResolvedValue([{ timezone: 'Asia/Kolkata' }]) },
+    clinics: {
+      findClinicById: vi.fn().mockResolvedValue([]),
+      getClinicLocation: vi.fn().mockResolvedValue([{ timezone: 'Asia/Kolkata' }]),
+    },
     clinical: {
       listServices: vi
         .fn()

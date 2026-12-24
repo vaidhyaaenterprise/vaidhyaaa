@@ -13,7 +13,7 @@ import { sessionLockKey } from '../src/common/locks/in-memory-lock.service';
 
 import { prepareTestDatabase } from './db-setup';
 import { SEED } from './test-constants';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 
 describe('A00 conversation foundation', () => {
   let app: NestFastifyApplication;
@@ -141,6 +141,7 @@ describe('A00 conversation foundation', () => {
     expect(first.statusCode).toBe(201);
     const firstBody = apiSuccessBodySchema.parse(first.json());
 
+    await waitForRequestWindow();
     const second = await app.inject({
       headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
       method: 'POST',

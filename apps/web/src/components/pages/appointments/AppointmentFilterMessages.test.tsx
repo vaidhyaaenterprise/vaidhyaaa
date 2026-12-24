@@ -66,7 +66,8 @@ describe('Appointment date-filter messages', () => {
     'uses date-specific confirmed and visited descriptions (has appointments: %s)',
     (hasAppointments) => {
       const appointments = hasAppointments ? [appointment] : [];
-      render(
+      const retentionDescription = 'Visits stay in this list for 3 days after the appointment date.';
+      const { rerender } = render(
         <>
           <ConfirmedAppointments
             appointments={appointments}
@@ -87,9 +88,7 @@ describe('Appointment date-filter messages', () => {
       );
       expect(screen.getByText(`Confirmed appointments for ${dateLabel}.`)).toBeInTheDocument();
       expect(
-        screen.getByText(
-          `Patients with appointments on ${dateLabel} who completed their consultation.`,
-        ),
+        screen.getByText(`Completed visits for ${dateLabel}. ${retentionDescription}`),
       ).toBeInTheDocument();
       expect(
         screen.queryByText('Today and upcoming confirmed appointments.'),
@@ -98,6 +97,14 @@ describe('Appointment date-filter messages', () => {
         expect(screen.getByText(`No confirmed appointments for ${dateLabel}.`)).toBeInTheDocument();
         expect(screen.getByText(`No visited patients for ${dateLabel}.`)).toBeInTheDocument();
       }
+      rerender(
+        <VisitedPatients
+          appointments={appointments}
+          onViewHistory={noOp}
+          onEditPatientName={noOp}
+        />,
+      );
+      expect(screen.getByText(retentionDescription)).toBeInTheDocument();
     },
   );
 
@@ -136,8 +143,17 @@ describe('Appointment date-filter messages', () => {
         />
       </>,
     );
+    expect(
+      screen.getByText('Unconfirmed appointments stay here for 3 days after the appointment date.'),
+    ).toBeInTheDocument();
     expect(screen.getByText('No missed actions')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Reschedule / cancel' })).toBeInTheDocument();
     expect(screen.getByText('No pending requests or recent changes')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Completed reschedules and cancellations stay here for 3 days after the change is saved.',
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/28\/10\/2026/)).not.toBeInTheDocument();
   });
 });

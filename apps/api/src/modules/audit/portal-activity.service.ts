@@ -27,9 +27,9 @@ export function requireClinicActivityScope(auth: AuthContext, clinicId?: string)
   return { clinicId: auth.clinicId, actorUserId: auth.userId };
 }
 
-function present(row: ActivityRow, fallbackName?: string) {
+function present(row: ActivityRow) {
   const actorName = (row.actorRole === 'doctor' ? row.doctorName?.trim() : '') ||
-    row.actorName?.trim() || fallbackName || row.actorEmail?.trim() ||
+    row.actorName?.trim() || row.actorEmail?.trim() ||
     (row.actorRole === 'doctor' ? 'Doctor' : 'Clinic admin');
   return {
     id: row.id, action: row.action, summary: row.summary, source: row.source,
@@ -100,22 +100,9 @@ export class PortalActivityService {
   }
 
   async recordClientEvent(auth: AuthContext, clinicId: string, input: unknown) {
-    const scope = requireClinicActivityScope(auth, clinicId);
-    const event = parseDoctorActivityInput(portalActivityEventSchema, input);
-    // Keep old clients compatible while excluding navigation and read activity.
-    if (event.event !== 'portal_signed_out') return { ignored: true };
-    const actorName = await this.actorName(scope.actorUserId);
-    const [row] = await this.repos.portalActivity.insertAdmin({
-      ...scope, source: 'automatic', action: 'portal_signed_out',
-      summary: 'Signed out of the clinic administrator portal.',
-    });
-    if (!row) throw new AppError('INTERNAL_ERROR', 'The activity could not be recorded.');
-    return present(row, actorName);
-  }
-
-  private async actorName(userId: string) {
-    const [user] = await this.repos.users.findUserById(userId);
-    return user?.name?.trim() || user?.email?.trim() || 'Clinic admin';
+    requireClinicActivityScope(auth, clinicId);
+    parseDoctorActivityInput(portalActivityEventSchema, input);
+    return { ignored: true };
   }
 
   private parseCursor(query: PortalActivityQuery, clinicId: string) {

@@ -153,6 +153,8 @@ async function mockClinicSetupApi(
       };
     } else if (apiPath.endsWith('/doctor-services')) {
       data = { doctor_services: stage === 'ready' ? doctorServices : [] };
+    } else if (apiPath.endsWith('/setup-guide')) {
+      data = { setup_guide: { completed_once: stage === 'ready', booking_rules_confirmed: stage === 'ready' } };
     } else if (apiPath.endsWith('/doctor-schedules')) {
       data = {
         schedules:
@@ -233,6 +235,8 @@ async function mockClinicSetupApi(
       data = { activities: [] };
     } else if (apiPath.endsWith('/appointments')) {
       data = { appointments: [] };
+    } else if (apiPath.endsWith('/callback-requests')) {
+      data = { callback_requests: [] };
     } else if (apiPath.endsWith('/call-inbox')) {
       data = { items: [], next_cursor: null };
     } else if (apiPath === '/v1/knowledge/entries') {
@@ -335,7 +339,8 @@ for (const width of [1440, 390]) {
     ).toBeVisible();
     await expect(
       page.getByRole('link', { name: 'Review voice assistant settings' }),
-    ).toHaveAttribute('href', '/settings');
+    ).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Add clinic answers' })).toHaveCount(0);
     await capture(page, info, `${width}-calls-ready`);
     await page.goto('/knowledge-base');
     await expect(

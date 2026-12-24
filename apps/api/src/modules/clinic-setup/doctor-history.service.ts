@@ -11,6 +11,7 @@ type DoctorPatientHistorySearchInput = {
   name?: string;
   age?: number;
   date?: string;
+  doctorId?: string;
 };
 
 type HistoryTimelineItem = {
@@ -125,6 +126,7 @@ export class DoctorHistoryService {
       ...(normalizedName ? { name: normalizedName } : {}),
       ...(age !== undefined ? { age } : {}),
       ...(date ? { date } : {}),
+      ...(input.doctorId ? { doctorId: input.doctorId } : {}),
       limit: 50,
     });
 
@@ -134,11 +136,16 @@ export class DoctorHistoryService {
 
     const patientIds = patients.map((row) => row.id);
 
-    await this.repos.appointmentLifecycle.markPastConfirmedNoShows(clinicId);
+    const doctorScope = input.doctorId ? ([input.doctorId] as const) : ([] as const);
+    await this.repos.appointmentLifecycle.markPastConfirmedNoShows(clinicId, ...doctorScope);
 
     const [visits, appointments] = await Promise.all([
-      this.repos.clinicalSetup.listVisitsForPatientHistory(clinicId, patientIds),
-      this.repos.clinicalSetup.listAppointmentsForPatientHistory(clinicId, patientIds),
+      this.repos.clinicalSetup.listVisitsForPatientHistory(clinicId, patientIds, ...doctorScope),
+      this.repos.clinicalSetup.listAppointmentsForPatientHistory(
+        clinicId,
+        patientIds,
+        ...doctorScope,
+      ),
     ]);
 
     const visitsByPatient = new Map<string, HistoryTimelineItem[]>();

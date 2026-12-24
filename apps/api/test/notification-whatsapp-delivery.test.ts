@@ -87,6 +87,7 @@ function appointment(overrides: Record<string, unknown> = {}) {
     appointmentStart: '2026-11-27 13:30:00',
     appointmentEnd: '2026-11-27 14:00:00',
     appointmentStartUtc: new Date('2026-11-27T08:00:00Z'),
+    appointmentCreatedAt: new Date('2026-11-25T08:00:00Z'),
     patientId: 'patient-1',
     patientName: 'Current Patient',
     patientPhone: '9876543210',
@@ -314,13 +315,14 @@ describe('WhatsApp send policy', () => {
     );
   });
 });
-describe('five-minute reminder grace', () => {
+describe('appointment reminder windows', () => {
   it('requires a confirmed appointment and the current patient identity', async () => {
-    current = makeEvent({
+    const reminder = {
       eventType: 'appointment.reminder',
       templateKey: 'whatsapp.reminder.patient',
-      payloadJson: { ...payload(), reminder_hours: 1 },
-    });
+      payloadJson: { ...payload(), reminder_hours: 3 },
+    };
+    current = makeEvent(reminder);
     whatsapp.findAppointment.mockResolvedValue(
       appointment({
         status: 'pending_confirmation',
@@ -329,30 +331,50 @@ describe('five-minute reminder grace', () => {
     );
     await service.deliverNotificationEvent(CLINIC, EVENT);
     expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
-    current = makeEvent({ payloadJson: { ...payload(), recipient_patient_id: 'other-patient' } });
-    whatsapp.findAppointment.mockResolvedValue(appointment());
+    current = makeEvent({
+      ...reminder,
+      payloadJson: { ...reminder.payloadJson, recipient_patient_id: 'other-patient' },
+    });
+    whatsapp.findAppointment.mockResolvedValue(
+      appointment({ appointmentStartUtc: new Date(NOW.getTime() + 58 * 60_000) }),
+    );
     await service.deliverNotificationEvent(CLINIC, EVENT);
     expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
   });
   it.each([
-    { lead: 24, minutes: 1438, sends: true },
-    { lead: 24, minutes: 1434, sends: false },
+    { lead: 3, minutes: 180, sends: true },
+    { lead: 3, minutes: 165, sends: true },
+    { lead: 3, minutes: 120, sends: true },
+    { lead: 3, minutes: 1, sends: true },
+    { lead: 3, minutes: 181, sends: false },
+    { lead: 3, minutes: 0, sends: false },
+    { lead: 3, minutes: -1, sends: false },
+    { lead: 1, minutes: 58, sends: false },
     { lead: 24, minutes: 1441, sends: false },
-    { lead: 1, minutes: 58, sends: true },
-    { lead: 1, minutes: 54, sends: false },
-    { lead: 1, minutes: 61, sends: false },
-    { lead: 1, minutes: 0, sends: false },
+    { lead: 24, minutes: 1440, sends: true },
+    { lead: 24, minutes: 1425, sends: true },
+    { lead: 24, minutes: 1410, sends: true },
+    { lead: 24, minutes: 1409, sends: false },
+    { lead: 24, minutes: 1425, bookedMinutesAhead: 1441, sends: true },
+    { lead: 24, minutes: 1425, bookedMinutesAhead: 1440, sends: false },
+    { lead: 24, minutes: 1425, bookedMinutesAhead: 1439, sends: false },
+    { lead: 24, minutes: 170, sends: false },
   ])(
     'checks $lead hour reminder at $minutes minutes remaining',
-    async ({ lead, minutes, sends }) => {
+    async ({ lead, minutes, bookedMinutesAhead = 2880, sends }) => {
       current = makeEvent({
         eventType: 'appointment.reminder',
         templateKey: 'whatsapp.reminder.patient',
         payloadJson: { ...payload(), reminder_hours: lead },
       });
+      const start = NOW.getTime() + minutes * 60_000;
       whatsapp.findAppointment.mockResolvedValue(
-        appointment({ appointmentStartUtc: new Date(NOW.getTime() + minutes * 60_000) }),
+        appointment({
+          appointmentStartUtc: new Date(start),
+          appointmentCreatedAt: new Date(start - bookedMinutesAhead * 60_000),
+        }),
       );
+      await service.deliverNotificationEvent(CLINIC, EVENT);
       await service.deliverNotificationEvent(CLINIC, EVENT);
       expect(messaging.sendWhatsApp).toHaveBeenCalledTimes(sends ? 1 : 0);
     },

@@ -9,6 +9,7 @@ import {
   fetchPlatformNotifications,
 } from '@/lib/api/clinic-clinical';
 import {
+  assignClinicAgentNumber,
   fetchPlatformClinics,
   fetchPlatformOnboarding,
   type PlatformClinicRow,
@@ -30,6 +31,7 @@ vi.mock('@/hooks/useActiveClinicId', () => ({
 
 vi.mock('@/lib/api/platform', () => ({
   activatePlatformClinic: vi.fn(),
+  assignClinicAgentNumber: vi.fn(),
   fetchPlatformClinics: vi.fn(),
   fetchPlatformOnboarding: vi.fn(),
   suspendPlatformClinic: vi.fn(),
@@ -104,6 +106,36 @@ afterEach(() => {
 });
 
 describe('internal platform tab navigation safety', () => {
+  it('assigns the agent number to the selected clinic from onboarding', async () => {
+    const phone = '+918064264948';
+    mockedFetchClinics.mockResolvedValue([clinic('clinic-one', 'Clinic one')]);
+    mockedFetchOnboarding.mockResolvedValue({
+      clinic: {},
+      settings: {
+        agent_enabled: false,
+        answering_mode: 'off',
+        booking_mode: 'pending_confirmation',
+        agent_number_requested_at: '2026-12-21T16:00:00.000Z',
+        agent_phone_number: null,
+        agent_number_required: true,
+      },
+      checklist: {},
+      languages: [],
+      subscription: null,
+    });
+    vi.mocked(assignClinicAgentNumber).mockResolvedValueOnce({
+      agent_phone_number: phone,
+      agent_number_required: false,
+      agent_number_requested_at: '2026-12-21T16:00:00.000Z',
+    });
+    render(<PlatformClinicsList />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Onboarding' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Agent number' }), { target: { value: phone } });
+    fireEvent.click(screen.getByRole('button', { name: 'Assign number' }));
+    expect(await screen.findByText(`Agent number ${phone}`)).toBeInTheDocument();
+    expect(assignClinicAgentNumber).toHaveBeenCalledWith('clinic-one', phone);
+  });
+
   it('aborts the clinics request and ignores its stale response when access context changes', async () => {
     const staleRequest = deferred<PlatformClinicRow[]>();
     mockedFetchClinics

@@ -6,12 +6,12 @@ import {
   dayOfWeekMon1,
   formatDateInTimezone,
   formatTimeInTimezone,
-  ACTIVE_APPOINTMENT_STATUSES,
   toStoredDayOfWeek,
   type Repositories,
 } from '@vaidya/db';
 import {
   ADAPTER_TOKENS,
+  uuidSchema,
   applyReasonForVisitUpdate,
   extractActiveExactTime,
   extractActivePreferredDate,
@@ -24,6 +24,7 @@ import {
 
 import type { DatabaseConnection } from '@vaidya/db';
 
+import { verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { BookingAppointmentService } from '../booking/booking-appointment.service';
@@ -187,18 +188,18 @@ export const RECEPTIONIST_AGENT_TOOLS: LlmToolDefinition[] = [
     type: 'function',
     function: {
       name: 'cancel_appointment',
-      description: 'Cancel an existing appointment for the patient after explicit confirmation.',
+      description: 'After explicit confirmation, submit cancellation for the appointment returned by get_appointment_status. If submitted is true, clinic approval is pending.',
       parameters: {
         type: 'object',
         properties: {
           phone: { type: ['string', 'null'] },
           appointmentRef: {
-            type: ['string', 'null'],
-            description: 'Appointment id or list index label.',
+            type: 'string',
+            description: 'Exact appointmentId from get_appointment_status.',
           },
           confirmedByPatient: { type: 'boolean' },
         },
-        required: ['confirmedByPatient'],
+        required: ['appointmentRef', 'confirmedByPatient'],
         additionalProperties: false,
       },
     },
@@ -212,12 +213,12 @@ export const RECEPTIONIST_AGENT_TOOLS: LlmToolDefinition[] = [
         type: 'object',
         properties: {
           phone: { type: ['string', 'null'] },
-          appointmentRef: { type: ['string', 'null'] },
+          appointmentRef: { type: 'string', description: 'Exact appointmentId from get_appointment_status.' },
           newDate: { type: ['string', 'null'] },
           newSlotId: { type: ['string', 'null'] },
           confirmedByPatient: { type: 'boolean' },
         },
-        required: ['confirmedByPatient'],
+        required: ['appointmentRef', 'newSlotId', 'confirmedByPatient'],
         additionalProperties: false,
       },
     },
@@ -787,7 +788,7 @@ export class ReceptionistAgentToolsService {
 
     const collected = parseBookingCollected(ctx.collected);
     const patientName = readString(args.patientName) ?? collected.patient_name ?? null;
-    const phone = readString(args.phone) ?? ctx.patientPhone ?? null;
+    const phone = readString(args.phone) ?? collected.patient_phone ?? ctx.patientPhone ?? null;
     const doctorName = readString(args.doctorName) ?? collected.doctor_name ?? null;
     const reasonForVisit = readString(args.reasonForVisit) ?? collected.reason_for_visit ?? null;
     const date = readString(args.date) ?? collected.preferred_date ?? null;
@@ -865,55 +866,35 @@ export class ReceptionistAgentToolsService {
       return { error: 'need_explicit_confirmation_first' };
     }
 
-    const phone = readString(args.phone) ?? ctx.patientPhone ?? null;
-    const appointment = await this.resolveAppointmentRef(
-      ctx,
-      phone,
-      readString(args.appointmentRef),
-    );
-    if (!appointment) {
+    const phoneVariants = await this.verifiedCaller(ctx, readString(args.phone));
+    if (!phoneVariants) return { error: 'verified_call_required' };
+    const appointmentId = readString(args.appointmentRef);
+    if (!appointmentId || !uuidSchema.safeParse(appointmentId).success) {
       return { error: 'appointment_not_found' };
     }
-    if (
-      !ACTIVE_APPOINTMENT_STATUSES.includes(
-        appointment.status as 'pending_confirmation' | 'confirmed',
-      )
-    ) {
-      return {
-        error: 'appointment_not_active',
-        appointmentId: appointment.id,
-        status: appointment.status,
-      };
-    }
 
-    await this.slotHoldService.cancelAppointment(ctx.clinicId, appointment.id);
-    await this.repos.appointmentLifecycle.rejectPendingActionRequestsForAppointment(
-      ctx.clinicId,
-      appointment.id,
-    );
-    await this.repos.appointmentLifecycle.insertActionRequest({
+    const result = await this.slotHoldService.submitVerifiedCancellation({
       clinicId: ctx.clinicId,
-      appointmentId: appointment.id,
-      requestType: 'cancel',
-      requestedBy: 'patient_call',
-      status: 'completed',
-      reason: 'Patient confirmed cancellation during the call.',
-      sourceSessionId: ctx.sessionId,
+      appointmentId,
+      sessionId: ctx.sessionId,
+      phoneVariants,
     });
+    if (result.error) return { error: result.error };
+
     await this.staffNotification.notifyStaffActionRequest({
       clinicId: ctx.clinicId,
-      eventType: 'appointment.cancelled',
-      templateKey: 'cancel.completed',
-      deduplicationKey: `agent-cancel:${ctx.sessionId}:${appointment.id}`,
+      eventType: result.cancelled ? 'appointment.cancelled' : 'staff.action_request',
+      templateKey: result.cancelled ? 'cancel.completed' : 'cancel.request_submitted',
+      deduplicationKey: `call-cancel:${result.actionRequestId}`,
       payload: {
-        appointment_id: appointment.id,
+        action_request_id: result.actionRequestId,
+        appointment_id: appointmentId,
+        request_type: 'cancel',
         session_id: ctx.sessionId,
-        cancelled_by: 'patient_call',
-        patient_phone: phone,
       },
     });
 
-    return { cancelled: true, appointmentId: appointment.id };
+    return { cancelled: result.cancelled, submitted: !result.cancelled, appointmentId };
   }
 
   private async rescheduleAppointment(
@@ -930,70 +911,48 @@ export class ReceptionistAgentToolsService {
       return { error: 'need_explicit_confirmation_first' };
     }
 
-    const phone = readString(args.phone) ?? ctx.patientPhone ?? null;
-    const appointment = await this.resolveAppointmentRef(
-      ctx,
-      phone,
-      readString(args.appointmentRef),
-    );
-    if (!appointment) {
+    const phoneVariants = await this.verifiedCaller(ctx, readString(args.phone));
+    if (!phoneVariants) return { error: 'verified_call_required' };
+    const appointmentId = readString(args.appointmentRef);
+    if (!appointmentId || !uuidSchema.safeParse(appointmentId).success) {
       return { error: 'appointment_not_found' };
     }
-    if (
-      !ACTIVE_APPOINTMENT_STATUSES.includes(
-        appointment.status as 'pending_confirmation' | 'confirmed',
-      )
-    ) {
-      return { error: 'appointment_not_active', appointmentId: appointment.id };
-    }
-
     const newSlotId = readString(args.newSlotId);
-    const newDate = readString(args.newDate);
-    if (!newSlotId) {
+    if (!newSlotId || !uuidSchema.safeParse(newSlotId).success) {
       return { error: 'newSlotId_required' };
     }
-
-    const hold = await this.slotHoldService.holdSlot({
+    const newDate = readString(args.newDate);
+    const result = await this.slotHoldService.submitVerifiedReschedule({
       clinicId: ctx.clinicId,
-      slotId: newSlotId,
+      appointmentId,
       sessionId: ctx.sessionId,
-      ...(phone ? { patientPhone: phone } : {}),
+      phoneVariants,
+      slotId: newSlotId,
+      ...(newDate ? { expectedDate: newDate } : {}),
     });
+    if (result.error) return { error: result.error };
 
-    const [actionRequest] = await this.repos.appointmentLifecycle.insertActionRequest({
+    await this.staffNotification.notifyStaffActionRequest({
       clinicId: ctx.clinicId,
-      appointmentId: appointment.id,
-      requestType: 'reschedule',
-      requestedBy: 'patient_call',
-      status: 'pending',
-      requestedNewSlotId: newSlotId,
-      requestedNewDate: newDate,
-      sourceSessionId: ctx.sessionId,
+      eventType: 'staff.action_request',
+      templateKey: 'reschedule.request_submitted',
+      deduplicationKey: `call-reschedule:${result.actionRequestId}`,
+      payload: {
+        action_request_id: result.actionRequestId,
+        appointment_id: appointmentId,
+        request_type: 'reschedule',
+        requested_new_slot_id: newSlotId,
+        session_id: ctx.sessionId,
+      },
     });
-
-    if (actionRequest) {
-      await this.staffNotification.notifyStaffActionRequest({
-        clinicId: ctx.clinicId,
-        eventType: 'staff.action_request',
-        templateKey: 'reschedule.request_submitted',
-        deduplicationKey: `agent-reschedule:${ctx.sessionId}:${appointment.id}`,
-        payload: {
-          action_request_id: actionRequest.id,
-          appointment_id: appointment.id,
-          request_type: 'reschedule',
-          requested_new_slot_id: newSlotId,
-          session_id: ctx.sessionId,
-        },
-      });
-    }
 
     return {
       submitted: true,
-      appointmentId: appointment.id,
-      actionRequestId: actionRequest?.id ?? null,
+      appointmentId,
+      actionRequestId: result.actionRequestId,
       newSlotId,
-      newDate: newDate ?? null,
-      holdId: hold.id,
+      newDate: result.newDate,
+      holdId: result.holdId,
     };
   }
 
@@ -1040,17 +999,14 @@ export class ReceptionistAgentToolsService {
     args: Record<string, unknown>,
     ctx: ReceptionistAgentToolContext,
   ): Promise<Record<string, unknown>> {
-    const rawPhone = readString(args.phone) ?? ctx.patientPhone;
-    if (!rawPhone) {
-      return { error: 'phone_required' };
-    }
-
-    const digitsOnly = rawPhone.replace(/\D/g, '');
-    const phone = digitsOnly.startsWith('91') ? `+${digitsOnly}` : digitsOnly;
-
-    const candidates = await this.appointmentLookup.listAppointmentCandidates(ctx.clinicId, phone);
+    const phoneVariants = await this.verifiedCaller(ctx, readString(args.phone));
+    if (!phoneVariants) return { error: 'verified_call_required' };
+    const candidates = await this.appointmentLookup.listAppointmentCandidates(
+      ctx.clinicId,
+      phoneVariants,
+    );
     if (candidates.length === 0) {
-      return { error: 'no_appointments', phone };
+      return { error: 'no_appointments' };
     }
 
     const latest = candidates[0]!;
@@ -1058,7 +1014,10 @@ export class ReceptionistAgentToolsService {
       ctx.clinicId,
       latest.appointment_id,
     );
-    if (!appointment) {
+    if (
+      !appointment?.patientPhone ||
+      !phoneVariants.includes(appointment.patientPhone.replace(/\D/g, ''))
+    ) {
       return { error: 'appointment_not_found', appointmentId: latest.appointment_id };
     }
 
@@ -1115,15 +1074,13 @@ export class ReceptionistAgentToolsService {
         ? { time_preference: parseTimePreference(patch.time_preference) ?? undefined }
         : {}),
       ...(patch.patient_name ? { patient_name: String(patch.patient_name) } : {}),
+      ...(patch.patient_phone ? { patient_phone: String(patch.patient_phone) } : {}),
       ...(patch.selected_slot_id ? { selected_slot_id: String(patch.selected_slot_id) } : {}),
       ...(patch.routing_source
         ? { routing_source: String(patch.routing_source) as typeof collected.routing_source }
         : {}),
     });
 
-    if (patch.patient_phone) {
-      (merged as Record<string, unknown>).patient_phone = String(patch.patient_phone);
-    }
     if (patch.agent_clarify_count !== undefined && patch.agent_clarify_count !== null) {
       (merged as Record<string, unknown>).agent_clarify_count = Number(patch.agent_clarify_count);
     }
@@ -1215,52 +1172,8 @@ export class ReceptionistAgentToolsService {
     };
   }
 
-  private async resolveAppointmentRef(
-    ctx: ReceptionistAgentToolContext,
-    phone: string | null,
-    appointmentRef: string | null,
-  ) {
-    if (appointmentRef && appointmentRef.includes('-')) {
-      const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
-        ctx.clinicId,
-        appointmentRef,
-      );
-      return appointment ?? null;
-    }
-
-    const candidates = await this.appointmentLookup.listAppointmentCandidates(ctx.clinicId, phone);
-    if (candidates.length === 0) {
-      return null;
-    }
-    if (!appointmentRef) {
-      return (
-        (
-          await this.repos.appointmentLifecycle.findAppointmentById(
-            ctx.clinicId,
-            candidates[0]!.appointment_id,
-          )
-        )?.[0] ?? null
-      );
-    }
-    const index = Number(appointmentRef);
-    if (Number.isFinite(index) && index >= 1 && index <= candidates.length) {
-      const candidate = candidates[index - 1]!;
-      const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
-        ctx.clinicId,
-        candidate.appointment_id,
-      );
-      return appointment ?? null;
-    }
-    const byLabel = candidates.find((candidate) =>
-      candidate.display_label.includes(appointmentRef),
-    );
-    if (!byLabel) {
-      return null;
-    }
-    const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
-      ctx.clinicId,
-      byLabel.appointment_id,
-    );
-    return appointment ?? null;
+  private async verifiedCaller(ctx: ReceptionistAgentToolContext, claimedPhone: string | null) {
+    const [session] = await this.repos.conversationSessions.findById(ctx.clinicId, ctx.sessionId);
+    return session ? verifiedCallerPhoneVariants(session, claimedPhone) : null;
   }
 }

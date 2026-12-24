@@ -10,7 +10,7 @@ import { IntegrationClient } from '../../common/decorators/integration-client.de
 
 import { ConversationService } from './conversation.service';
 
-@IntegrationClient()
+@IntegrationClient('conversations')
 @Controller('conversations')
 export class ConversationController {
   constructor(

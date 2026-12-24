@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import { createRepositories, type ConversationSessionRow, type Repositories } from '@vaidya/db';
-import { ACTIVE_APPOINTMENT_STATUSES } from '@vaidya/db';
 import {
   BOOKING_FLOW,
   RESCHEDULE_FLOW,
@@ -17,6 +16,7 @@ import {
 
 import type { DatabaseConnection } from '@vaidya/db';
 
+import { verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { ActiveStateInterpretationService } from '../conversation/active-state-interpretation.service';
 import {
@@ -89,6 +89,18 @@ export class RescheduleMachineService {
     const flowBefore = input.session.currentFlow;
     const stateBefore = input.session.currentState;
     const rawCollected = (input.session.collectedJson ?? {}) as Record<string, unknown>;
+    if (!verifiedCallerPhoneVariants(input.session)) {
+      return this.result({
+        input,
+        flowBefore,
+        stateBefore,
+        flowAfter: flowBefore,
+        stateAfter: stateBefore,
+        collectedJson: rawCollected,
+        templateKey: 'scope.staff_confirm_offer_callback',
+        intent: 'reschedule_appointment',
+      });
+    }
     let collected = parseRescheduleCollected(rawCollected);
     let bookingInterrupt = parseBookingInterrupt(rawCollected);
     const timezone = await this.getClinicTimezone(input.session.clinicId);
@@ -374,7 +386,7 @@ export class RescheduleMachineService {
         clinicId: input.session.clinicId,
         slotId: matched.slot_id,
         sessionId: input.session.id,
-        ...(input.session.patientPhone ? { patientPhone: input.session.patientPhone } : {}),
+        patientPhone: input.session.verifiedCallerPhone!,
       });
       collected = {
         ...collected,
@@ -410,7 +422,7 @@ export class RescheduleMachineService {
     if (!appointmentCandidates || appointmentCandidates.length === 0) {
       appointmentCandidates = await this.appointmentLookup.listAppointmentCandidates(
         input.session.clinicId,
-        input.session.patientPhone,
+        verifiedCallerPhoneVariants(input.session),
       );
       collected = { ...collected, appointment_candidates: appointmentCandidates };
     }
@@ -461,7 +473,10 @@ export class RescheduleMachineService {
       input.session.clinicId,
       appointmentId,
     );
-    if (!appointment) {
+    if (
+      !appointment?.patientPhone ||
+      !verifiedCallerPhoneVariants(input.session)?.includes(appointment.patientPhone.replace(/\D/g, ''))
+    ) {
       return {
         blocked: this.result({
           input,
@@ -510,16 +525,16 @@ export class RescheduleMachineService {
       });
     }
 
-    const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
-      input.session.clinicId,
+    const result = await this.slotHoldService.submitVerifiedReschedule({
+      clinicId: input.session.clinicId,
       appointmentId,
-    );
-    if (
-      !appointment ||
-      !ACTIVE_APPOINTMENT_STATUSES.includes(
-        appointment.status as 'pending_confirmation' | 'confirmed',
-      )
-    ) {
+      sessionId: input.session.id,
+      phoneVariants: verifiedCallerPhoneVariants(input.session) ?? [],
+      slotId: collected.selected_slot_id,
+      ...(collected.preferred_date ? { expectedDate: collected.preferred_date } : {}),
+      timePreference: collected.time_preference ?? null,
+    });
+    if (result.error) {
       return this.result({
         input,
         flowBefore,
@@ -527,61 +542,24 @@ export class RescheduleMachineService {
         flowAfter: 'none',
         stateAfter: 'IDLE',
         collectedJson: {},
-        templateKey: 'cancel.no_appointment_found',
+        templateKey: 'reschedule.not_changed',
         intent: 'reschedule_appointment',
       });
     }
 
-    const existing = await this.repos.appointmentLifecycle.findPendingActionRequest({
+    await this.staffNotification.notifyStaffActionRequest({
       clinicId: input.session.clinicId,
-      sessionId: input.session.id,
-      appointmentId,
-      requestType: 'reschedule',
+      eventType: 'staff.action_request',
+      templateKey: 'reschedule.request_submitted',
+      deduplicationKey: `call-reschedule:${result.actionRequestId}`,
+      payload: {
+        action_request_id: result.actionRequestId,
+        appointment_id: appointmentId,
+        request_type: 'reschedule',
+        requested_new_slot_id: collected.selected_slot_id,
+        session_id: input.session.id,
+      },
     });
-    if (existing[0]) {
-      return this.result({
-        input,
-        flowBefore,
-        stateBefore,
-        flowAfter: 'none',
-        stateAfter: 'DONE',
-        collectedJson: {
-          ...collected,
-          action_request_id: existing[0].id,
-        },
-        templateKey: 'reschedule.request_submitted',
-        intent: 'reschedule_appointment',
-        sessionStatus: 'completed',
-      });
-    }
-
-    const [actionRequest] = await this.repos.appointmentLifecycle.insertActionRequest({
-      clinicId: input.session.clinicId,
-      appointmentId,
-      requestType: 'reschedule',
-      requestedBy: 'patient_call',
-      status: 'pending',
-      requestedNewSlotId: collected.selected_slot_id,
-      requestedNewDate: collected.preferred_date ?? null,
-      requestedNewTimePreference: collected.time_preference ?? null,
-      sourceSessionId: input.session.id,
-    });
-
-    if (actionRequest) {
-      await this.staffNotification.notifyStaffActionRequest({
-        clinicId: input.session.clinicId,
-        eventType: 'staff.action_request',
-        templateKey: 'reschedule.request_submitted',
-        deduplicationKey: `reschedule:${input.session.id}:${appointmentId}`,
-        payload: {
-          action_request_id: actionRequest.id,
-          appointment_id: appointmentId,
-          request_type: 'reschedule',
-          requested_new_slot_id: collected.selected_slot_id,
-          session_id: input.session.id,
-        },
-      });
-    }
 
     return this.result({
       input,
@@ -591,7 +569,7 @@ export class RescheduleMachineService {
       stateAfter: 'DONE',
       collectedJson: {
         ...collected,
-        action_request_id: actionRequest?.id,
+        action_request_id: result.actionRequestId,
       },
       templateKey: 'reschedule.request_submitted',
       intent: 'reschedule_appointment',
@@ -607,7 +585,7 @@ export class RescheduleMachineService {
   ): Promise<{ blocked: RescheduleMachineResult } | { collected: RescheduleCollected }> {
     const candidates = await this.appointmentLookup.listAppointmentCandidates(
       input.session.clinicId,
-      input.session.patientPhone,
+      verifiedCallerPhoneVariants(input.session),
     );
 
     if (candidates.length === 0) {

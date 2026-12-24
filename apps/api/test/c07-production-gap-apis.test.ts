@@ -5,14 +5,15 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
   addDays,
   combineDateAndTime,
-  formatClinicLocalTimestamp,
+  dayOfWeekMon1,
   formatDateInTimezone,
 } from '@vaidya/db';
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
 import { prepareTestDatabase } from './db-setup';
 import { devAuthHeaders, SEED } from './test-constants';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
+import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
 import { SlotReconciliationService } from '../src/modules/slots/slot-reconciliation.service';
 
 const TIMEZONE = 'Asia/Kolkata';
@@ -323,6 +324,7 @@ describe('C07 production gap APIs', () => {
     };
     const mappingId = createdMappingBody.doctor_service.id;
 
+    await waitForRequestWindow();
     const listAfterCreate = await app.inject({
       method: 'GET',
       url: `/v1/clinics/${SEED.CLINIC_ID}/booking-rules`,
@@ -354,6 +356,7 @@ describe('C07 production gap APIs', () => {
     });
     expect(deactivateMapping.statusCode).toBe(200);
 
+    await waitForRequestWindow();
     const listAfterDeactivate = await app.inject({
       method: 'GET',
       url: `/v1/clinics/${SEED.CLINIC_ID}/booking-rules`,
@@ -371,72 +374,19 @@ describe('C07 production gap APIs', () => {
   });
 
   it('3e. doctor-specific holiday blocks only selected doctor slots', async () => {
-    const holidayDate = addDays(formatDateInTimezone(new Date(), TIMEZONE), 40, TIMEZONE);
-
-    const muruganStart = formatClinicLocalTimestamp(
-      combineDateAndTime(holidayDate, '02:00:00', TIMEZONE),
-      TIMEZONE,
-    );
-    const muruganEnd = formatClinicLocalTimestamp(
-      combineDateAndTime(holidayDate, '02:15:00', TIMEZONE),
-      TIMEZONE,
-    );
-    const priyaStart = formatClinicLocalTimestamp(
-      combineDateAndTime(holidayDate, '02:30:00', TIMEZONE),
-      TIMEZONE,
-    );
-    const priyaEnd = formatClinicLocalTimestamp(
-      combineDateAndTime(holidayDate, '02:45:00', TIMEZONE),
-      TIMEZONE,
-    );
-
-    const [muruganSlot] = await sql<{ id: string }[]>`
-      INSERT INTO appointment_slots (
-        clinic_id,
-        doctor_id,
-        clinic_service_id,
-        start_time,
-        end_time,
-        capacity_total,
-        status,
-        config_version
-      )
-      VALUES (
-        ${SEED.CLINIC_ID},
-        ${SEED.DOCTOR_MURUGAN_ID},
-        ${SEED.GENERAL_SERVICE_ID},
-        ${muruganStart}::timestamp,
-        ${muruganEnd}::timestamp,
-        3,
-        'open',
-        1
-      )
-      RETURNING id
-    `;
-
-    const [priyaSlot] = await sql<{ id: string }[]>`
-      INSERT INTO appointment_slots (
-        clinic_id,
-        doctor_id,
-        clinic_service_id,
-        start_time,
-        end_time,
-        capacity_total,
-        status,
-        config_version
-      )
-      VALUES (
-        ${SEED.CLINIC_ID},
-        ${SEED.DOCTOR_PRIYA_ID},
-        ${SEED.GENERAL_SERVICE_ID},
-        ${priyaStart}::timestamp,
-        ${priyaEnd}::timestamp,
-        3,
-        'open',
-        1
-      )
-      RETURNING id
-    `;
+    const today = formatDateInTimezone(new Date(), TIMEZONE);
+    let holidayDate = addDays(today, 40, TIMEZONE);
+    if (dayOfWeekMon1(holidayDate, TIMEZONE) === 7) {
+      holidayDate = addDays(holidayDate, 1, TIMEZONE);
+    }
+    const priyaServiceId = '00000000-0000-0000-0000-000000000302';
+    const generation = app.get(SlotGenerationService);
+    for (const [doctorId, clinicServiceId] of [
+      [SEED.DOCTOR_MURUGAN_ID, SEED.GENERAL_SERVICE_ID],
+      [SEED.DOCTOR_PRIYA_ID, priyaServiceId],
+    ] as const) {
+      await generation.generateSlots({ clinicId: SEED.CLINIC_ID, doctorId, clinicServiceId, date: holidayDate });
+    }
 
     let holidayId: string | null = null;
 
@@ -450,18 +400,18 @@ describe('C07 production gap APIs', () => {
       const beforeMuruganSlots = apiSuccessBodySchema.parse(beforeMurugan.json()).data as {
         slots: Array<{ slot_id: string }>;
       };
-      expect(beforeMuruganSlots.slots.some((slot) => slot.slot_id === muruganSlot?.id)).toBe(true);
+      expect(beforeMuruganSlots.slots.length).toBeGreaterThan(0);
 
       const beforePriya = await app.inject({
         method: 'GET',
-        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/available-slots?doctor_id=${SEED.DOCTOR_PRIYA_ID}&clinic_service_id=${SEED.GENERAL_SERVICE_ID}&date=${holidayDate}`,
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/available-slots?doctor_id=${SEED.DOCTOR_PRIYA_ID}&clinic_service_id=${priyaServiceId}&date=${holidayDate}`,
         headers: adminHeaders,
       });
       expect(beforePriya.statusCode).toBe(200);
       const beforePriyaSlots = apiSuccessBodySchema.parse(beforePriya.json()).data as {
         slots: Array<{ slot_id: string }>;
       };
-      expect(beforePriyaSlots.slots.some((slot) => slot.slot_id === priyaSlot?.id)).toBe(true);
+      expect(beforePriyaSlots.slots.length).toBeGreaterThan(0);
 
       const createHoliday = await app.inject({
         method: 'POST',
@@ -501,27 +451,29 @@ describe('C07 production gap APIs', () => {
       expect(listed?.applies_to_clinic).toBe(false);
       expect(listed?.doctor_ids ?? []).toContain(SEED.DOCTOR_MURUGAN_ID);
 
+      await app.get(SlotReconciliationService).drain(SEED.CLINIC_ID);
+      await waitForRequestWindow();
       const afterMurugan = await app.inject({
         method: 'GET',
         url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/available-slots?doctor_id=${SEED.DOCTOR_MURUGAN_ID}&clinic_service_id=${SEED.GENERAL_SERVICE_ID}&date=${holidayDate}`,
         headers: adminHeaders,
       });
-      expect(afterMurugan.statusCode).toBe(200);
+      expect(afterMurugan.statusCode, afterMurugan.body).toBe(200);
       const afterMuruganSlots = apiSuccessBodySchema.parse(afterMurugan.json()).data as {
         slots: Array<{ slot_id: string }>;
       };
-      expect(afterMuruganSlots.slots.some((slot) => slot.slot_id === muruganSlot?.id)).toBe(false);
+      expect(afterMuruganSlots.slots).toEqual([]);
 
       const afterPriya = await app.inject({
         method: 'GET',
-        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/available-slots?doctor_id=${SEED.DOCTOR_PRIYA_ID}&clinic_service_id=${SEED.GENERAL_SERVICE_ID}&date=${holidayDate}`,
+        url: `/v1/clinics/${SEED.CLINIC_ID}/appointments/available-slots?doctor_id=${SEED.DOCTOR_PRIYA_ID}&clinic_service_id=${priyaServiceId}&date=${holidayDate}`,
         headers: adminHeaders,
       });
       expect(afterPriya.statusCode).toBe(200);
       const afterPriyaSlots = apiSuccessBodySchema.parse(afterPriya.json()).data as {
         slots: Array<{ slot_id: string }>;
       };
-      expect(afterPriyaSlots.slots.some((slot) => slot.slot_id === priyaSlot?.id)).toBe(true);
+      expect(afterPriyaSlots.slots).toEqual(beforePriyaSlots.slots);
     } finally {
       if (holidayId) {
         await sql`
@@ -530,18 +482,6 @@ describe('C07 production gap APIs', () => {
             AND id = ${holidayId}::uuid
         `;
       }
-
-      await sql`
-        DELETE FROM appointment_requests
-        WHERE clinic_id = ${SEED.CLINIC_ID}
-          AND slot_id IN (${muruganSlot?.id ?? '00000000-0000-0000-0000-000000000000'}::uuid, ${priyaSlot?.id ?? '00000000-0000-0000-0000-000000000000'}::uuid)
-      `;
-
-      await sql`
-        DELETE FROM appointment_slots
-        WHERE clinic_id = ${SEED.CLINIC_ID}
-          AND id IN (${muruganSlot?.id ?? '00000000-0000-0000-0000-000000000000'}::uuid, ${priyaSlot?.id ?? '00000000-0000-0000-0000-000000000000'}::uuid)
-      `;
     }
   });
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiEnv } from '@vaidya/config';
 import type { DatabaseConnection, DatabaseService } from '@vaidya/db';
 import { AppError, type MessagingProvider } from '@vaidya/shared';
-import { hashOtp } from '../src/common/crypto/otp';
+import { hashAccountOtp } from '../src/common/crypto/otp';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { PhoneVerificationService } from '../src/modules/auth/phone-verification.service';
 import type { EmailService } from '../src/modules/email/email.service';
@@ -36,6 +36,9 @@ function setup(enabled = true) {
     id: userId,
     active: true,
     phone: '9876543210',
+    phoneVerifiedAt: new Date('2026-11-26T08:00:00Z') as Date | null,
+    otpFactorVersion: 0,
+    sessionVersion: 0,
     email: 'admin@example.test',
     platformRole: 'platform_admin',
   };
@@ -50,9 +53,11 @@ function setup(enabled = true) {
         row.attemptCount < 5,
     );
   const auth = {
+    createPortalSession: vi.fn().mockResolvedValue(undefined),
     findUserById: vi.fn().mockImplementation(async () => [user]),
     findUserByIdentifier: vi.fn().mockImplementation(async () => [user]),
     findUserByEmail: vi.fn().mockImplementation(async () => [user]),
+    listActiveClinicMemberships: vi.fn().mockResolvedValue([]),
     issueBoundOtpChallenge: vi.fn(
       async (input: Pick<Challenge, 'purpose' | 'identifier' | 'otpHash' | 'expiresAt'>) => {
         const latest = challenges
@@ -89,12 +94,27 @@ function setup(enabled = true) {
       if (row) row.deleted = true;
       return row ? [row] : [];
     }),
-    consumeOtpChallenge: vi.fn(async (id: string, purpose: string, expectedHash: string) => {
-      const row = active(id);
-      if (!row || row.purpose !== purpose || row.otpHash !== expectedHash) return [];
-      row.consumedAt = new Date();
-      return [row];
-    }),
+    consumeLoginChallenge: vi.fn(
+      async (input: {
+        challengeId: string;
+        userId: string;
+        otpHash: string;
+        otpFactorVersion: number;
+        sessionVersion: number;
+      }) => {
+        const row = active(input.challengeId);
+        if (
+          !row ||
+          row.purpose !== `login:${input.userId}` ||
+          row.otpHash !== input.otpHash ||
+          input.otpFactorVersion !== user.otpFactorVersion ||
+          input.sessionVersion !== user.sessionVersion
+        )
+          return null;
+        row.consumedAt = new Date();
+        return { id: user.id, session_version: user.sessionVersion };
+      },
+    ),
     consumePhoneChallenge: vi.fn(
       async (input: {
         challengeId: string;
@@ -102,6 +122,8 @@ function setup(enabled = true) {
         purpose: string;
         phone: string;
         otpHash: string;
+        otpFactorVersion: number;
+        sessionVersion: number;
       }) => {
         const row = active(input.challengeId);
         if (
@@ -110,20 +132,26 @@ function setup(enabled = true) {
           input.userId !== user.id ||
           row.purpose !== input.purpose ||
           row.identifier !== input.phone ||
-          row.otpHash !== input.otpHash
+          row.otpHash !== input.otpHash ||
+          input.otpFactorVersion !== user.otpFactorVersion ||
+          input.sessionVersion !== user.sessionVersion
         )
           return null;
         row.consumedAt = new Date();
         user.phone = input.phone;
+        user.phoneVerifiedAt = new Date();
+        user.otpFactorVersion++;
         return { phone: input.phone };
       },
     ),
   };
   const otp = {
     findLatestForEmail: vi.fn().mockResolvedValue([]),
-    invalidateAllForEmail: vi.fn().mockResolvedValue([]),
-    insert: vi.fn().mockResolvedValue([{ id: 'reset-token-1' }]),
-    markUsed: vi.fn().mockResolvedValue([]),
+    issueWithCooldown: vi.fn().mockResolvedValue({
+      token: { id: 'reset-token-1' },
+      retryAfterMs: 0,
+    }),
+    markDeliveryRejected: vi.fn().mockResolvedValue(undefined),
   };
   const email = {
     sendPasswordResetCode: vi.fn().mockResolvedValue({ messageId: 'email-provider-id' }),
@@ -176,13 +204,18 @@ describe('WhatsApp login codes', () => {
     { EVOLUTION_API_URL: 'https://evolution.example.test' },
     { EVOLUTION_API_KEY: 'not-a-real-key' },
     { EVOLUTION_INSTANCE: 'configured-test-instance' },
-  ])('never uses a fixed code outside an unconfigured explicit test environment: %j', async (settings) => {
-    const h = setup(false);
-    Object.assign(h.env, settings);
-    await expect(h.service.requestOtp(h.user.email)).rejects.toMatchObject({ code: 'PROVIDER_FAILURE' });
-    expect(h.auth.issueBoundOtpChallenge).not.toHaveBeenCalled();
-    expect(h.messaging.sendWhatsApp).not.toHaveBeenCalled();
-  });
+  ])(
+    'never uses a fixed code outside an unconfigured explicit test environment: %j',
+    async (settings) => {
+      const h = setup(false);
+      Object.assign(h.env, settings);
+      await expect(h.service.requestOtp(h.user.email)).rejects.toMatchObject({
+        code: 'PROVIDER_FAILURE',
+      });
+      expect(h.auth.issueBoundOtpChallenge).not.toHaveBeenCalled();
+      expect(h.messaging.sendWhatsApp).not.toHaveBeenCalled();
+    },
+  );
   it('sends a generated code to the saved phone and persists only its hash bound to the login user', async () => {
     const h = setup();
     const result = await h.service.requestOtp(h.user.email);
@@ -195,7 +228,7 @@ describe('WhatsApp login codes', () => {
     expect(h.challenges[0]).toMatchObject({
       identifier: userId,
       purpose: `login:${userId}`,
-      otpHash: hashOtp('482913', secret),
+      otpHash: hashAccountOtp('482913', secret, h.user, 'login'),
     });
     expect(h.challenges[0]?.otpHash).not.toBe('482913');
     expect(h.email.sendVerificationCode).not.toHaveBeenCalled();
@@ -292,7 +325,7 @@ describe('authenticated phone verification', () => {
     expect(h.challenges[0]).toMatchObject({
       purpose: `phone_verify:${userId}`,
       identifier: '+919876543211',
-      otpHash: hashOtp('482913', secret),
+      otpHash: hashAccountOtp('482913', secret, h.user, 'phone-verification:+919876543211'),
     });
     expect(h.user.phone).toBe('9876543210');
     await expect(
@@ -366,8 +399,10 @@ describe('password reset email and WhatsApp delivery', () => {
       templateKey: 'whatsapp.otp',
       payload: { otp: '482913', purpose: 'password reset' },
     });
-    expect(h.otp.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ otpHash: hashOtp('482913', secret) }),
+    expect(h.otp.issueWithCooldown).toHaveBeenCalledWith(
+      expect.objectContaining({
+        otpHash: hashAccountOtp('482913', secret, h.user, 'password-reset'),
+      }),
     );
   });
   it.each(['email', 'whatsapp'])('succeeds when only %s accepts the code', async (accepted) => {
@@ -376,7 +411,7 @@ describe('password reset email and WhatsApp delivery', () => {
       h.email.sendPasswordResetCode.mockRejectedValueOnce(emailFailure());
     else h.messaging.sendWhatsApp.mockRejectedValueOnce(whatsappFailure('authentication_failed'));
     await expect(h.service.forgotPassword({ email: h.user.email })).resolves.toEqual({ ok: true });
-    expect(h.otp.markUsed).not.toHaveBeenCalled();
+    expect(h.otp.markDeliveryRejected).not.toHaveBeenCalled();
   });
   it('allows retry only when both channels definitely rejected the code', async () => {
     const h = setup();
@@ -384,7 +419,7 @@ describe('password reset email and WhatsApp delivery', () => {
     h.email.sendPasswordResetCode.mockRejectedValueOnce(failure);
     h.messaging.sendWhatsApp.mockRejectedValueOnce(whatsappFailure('request_rejected'));
     await expect(h.service.forgotPassword({ email: h.user.email })).rejects.toBe(failure);
-    expect(h.otp.markUsed).toHaveBeenCalledWith('reset-token-1');
+    expect(h.otp.markDeliveryRejected).toHaveBeenCalledWith('reset-token-1');
     await expect(h.service.forgotPassword({ email: h.user.email })).resolves.toEqual({ ok: true });
   });
   it('retains the code and cooldown if either failed channel may have accepted it', async () => {
@@ -394,7 +429,8 @@ describe('password reset email and WhatsApp delivery', () => {
     await expect(h.service.forgotPassword({ email: h.user.email })).rejects.toMatchObject({
       code: 'PROVIDER_FAILURE',
     });
-    expect(h.otp.markUsed).not.toHaveBeenCalled();
+    expect(h.otp.markDeliveryRejected).not.toHaveBeenCalled();
+    h.otp.issueWithCooldown.mockResolvedValueOnce({ token: null, retryAfterMs: 60_000 });
     await expect(h.service.forgotPassword({ email: h.user.email })).rejects.toMatchObject({
       code: 'RATE_LIMITED',
     });

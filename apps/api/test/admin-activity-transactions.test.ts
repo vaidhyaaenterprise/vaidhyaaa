@@ -38,12 +38,15 @@ describe('administrator booking and confirmation activity transactions', () => {
         .fn()
         .mockResolvedValue([{ id: 'appointment-1', status: 'confirmed' }]);
       dependency(service, 'dbService', { withTransaction: h.withTransaction });
+      const notifications = [{ id: 'notification-1' }];
       const created = vi.fn(async (_clinic: string, _id: string, tx: unknown) => {
         expect(h.state.active).toBe(true);
         expect(tx).toBe(h.tx);
+        return notifications;
       });
       const kick = vi.fn(() => {
         expect(h.state.committed).toBe(true);
+        expect(h.state.active).toBe(false);
       });
       dependency(service, 'whatsapp', { created, kick });
       dependency(service, 'repos', {
@@ -86,6 +89,7 @@ describe('administrator booking and confirmation activity transactions', () => {
       expect(h.state.committed).toBe(!fail);
       expect(created).toHaveBeenCalledTimes(fail ? 0 : 1);
       expect(kick).toHaveBeenCalledTimes(fail ? 0 : 1);
+      if (!fail) expect(kick).toHaveBeenCalledWith(notifications);
     },
   );
 

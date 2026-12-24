@@ -1,4 +1,13 @@
-import { boolean, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 export const otpChallenges = pgTable('otp_challenges', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -17,15 +26,34 @@ export const users = pgTable('users', {
   name: text('name'),
   email: text('email'),
   phone: text('phone'),
+  phoneVerifiedAt: timestamp('phone_verified_at', { withTimezone: true }),
+  phoneInviteRedeemedAt: timestamp('phone_invite_redeemed_at', { withTimezone: true }),
+  otpFactorVersion: integer('otp_factor_version').notNull().default(0),
   username: text('username'),
   passwordHash: text('password_hash'),
   passwordSalt: text('password_salt'),
+  sessionVersion: integer('session_version').notNull().default(0),
   platformRole: text('platform_role'),
   active: boolean('active').notNull().default(true),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const authPortalSessions = pgTable(
+  'auth_portal_sessions',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    expiryIndex: index('idx_auth_portal_sessions_expiry').on(table.expiresAt),
+    userIndex: index('idx_auth_portal_sessions_user').on(table.userId),
+  }),
+).enableRLS();
 
 export const clinicUsers = pgTable(
   'clinic_users',
@@ -36,6 +64,9 @@ export const clinicUsers = pgTable(
     role: text('role').notNull(),
     doctorId: uuid('doctor_id'),
     notificationPhone: text('notification_phone'),
+    notificationPhoneVerifiedAt: timestamp('notification_phone_verified_at', {
+      withTimezone: true,
+    }),
     active: boolean('active').notNull().default(true),
     invitedByUserId: uuid('invited_by_user_id'),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),

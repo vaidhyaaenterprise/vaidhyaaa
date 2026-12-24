@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
+import type { ApiEnv } from '@vaidya/config';
 import { createRepositories, formatDateInTimezone, type Repositories } from '@vaidya/db';
 import type { DatabaseConnection } from '@vaidya/db';
 import {
@@ -18,6 +19,8 @@ import {
   type UpdateDoctorServiceMappingInput,
 } from '@vaidya/shared';
 
+import { canExposeCallRecording, type CallRecordingRetention } from '../../common/call-recording-retention';
+import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { platformNotificationView } from '../platform/platform-notification-view';
 import { ScheduleChangeImpactService } from '../slots/schedule-change-impact.service';
@@ -171,6 +174,7 @@ export class ClinicClinicalService {
     private readonly scheduleChangeImpact: ScheduleChangeImpactService,
     @Inject(SlotReconciliationService)
     private readonly slotReconciliation: SlotReconciliationService,
+    @Inject(API_ENV) private readonly env: ApiEnv,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -846,6 +850,32 @@ export class ClinicClinicalService {
     };
   }
 
+  async confirmBookingRule(
+    clinicId: string,
+    ruleId: string,
+    input: { slot_duration_minutes: number; capacity_per_slot: number },
+  ) {
+    return this.slotReconciliation.withClinicScheduleLock(clinicId, async (repos) => {
+      const [rule] = await repos.slots.findBookingRule(clinicId, ruleId);
+      if (!rule?.active) throw new AppError('NOT_FOUND', 'Active booking rule not found.');
+      if (
+        rule.slotDurationMinutes !== input.slot_duration_minutes ||
+        rule.capacityPerSlot !== input.capacity_per_slot
+      ) {
+        throw new AppError('CONFLICT', 'Booking rules changed. Reload and review the saved values.');
+      }
+      if (rule.effectiveTo) {
+        const [clinic] = await repos.slots.findClinicTimezone(clinicId);
+        const today = formatDateInTimezone(new Date(), clinic?.timezone ?? 'Asia/Kolkata');
+        if (rule.effectiveTo < today) {
+          throw new AppError('VALIDATION_ERROR', 'Review a current or upcoming booking rule.');
+        }
+      }
+      await repos.clinics.confirmBookingRules(clinicId);
+      return { booking_rules_confirmed: true };
+    });
+  }
+
   async listClinicHours(clinicId: string) {
     const rows = await this.repos.clinicalSetup.listClinicHours(clinicId);
     return rows.map(mapClinicHoursRow);
@@ -1238,6 +1268,8 @@ export class ClinicClinicalService {
 
   async listCalls(clinicId: string, from?: string, to?: string) {
     const rows = await this.repos.clinicalSetup.listCalls(clinicId, from, to);
+    const now = new Date();
+    const days = await this.getRecordingRetentionDays(clinicId, rows);
     return rows.map((row) => ({
       id: row.id,
       clinic_id: row.clinicId,
@@ -1250,7 +1282,7 @@ export class ClinicClinicalService {
       duration_seconds: row.durationSeconds,
       outcome: row.outcome,
       summary: row.summary,
-      recording_url: row.recordingUrl,
+      recording_url: canExposeCallRecording(row, now, days) ? row.recordingUrl : null,
       recording_expires_at: row.recordingExpiresAt?.toISOString() ?? null,
       transcript_expires_at: row.transcriptExpiresAt?.toISOString() ?? null,
       created_appointment_request_id: row.createdAppointmentRequestId,
@@ -1293,6 +1325,7 @@ export class ClinicClinicalService {
     if (!row) {
       throw new AppError('NOT_FOUND', 'Call not found.');
     }
+    const days = await this.getRecordingRetentionDays(clinicId, [row]);
     return {
       id: row.id,
       clinic_id: row.clinicId,
@@ -1303,10 +1336,22 @@ export class ClinicClinicalService {
       duration_seconds: row.durationSeconds,
       outcome: row.outcome,
       summary: row.summary,
-      recording_url: row.recordingUrl,
+      recording_url: canExposeCallRecording(row, new Date(), days) ? row.recordingUrl : null,
       recording_expires_at: row.recordingExpiresAt?.toISOString() ?? null,
       transcript_expires_at: row.transcriptExpiresAt?.toISOString() ?? null,
     };
+  }
+
+  private async getRecordingRetentionDays(
+    clinicId: string,
+    calls: Array<CallRecordingRetention & { recordingUrl: string | null }>,
+  ) {
+    const fallback = this.env.DEFAULT_RECORDING_RETENTION_DAYS;
+    if (calls.some((call) => call.recordingUrl && !call.recordingExpiresAt)) {
+      const [settings] = await this.repos.clinics.findClinicSettings(clinicId);
+      return settings?.recordingRetentionDays ?? fallback;
+    }
+    return fallback;
   }
 
   async listClinicNotifications(clinicId: string) {

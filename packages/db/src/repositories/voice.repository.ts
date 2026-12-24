@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 
 import type { Database } from '../client';
+import { clinicNotDeleted } from './clinic-deletion';
 import {
   callTranscripts,
   calls,
@@ -38,7 +39,11 @@ export class VoiceRepository {
   }
 
   findCallByIdGlobal(callId: string) {
-    return this.db.select().from(calls).where(eq(calls.id, callId)).limit(1);
+    return this.db
+      .select()
+      .from(calls)
+      .where(and(eq(calls.id, callId), clinicNotDeleted(calls.clinicId)))
+      .limit(1);
   }
 
   findCallByProviderCallId(clinicId: string, provider: string, providerCallId: string) {

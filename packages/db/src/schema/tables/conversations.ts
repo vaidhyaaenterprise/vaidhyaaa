@@ -7,6 +7,7 @@ export const conversationSessions = pgTable(
     clinicId: uuid('clinic_id').notNull(),
     channel: text('channel').notNull(),
     patientPhone: text('patient_phone'),
+    verifiedCallerPhone: text('verified_caller_phone'),
     patientId: uuid('patient_id'),
     languageCode: text('language_code').notNull().default('ta_tanglish'),
     languageSource: text('language_source'),

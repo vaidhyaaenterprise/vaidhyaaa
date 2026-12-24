@@ -306,11 +306,11 @@ export function DoctorSchedule() {
       className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-bold text-slate-900">Doctor schedules</h3>
+        <h2 className="text-lg font-bold text-slate-900">Doctor schedules</h2>
         {!isEditing && (isAdmin || authenticatedDoctorId) && (
           <button
             onClick={handleEdit}
-            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
           >
             Edit
           </button>
@@ -319,10 +319,11 @@ export function DoctorSchedule() {
 
       {isAdmin && (
         <div className="mb-4">
-          <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+          <label htmlFor="doctor-schedule-select" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
             Select doctor
           </label>
           <select
+            id="doctor-schedule-select"
             disabled={isEditing || saving}
             value={selectedDoctorId}
             onChange={(e) => {
@@ -356,8 +357,8 @@ export function DoctorSchedule() {
               if (doctorSchedule.length === 0) return null;
 
               return (
-                <div key={doctor.id} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                  <h4 className="mb-3 font-bold text-slate-900">{formatDoctorName(doctor.name)}</h4>
+                <div key={doctor.id} className="border-b border-slate-200 pb-4 last:border-0 last:pb-0">
+                  <h3 className="mb-3 font-bold text-slate-900">{formatDoctorName(doctor.name)}</h3>
                   <div className="space-y-2">
                     {DAYS.map((day) => {
                       const dayHours = getHoursForDay(doctor.id, day);
@@ -390,7 +391,7 @@ export function DoctorSchedule() {
                 return (
                   <div
                     key={day}
-                    className="flex min-w-0 flex-col gap-1 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
+                    className="flex min-w-0 flex-col gap-1 border-b border-slate-200 py-2.5 last:border-0 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
                   >
                     <span className="shrink-0 font-bold text-slate-900 sm:w-24">{day}</span>
                     <span className="min-w-0 break-words text-sm text-slate-600 sm:text-right">
@@ -428,12 +429,12 @@ export function DoctorSchedule() {
               );
 
               return (
-                <div key={day} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div key={day} className="border-b border-slate-200 px-1 pb-3 last:border-0">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-slate-900">{day}</span>
                     <button
                       onClick={() => addScheduleSlot(day)}
-                      className="rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-xs font-bold text-brand-800 hover:bg-brand-100"
+                      className="min-h-9 rounded-lg border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800 hover:bg-brand-100"
                     >
                       + Add slot
                     </button>
@@ -448,7 +449,7 @@ export function DoctorSchedule() {
                           className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
                         >
                           <label className="block min-w-0">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                               Start
                             </span>
                             <input
@@ -461,7 +462,7 @@ export function DoctorSchedule() {
                             />
                           </label>
                           <label className="block min-w-0">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                               End
                             </span>
                             <input

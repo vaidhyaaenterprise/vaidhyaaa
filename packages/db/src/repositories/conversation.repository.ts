@@ -1,6 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 
 import type { Database } from '../client';
+import { clinicNotDeleted } from './clinic-deletion';
 import {
   conversationMessages,
   conversationSessions,
@@ -22,7 +23,13 @@ export class ConversationSessionRepository {
     return this.db
       .select()
       .from(conversationSessions)
-      .where(and(eq(conversationSessions.clinicId, clinicId), eq(conversationSessions.id, sessionId)))
+      .where(
+        and(
+          eq(conversationSessions.clinicId, clinicId),
+          eq(conversationSessions.id, sessionId),
+          clinicNotDeleted(conversationSessions.clinicId),
+        ),
+      )
       .limit(1);
   }
 
@@ -30,7 +37,7 @@ export class ConversationSessionRepository {
     return this.db
       .select()
       .from(conversationSessions)
-      .where(eq(conversationSessions.id, sessionId))
+      .where(and(eq(conversationSessions.id, sessionId), clinicNotDeleted(conversationSessions.clinicId)))
       .limit(1);
   }
 

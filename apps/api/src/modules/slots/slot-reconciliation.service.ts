@@ -3,14 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { flushAllLogs } from '@vaidya/logging';
 import {
   backgroundJobs,
+  clinicNotDeleted,
   createRepositories,
   eq,
   and,
   sql,
+  type Database,
   type DatabaseConnection,
   type Repositories,
 } from '@vaidya/db';
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { AppError } from '@vaidya/shared';
 import { AppLogger } from '../../common/logger/logger.service';
 import { SlotGenerationService } from './slot-generation.service';
 
@@ -37,15 +40,27 @@ export class SlotReconciliationService implements OnModuleDestroy {
     scope: SlotReconciliationScope,
     mutate: (repos: Repositories) => Promise<T>,
   ): Promise<T> {
-    return this.connection.db.transaction(async (tx) => {
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtext(${`clinic-schedule:${clinicId}`}))`,
-      );
-      const result = await mutate(createRepositories(tx));
+    return this.withClinicScheduleLock(clinicId, async (repos, tx) => {
+      const result = await mutate(repos);
       await tx
         .insert(backgroundJobs)
         .values({ clinicId, jobType: SLOT_RECONCILIATION_JOB, payloadJson: scope, maxAttempts: 5 });
       return result;
+    });
+  }
+
+  withClinicScheduleLock<T>(
+    clinicId: string,
+    operation: (repos: Repositories, transaction: Database) => Promise<T>,
+  ): Promise<T> {
+    return this.connection.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`clinic-schedule:${clinicId}`}))`,
+      );
+      const repos = createRepositories(tx);
+      const [clinic] = await repos.clinics.findClinicById(clinicId);
+      if (clinic?.deletedAt) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+      return operation(repos, tx);
     });
   }
 
@@ -113,6 +128,7 @@ export class SlotReconciliationService implements OnModuleDestroy {
         and(
           eq(backgroundJobs.jobType, SLOT_RECONCILIATION_JOB),
           eq(backgroundJobs.status, 'failed'),
+          clinicNotDeleted(backgroundJobs.clinicId),
           ...(clinicId ? [eq(backgroundJobs.clinicId, clinicId)] : []),
         ),
       );
@@ -229,7 +245,8 @@ export class SlotReconciliationService implements OnModuleDestroy {
         status = CASE WHEN attempt_count >= max_attempts THEN 'failed' ELSE 'pending' END,
         locked_by = NULL, locked_at = NULL, last_error = 'Worker interrupted before completing slot updates',
         updated_at = now() WHERE job_type = ${SLOT_RECONCILIATION_JOB}
-        AND status = 'processing' AND locked_at < now() - interval '10 minutes'`);
+        AND status = 'processing' AND locked_at < now() - interval '10 minutes'
+        AND ${clinicNotDeleted(backgroundJobs.clinicId)}`);
       const [job] = await tx
         .select()
         .from(backgroundJobs)
@@ -237,6 +254,7 @@ export class SlotReconciliationService implements OnModuleDestroy {
           and(
             eq(backgroundJobs.jobType, SLOT_RECONCILIATION_JOB),
             eq(backgroundJobs.status, 'pending'),
+            clinicNotDeleted(backgroundJobs.clinicId),
             sql`${backgroundJobs.scheduledAt} <= now()`,
             ...(clinicId ? [eq(backgroundJobs.clinicId, clinicId)] : []),
             sql`NOT EXISTS (SELECT 1 FROM background_jobs busy WHERE busy.job_type = ${SLOT_RECONCILIATION_JOB}

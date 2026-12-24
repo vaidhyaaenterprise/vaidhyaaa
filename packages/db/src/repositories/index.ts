@@ -1,4 +1,4 @@
-import { eq, desc, and, isNull, inArray, or } from 'drizzle-orm';
+import { eq, desc, and, isNull, isNotNull, inArray, or, sql, getTableColumns } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -85,7 +85,12 @@ export { ClinicalSetupRepository } from './clinical-setup.repository';
 export { SlotsRepository } from './slots.repository';
 export { AppointmentLifecycleRepository } from './appointment-lifecycle.repository';
 export { NotificationRepository, type NotificationEventRow } from './notification.repository';
-export { SarvamDeploymentRepository, type SarvamDeploymentRow, type SarvamDeploymentOperation, type SarvamDeploymentClaim } from './sarvam-deployment.repository';
+export {
+  SarvamDeploymentRepository,
+  type SarvamDeploymentRow,
+  type SarvamDeploymentOperation,
+  type SarvamDeploymentClaim,
+} from './sarvam-deployment.repository';
 export {
   APPOINTMENT_NOTIFICATION_EVENT_KEYS,
   APPOINTMENT_NOTIFICATION_RECIPIENT_ROLES,
@@ -132,7 +137,12 @@ export {
   type DoctorActivityInsert,
   type DoctorActivityListOptions,
 } from './doctor-activity.repository';
-export { PortalActivityRepository, type PortalActivityInsert, type PortalActivityListOptions, type PortalAuthActivityInsert } from './portal-activity.repository';
+export {
+  PortalActivityRepository,
+  type PortalActivityInsert,
+  type PortalActivityListOptions,
+  type PortalAuthActivityInsert,
+} from './portal-activity.repository';
 export class ClinicsRepository {
   constructor(private readonly db: Database) {}
 
@@ -178,7 +188,19 @@ export class ClinicsRepository {
     return this.db
       .select()
       .from(clinics)
-      .where(inArray(clinics.primaryPhone, [...variants]))
+      .where(and(inArray(clinics.primaryPhone, [...variants]), eq(clinics.active, true)))
+      .limit(1);
+  }
+
+  findClinicByAgentNumber(phone: string) {
+    const international = /^(\+|00)/.test(phone.trim());
+    const digits = phone.replace(/\D/g, '').replace(/^00/, '');
+    const assignedNumber = !international && digits.length === 10 ? `+91${digits}` : `+${digits}`;
+    return this.db
+      .select(getTableColumns(clinics))
+      .from(clinics)
+      .innerJoin(clinicSettings, eq(clinicSettings.clinicId, clinics.id))
+      .where(eq(clinicSettings.agentPhoneNumber, assignedNumber))
       .limit(1);
   }
 
@@ -196,6 +218,18 @@ export class ClinicsRepository {
       .from(clinicOnboardingChecklist)
       .where(eq(clinicOnboardingChecklist.clinicId, clinicId))
       .limit(1);
+  }
+
+  confirmBookingRules(clinicId: string) {
+    const now = new Date();
+    return this.db
+      .insert(clinicOnboardingChecklist)
+      .values({ clinicId, bookingRulesConfirmedAt: now })
+      .onConflictDoUpdate({
+        target: clinicOnboardingChecklist.clinicId,
+        set: { bookingRulesConfirmedAt: now, updatedAt: now },
+        setWhere: isNull(clinicOnboardingChecklist.bookingRulesConfirmedAt),
+      });
   }
 
   async completeClinicSetupGuide(clinicId: string) {
@@ -219,16 +253,15 @@ export class ClinicsRepository {
     const [updated] = await this.db
       .update(clinicOnboardingChecklist)
       .set(completion)
-      .where(and(eq(clinicOnboardingChecklist.clinicId, clinicId), incomplete))
+      .where(
+        and(
+          eq(clinicOnboardingChecklist.clinicId, clinicId),
+          isNotNull(clinicOnboardingChecklist.bookingRulesConfirmedAt),
+          incomplete,
+        ),
+      )
       .returning();
     if (updated) return { checklist: updated, completedNow: true };
-
-    const [inserted] = await this.db
-      .insert(clinicOnboardingChecklist)
-      .values({ clinicId, ...completion })
-      .onConflictDoNothing({ target: clinicOnboardingChecklist.clinicId })
-      .returning();
-    if (inserted) return { checklist: inserted, completedNow: true };
 
     const [checklist] = await this.findOnboardingChecklist(clinicId);
     return { checklist, completedNow: false };
@@ -367,16 +400,33 @@ export class ClinicalRepository {
 
   /** One clinic-scoped catalogue query for voice routing; inactive doctors cannot receive bookings. */
   listActiveDoctorServices(clinicId: string) {
-    return this.db.select({
-      doctorId: doctors.id,
-      doctorName: doctors.name,
-      qualification: doctors.qualification,
-      clinicServiceId: clinicServices.id,
-    }).from(doctorServices)
-      .innerJoin(doctors, and(eq(doctors.clinicId, doctorServices.clinicId), eq(doctors.id, doctorServices.doctorId)))
-      .innerJoin(clinicServices, and(eq(clinicServices.clinicId, doctorServices.clinicId), eq(clinicServices.id, doctorServices.clinicServiceId)))
-      .where(and(eq(doctorServices.clinicId, clinicId), eq(doctorServices.active, true),
-        eq(doctors.active, true), eq(clinicServices.active, true)));
+    return this.db
+      .select({
+        doctorId: doctors.id,
+        doctorName: doctors.name,
+        qualification: doctors.qualification,
+        clinicServiceId: clinicServices.id,
+      })
+      .from(doctorServices)
+      .innerJoin(
+        doctors,
+        and(eq(doctors.clinicId, doctorServices.clinicId), eq(doctors.id, doctorServices.doctorId)),
+      )
+      .innerJoin(
+        clinicServices,
+        and(
+          eq(clinicServices.clinicId, doctorServices.clinicId),
+          eq(clinicServices.id, doctorServices.clinicServiceId),
+        ),
+      )
+      .where(
+        and(
+          eq(doctorServices.clinicId, clinicId),
+          eq(doctorServices.active, true),
+          eq(doctors.active, true),
+          eq(clinicServices.active, true),
+        ),
+      );
   }
 
   listActiveDoctorServicesForDoctor(clinicId: string, doctorId: string) {
@@ -471,8 +521,13 @@ export class UsersRepository {
   updatePasswordHash(userId: string, input: { hash: string; salt: string }) {
     return this.db
       .update(users)
-      .set({ passwordHash: input.hash, passwordSalt: input.salt, updatedAt: new Date() })
-      .where(eq(users.id, userId))
+      .set({
+        passwordHash: input.hash,
+        passwordSalt: input.salt,
+        sessionVersion: sql`${users.sessionVersion} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(users.id, userId), eq(users.active, true)))
       .returning();
   }
 }
@@ -561,7 +616,11 @@ export class PlatformRepository {
   }
 
   updateClinic(clinicId: string, values: Partial<typeof clinics.$inferInsert>) {
-    return this.db.update(clinics).set(values).where(eq(clinics.id, clinicId)).returning();
+    return this.db
+      .update(clinics)
+      .set(values)
+      .where(and(eq(clinics.id, clinicId), isNull(clinics.deletedAt)))
+      .returning();
   }
 }
 

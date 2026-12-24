@@ -107,7 +107,7 @@ export function useClinicSetupStatus(enabled = true): {
         const data = computeClinicSetupProgress(
           { doctors, services, mappings, hours, schedules, rules },
           clinicDate,
-          setupGuide.completed_once,
+          setupGuide,
         );
         if (data.complete && !setupGuide.completed_once) {
           try {

@@ -1,10 +1,12 @@
-import { Body, Controller, Post, Inject, Req } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, Inject, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
 
 import { AppError, REQUEST_ID_HEADER } from '@vaidya/shared';
 import { REQUEST_ID_CONTEXT_KEY } from '../../common/constants';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { getAuthContext } from '../../common/guards/auth.guard';
 import {
   forgotPasswordSchema,
   loginWithUsernamePasswordSchema,
@@ -21,6 +23,8 @@ import {
 
 import { AuthService } from './auth.service';
 import { ClinicRegistrationService } from './clinic-registration.service';
+
+const sessionActivitySchema = z.object({ idle_for_ms: z.number().int().min(0).max(60_000) });
 
 function signInRequestId(request?: FastifyRequest): [] | [string] {
   const raw = request?.raw as { [REQUEST_ID_CONTEXT_KEY]?: string } | undefined;
@@ -41,7 +45,15 @@ export class AuthController {
   async registerClinic(@Body() body: unknown) {
     const parsed = registerClinicAdminSchema.safeParse(body);
     if (!parsed.success) {
-      throw new AppError('VALIDATION_ERROR', 'Invalid clinic registration payload.');
+      const fieldIssue = parsed.error.issues.find(
+        (issue) =>
+          issue.path[0] === 'clinic_name' ||
+          (issue.path[0] === 'address_line1' && issue.code === 'too_big'),
+      );
+      throw new AppError(
+        'VALIDATION_ERROR',
+        fieldIssue?.message ?? 'Invalid clinic registration payload.',
+      );
     }
 
     return this.clinicRegistrationService.register(parsed.data);
@@ -162,8 +174,30 @@ export class AuthController {
     return this.authService.resetPassword(parsed.data);
   }
 
+  @Post('session/activity')
+  @HttpCode(200)
+  async recordSessionActivity(@Body() body: unknown, @Req() request: FastifyRequest) {
+    const authorization = request.headers.authorization;
+    if (!authorization?.startsWith('Bearer ')) {
+      throw new AppError('UNAUTHORIZED', 'Authentication is required.');
+    }
+    const parsed = sessionActivitySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_ERROR', 'Invalid portal activity payload.');
+    }
+    return this.authService.recordPortalSessionActivity(
+      getAuthContext(request),
+      authorization.slice('Bearer '.length),
+      parsed.data.idle_for_ms,
+    );
+  }
+
   @Post('logout')
-  logout() {
+  async logout(@Req() request: FastifyRequest) {
+    const authorization = request.headers.authorization;
+    if (authorization?.startsWith('Bearer ')) {
+      await this.authService.revokeAccessToken(authorization.slice('Bearer '.length), request.id);
+    }
     return { ok: true };
   }
 }

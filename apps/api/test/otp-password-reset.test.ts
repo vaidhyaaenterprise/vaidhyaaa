@@ -1,13 +1,23 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { clinicUsers, createRepositories, DatabaseService, users, type OtpPurpose } from '@vaidya/db';
+import {
+  clinicUsers,
+  clinics,
+  closeDatabaseConnection,
+  createDatabaseConnection,
+  createRepositories,
+  DatabaseService,
+  eq,
+  users,
+  type OtpPurpose,
+} from '@vaidya/db';
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
-import { hashOtp } from '../src/common/crypto/otp';
+import { hashAccountOtp, hashOtp } from '../src/common/crypto/otp';
 import { hashPassword } from '../src/common/crypto/password';
 import { createTestApp } from './test-app';
-import { prepareTestDatabase } from './db-setup';
+import { getTestDatabaseUrl, prepareTestDatabase } from './db-setup';
 
 const JWT_SECRET = 'test_secret';
 
@@ -29,10 +39,13 @@ async function seedKnownToken(
 ) {
   const dbService = app.get(DatabaseService);
   const repos = createRepositories(dbService.database);
+  const [account] = purpose === 'PASSWORD_RESET' ? await repos.auth.findUserByEmail(email) : [];
   await repos.otp.invalidateAllForEmail(email, purpose);
   const [token] = await repos.otp.insert({
     email,
-    otpHash: hashOtp(otp, JWT_SECRET),
+    otpHash: account
+      ? hashAccountOtp(otp, JWT_SECRET, account, 'password-reset')
+      : hashOtp(otp, JWT_SECRET),
     purpose,
     expiresAt: overrides.expiresAt ?? new Date(Date.now() + 10 * 60 * 1000),
   });
@@ -69,6 +82,43 @@ describe('Email verification + password reset (OTP)', () => {
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it('shares the email-code cooldown across independent database connections', async () => {
+    const first = createRepositories(app.get(DatabaseService).database).otp;
+    const connection = createDatabaseConnection(getTestDatabaseUrl());
+    const second = createRepositories(connection.db).otp;
+    const input = {
+      email: uniqueEmail('shared-cooldown'),
+      otpHash: hashOtp('123456', JWT_SECRET),
+      purpose: 'PASSWORD_RESET' as const,
+      ttlMs: 600_000,
+      cooldownMs: 60_000,
+    };
+
+    try {
+      const requests = await Promise.all([
+        first.issueWithCooldown(input),
+        second.issueWithCooldown(input),
+      ]);
+      const accepted = requests.filter(({ token }) => token !== null);
+      const delayed = requests.filter(({ retryAfterMs }) => retryAfterMs > 0);
+      expect(accepted).toHaveLength(1);
+      expect(delayed).toHaveLength(1);
+
+      await first.markDeliveryRejected(accepted[0]!.token!.id);
+      const next = await second.issueWithCooldown(input);
+      expect(next.retryAfterMs).toBe(0);
+      expect(next.token?.id).not.toBe(accepted[0]!.token!.id);
+      expect(next.token).not.toBeNull();
+
+      await first.markUsed(next.token!.id);
+      const blocked = await second.issueWithCooldown(input);
+      expect(blocked.token).toBeNull();
+      expect(blocked.retryAfterMs).toBeGreaterThan(0);
+    } finally {
+      await closeDatabaseConnection(connection);
+    }
   });
 
   describe('send-verification-code', () => {
@@ -207,7 +257,7 @@ describe('Email verification + password reset (OTP)', () => {
         method: 'POST',
         url: '/v1/auth/register',
         payload: {
-          clinic_name: 'OTP Test Clinic',
+          clinic_name: 'OTP Test Centre',
           clinic_phone: '9000000000',
           address_line1: '1 Test Street',
           city: 'Chennai',
@@ -246,7 +296,7 @@ describe('Email verification + password reset (OTP)', () => {
         method: 'POST',
         url: '/v1/auth/register',
         payload: {
-          clinic_name: 'Verified Clinic',
+          clinic_name: 'Verified Centre',
           clinic_phone: '9111111111',
           address_line1: '2 Test Street',
           city: 'Chennai',
@@ -265,6 +315,55 @@ describe('Email verification + password reset (OTP)', () => {
       const data = body.data as { email: string; clinic_unique_number: number };
       expect(data.email).toBe(email);
       expect(Number(data.clinic_unique_number)).toBeGreaterThanOrEqual(1000);
+    });
+
+    it('reports an existing admin WhatsApp number and leaves registration open for a correction', async () => {
+      const existingEmail = uniqueEmail('existing-phone');
+      const newEmail = uniqueEmail('duplicate-phone');
+      await seedKnownToken(app, existingEmail, 'EMAIL_VERIFICATION', '123456', { verified: true });
+      await seedKnownToken(app, newEmail, 'EMAIL_VERIFICATION', '123456', { verified: true });
+
+      const payload = {
+        clinic_name: 'New Health Centre',
+        clinic_phone: '9300000300',
+        address_line1: '3 Test Street',
+        city: 'Chennai',
+        state: 'Tamil Nadu',
+        country: 'India',
+        zip_code: '600003',
+        admin_name: 'Test Admin',
+        admin_email: newEmail,
+        admin_phone: '9300000301',
+        password: 'secret123',
+        confirm_password: 'secret123',
+      };
+      const register = (body: typeof payload) =>
+        app.inject({ method: 'POST', url: '/v1/auth/register', payload: body });
+      const existing = await register({
+        ...payload,
+        clinic_name: 'Existing Health Centre',
+        clinic_phone: '9300000303',
+        admin_email: existingEmail,
+      });
+      expect(existing.statusCode).toBe(201);
+
+      const duplicate = await register(payload);
+      expect(duplicate.statusCode).toBe(409);
+      expect(apiErrorBodySchema.parse(duplicate.json()).error).toMatchObject({
+        code: 'CONFLICT',
+        message: 'This WhatsApp number is already registered. Enter a different number.',
+        details: { field: 'admin_phone' },
+      });
+
+      const { database } = app.get(DatabaseService);
+      const savedClinics = await database
+        .select({ id: clinics.id })
+        .from(clinics)
+        .where(eq(clinics.name, payload.clinic_name));
+      expect(savedClinics).toHaveLength(0);
+
+      const corrected = await register({ ...payload, admin_phone: '9300000302' });
+      expect(corrected.statusCode).toBe(201);
     });
   });
 

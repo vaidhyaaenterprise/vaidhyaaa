@@ -5,9 +5,10 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
 import { prepareTestDatabase } from './db-setup';
-import { createTestApp } from './test-app';
+import { createTestApp, waitForRequestWindow } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
 import { SarvamDeploymentProvider } from '../src/common/adapters/sarvam-deployment.provider';
+import { EmailService } from '../src/modules/email/email.service';
 
 describe('C06 platform admin onboarding and user management', () => {
   let app: NestFastifyApplication;
@@ -61,7 +62,7 @@ describe('C06 platform admin onboarding and user management', () => {
       }),
       payload: {
         clinic: {
-          name: 'C06 Nested Clinic',
+          name: 'C06 Nested Centre',
           phone: '+919888888801',
           address_line1: 'Anna Nagar',
           city: 'Chennai',
@@ -96,7 +97,7 @@ describe('C06 platform admin onboarding and user management', () => {
     };
     createdClinicId = data.clinic.id;
     createdAdminUserId = data.admin_user.id;
-    expect(data.clinic.name).toBe('C06 Nested Clinic');
+    expect(data.clinic.name).toBe('C06 Nested Centre');
   });
 
   it('2. clinic created with agent_enabled=false and expected defaults', async () => {
@@ -168,7 +169,7 @@ describe('C06 platform admin onboarding and user management', () => {
 
   it('5. failed onboarding rolls back when subscription plan is invalid', async () => {
     const beforeCount = await sql<{ count: string }[]>`
-      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Clinic'
+      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Centre'
     `;
 
     const response = await app.inject({
@@ -179,7 +180,7 @@ describe('C06 platform admin onboarding and user management', () => {
         role: 'platform_admin',
       }),
       payload: {
-        name: 'C06 Rollback Clinic',
+        name: 'C06 Rollback Centre',
         admin: { name: 'Rollback Admin', email: 'rollback@example.com' },
         plan_key: 'does_not_exist',
       },
@@ -187,7 +188,7 @@ describe('C06 platform admin onboarding and user management', () => {
 
     expect(response.statusCode).toBeGreaterThanOrEqual(400);
     const afterCount = await sql<{ count: string }[]>`
-      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Clinic'
+      SELECT count(*)::text AS count FROM clinics WHERE name = 'C06 Rollback Centre'
     `;
     expect(afterCount[0]?.count).toBe(beforeCount[0]?.count);
   });
@@ -338,17 +339,118 @@ describe('C06 platform admin onboarding and user management', () => {
     expect(body.error.code).toBe('CLINIC_SETUP_INCOMPLETE');
   });
 
-  it('12. agent enable succeeds after setup readiness is satisfied on seed clinic', async () => {
-    const response = await app.inject({
-      method: 'PATCH',
-      url: `/v1/clinics/${SEED.CLINIC_ID}/settings`,
-      headers: devAuthHeaders({
-        userId: SEED.CLINIC_ADMIN_ID,
-        clinicId: SEED.CLINIC_ID,
-        role: 'clinic_admin',
-      }),
-      payload: { agent_enabled: true },
+  it('12. requires admin-confirmed booking rules and an assigned number for the first deployment', async () => {
+    const headers = devAuthHeaders({
+      userId: SEED.CLINIC_ADMIN_ID,
+      clinicId: SEED.CLINIC_ID,
+      role: 'clinic_admin',
     });
+    const provider = app.get(SarvamDeploymentProvider);
+    const email = vi.spyOn(app.get(EmailService), 'sendNotificationEmail')
+      .mockResolvedValue({ messageId: 'test-agent-number-email' });
+    const settingsUrl = `/v1/clinics/${SEED.CLINIC_ID}/settings`;
+    const enable = () => app.inject({
+      method: 'PATCH', url: settingsUrl, headers, payload: { agent_enabled: true },
+    });
+    const blocked = await enable();
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toMatchObject({
+      error: { code: 'CLINIC_SETUP_INCOMPLETE', details: { missing: ['booking_rules_confirmation'] } },
+    });
+    expect(provider.create).not.toHaveBeenCalled();
+
+    const guideUrl = `/v1/clinics/${SEED.CLINIC_ID}/setup-guide`;
+    const guide = await app.inject({ method: 'GET', url: guideUrl, headers });
+    expect(guide.json()).toMatchObject({
+      data: { setup_guide: { completed_once: false, booking_rules_confirmed: false } },
+    });
+    expect((await app.inject({ method: 'POST', url: guideUrl, headers })).statusCode).toBe(409);
+
+    const [rule] = await sql<{
+      id: string; slot_duration_minutes: number; capacity_per_slot: number; version: number;
+    }[]>`
+      SELECT id, slot_duration_minutes, capacity_per_slot, version
+      FROM doctor_service_booking_rules
+      WHERE clinic_id = ${SEED.CLINIC_ID}::uuid AND doctor_id = ${SEED.DOCTOR_PRIYA_ID}::uuid
+      ORDER BY version DESC LIMIT 1
+    `;
+    expect(rule).toBeDefined();
+    const confirmUrl = `/v1/clinics/${SEED.CLINIC_ID}/booking-rules/${rule!.id}/confirm`;
+    const values = {
+      slot_duration_minutes: rule!.slot_duration_minutes,
+      capacity_per_slot: rule!.capacity_per_slot,
+    };
+    const doctorConfirmation = await app.inject({
+      method: 'POST', url: confirmUrl, payload: values,
+      headers: devAuthHeaders({
+        userId: SEED.DOCTOR_PRIYA_USER_ID, clinicId: SEED.CLINIC_ID,
+        role: 'doctor', doctorId: SEED.DOCTOR_PRIYA_ID,
+      }),
+    });
+    expect(doctorConfirmation.statusCode).toBe(403);
+    const confirmed = await app.inject({ method: 'POST', url: confirmUrl, payload: values, headers });
+    expect(confirmed.statusCode).toBe(200);
+    const [savedRule] = await sql<{ version: number }[]>`
+      SELECT version FROM doctor_service_booking_rules WHERE id = ${rule!.id}::uuid
+    `;
+    expect(savedRule?.version).toBe(rule!.version);
+    await waitForRequestWindow();
+    const completed = await app.inject({ method: 'POST', url: guideUrl, headers });
+    expect(completed.json()).toMatchObject({
+      data: { setup_guide: { completed_once: true, booking_rules_confirmed: true } },
+    });
+    const noNumber = await enable();
+    expect(noNumber.statusCode).toBe(409);
+    expect(noNumber.json()).toMatchObject({ error: { details: { reason: 'agent_number_required' } } });
+
+    const request = () => app.inject({
+      method: 'POST', url: `${settingsUrl}/agent-number-request`, headers,
+    });
+    const pending = await request();
+    expect(pending.statusCode).toBe(200);
+    expect(pending.json()).toMatchObject({ data: { settings: {
+      agent_phone_number: null,
+      agent_number_required: true,
+      agent_number_requested_at: expect.any(String),
+    } } });
+    await waitForRequestWindow();
+    expect((await request()).statusCode).toBe(200);
+    expect(email.mock.calls.filter(([input]) => input.to === 'vaidhyaaenterprise@gmail.com'))
+      .toEqual([[expect.objectContaining({
+        subject: 'New AI Voice Agent number requested',
+        text: expect.stringContaining(SEED.CLINIC_ID),
+      })]]);
+
+    const phone = '+918064264948';
+    const assignmentUrl = `/internal/platform/clinics/${SEED.CLINIC_ID}/agent-number`;
+    const payload = { agent_phone_number: phone };
+    expect((await app.inject({ method: 'PATCH', url: assignmentUrl, headers, payload })).statusCode)
+      .toBe(403);
+    const platformHeaders = devAuthHeaders({ userId: SEED.PLATFORM_ADMIN_ID, role: 'platform_admin' });
+    const assigned = await app.inject({ method: 'PATCH', url: assignmentUrl, headers: platformHeaders, payload });
+    expect(assigned.statusCode).toBe(200);
+    expect(assigned.json()).toMatchObject({ data: { agent_number: {
+      agent_phone_number: phone, agent_number_required: false,
+    } } });
+    const taken = await app.inject({
+      method: 'PATCH', url: `/internal/platform/clinics/${createdClinicId}/agent-number`,
+      headers: platformHeaders, payload,
+    });
+    expect(taken.statusCode).toBe(409);
+    await vi.waitFor(() => expect(email).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'admin@sri-murugan.local',
+      subject: 'Your AI Voice Agent number is ready',
+      text: expect.stringContaining(phone),
+    })));
+
+    const routed = await app.inject({
+      method: 'GET',
+      url: `/v1/api/tools/clinic-by-phone?clinic_phone=${encodeURIComponent(phone)}`,
+      headers: { 'x-api-key': process.env.INTEGRATION_API_TOKEN! },
+    });
+    expect(routed.json()).toMatchObject({ found: true, clinicId: SEED.CLINIC_ID });
+
+    const response = await enable();
 
     expect(response.statusCode).toBe(200);
     const body = apiSuccessBodySchema.parse(response.json());
@@ -360,8 +462,8 @@ describe('C06 platform admin onboarding and user management', () => {
       SELECT deployment_id, state FROM clinic_agent_deployments WHERE clinic_id = ${SEED.CLINIC_ID}::uuid
     `;
     expect(deployment).toMatchObject({ deployment_id: 'c06-seed-deployment', state: 'active' });
-    const provider = app.get(SarvamDeploymentProvider);
     for (const enabled of [false, true, false]) {
+      await waitForRequestWindow();
       const changed = await app.inject({
         method: 'PATCH',
         url: `/v1/clinics/${SEED.CLINIC_ID}/settings`,
@@ -375,6 +477,7 @@ describe('C06 platform admin onboarding and user management', () => {
       expect(changed.statusCode).toBe(200);
     }
     expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(provider.create).toHaveBeenCalledWith(expect.objectContaining({ clinicPhone: phone }));
     expect(vi.mocked(provider.setStatus).mock.calls).toEqual([
       ['c06-seed-deployment', 'pause'],
       ['c06-seed-deployment', 'resume'],

@@ -104,6 +104,15 @@ export const apiEnvSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{32,256}$/, 'Use a valid previous integration token.')
       .optional(),
+    INTEGRATION_API_SCOPES: z
+      .string()
+      .transform((value) => value.split(',').map((scope) => scope.trim()))
+      .pipe(
+        z
+          .array(z.enum(['tools:read', 'tools:write', 'conversations', 'voice', 'health']))
+          .nonempty(),
+      )
+      .optional(),
     DEV_CLINIC_ID: z.string().uuid().optional(),
     DEV_USER_ID: z.string().uuid().optional(),
     DEV_USER_ROLE: z.enum(['clinic_admin', 'doctor', 'platform_admin']).optional(),

@@ -600,7 +600,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
     return (
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-bold text-slate-900">Doctors and services</h3>
+          <h2 className="text-lg font-bold text-slate-900">Doctors and services</h2>
         </div>
         <p className="text-sm text-slate-500">Only admins can manage doctors and services.</p>
       </div>
@@ -637,13 +637,13 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
       className={`doctor-management-card min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ${isEditing ? 'col-span-full' : ''}`}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-bold text-slate-900">Doctors and services</h3>
+        <h2 className="text-lg font-bold text-slate-900">Doctors and services</h2>
         {!isEditing && (
           <button
             type="button"
             onClick={handleEdit}
             disabled={Boolean(togglingDoctorId)}
-            className="rounded-xl border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100 disabled:cursor-wait disabled:opacity-60"
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 disabled:cursor-wait disabled:opacity-60"
           >
             Edit
           </button>
@@ -652,9 +652,9 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
 
       {!isEditing ? (
         <div>
-          <h4 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">
+          <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">
             Doctors
-          </h4>
+          </h3>
           {doctors.length === 0 ? (
             <p className="text-sm text-slate-500">No doctors configured.</p>
           ) : (
@@ -670,8 +670,8 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                 return (
                   <div
                     key={doctor.id}
-                    className={`doctor-summary-row grid min-w-0 items-center gap-4 rounded-xl border p-4 ${
-                      doctor.active ? 'border-slate-200 bg-white' : 'border-amber-200 bg-amber-50'
+                    className={`doctor-summary-row grid min-w-0 items-center gap-4 border-t border-slate-200 px-2 py-4 ${
+                      doctor.active ? '' : 'bg-amber-50'
                     }`}
                   >
                     <div className="doctor-summary-details min-w-0">
@@ -679,20 +679,20 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                       <p className="break-words text-sm text-slate-500">
                         {doctor.specialization || 'No qualification'}
                       </p>
-                      <p className="break-words text-xs font-semibold uppercase tracking-wide text-slate-400">
+                      <p className="break-words text-xs font-semibold uppercase tracking-wide text-slate-600">
                         Service: {displayServiceName(doctor.serviceKey, doctor.serviceName)}
                       </p>
                     </div>
                     <div className="doctor-summary-actions grid min-w-0 gap-3">
                       <span className="doctor-summary-fee block min-w-[7rem]">
-                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        <span className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
                           Consultation fee
                         </span>
                         <span className="block whitespace-nowrap text-base font-bold tabular-nums text-slate-900">
                           Rs.{doctor.fee}
                         </span>
                       </span>
-                      <div className="doctor-summary-availability flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2">
+                      <div className="doctor-summary-availability flex min-w-0 items-center justify-between gap-3 px-3 py-2">
                         <span className="min-w-0">
                           <span className="block text-xs font-bold text-slate-700">
                             Accept appointments
@@ -700,7 +700,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
                           <span
                             id={statusId}
                             aria-live="polite"
-                            className={`block text-[11px] font-semibold ${
+                            className={`block text-xs font-semibold ${
                               doctor.active ? 'text-emerald-700' : 'text-amber-700'
                             }`}
                           >
@@ -766,9 +766,9 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
           <div>
             <div className="doctor-editor-header mb-3 flex flex-col gap-3">
               <div className="min-w-0">
-                <h4 className="text-sm font-bold uppercase tracking-wider text-slate-500">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">
                   Doctors
-                </h4>
+                </h3>
                 <p className="mt-1 text-xs text-slate-500">
                   Select one predefined service for each doctor.
                 </p>

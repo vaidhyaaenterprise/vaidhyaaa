@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { MessagingProvider } from '@vaidya/shared';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -56,6 +57,9 @@ describe('AuthService password login', () => {
       portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) },
       auth: {
         findUserByUsernameOrEmail,
+        takePasswordAttempt: vi.fn().mockResolvedValue(true),
+        clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
+        createPortalSession: vi.fn().mockResolvedValue(undefined),
         touchUserLastLogin,
         listActiveClinicMemberships,
       },
@@ -135,6 +139,7 @@ describe('role-specific password sessions', () => {
   const user = {
     id: '00000000-0000-4000-8000-000000000101',
     name: 'Shared Login',
+    sessionVersion: 0,
     email: 'shared@example.test',
     phone: null,
     platformRole: null,
@@ -158,6 +163,10 @@ describe('role-specific password sessions', () => {
   function setup(memberships = [admin, doctor]) {
     const auth = {
       findUserByUsernameOrEmail: vi.fn().mockResolvedValue([user]),
+      takePasswordAttempt: vi.fn().mockResolvedValue(true),
+      clearPasswordAttempts: vi.fn().mockResolvedValue(undefined),
+      createPortalSession: vi.fn().mockResolvedValue(undefined),
+      findActivePortalSessionUser: vi.fn().mockResolvedValue([{ user, expiresInMs: 172_800_000 }]),
       findUserById: vi.fn().mockResolvedValue([user]),
       listActiveClinicMemberships: vi.fn().mockResolvedValue(memberships),
       touchUserLastLogin: vi.fn().mockResolvedValue([]),
@@ -175,6 +184,32 @@ describe('role-specific password sessions', () => {
     } as unknown as Repositories;
     return { service, auth };
   }
+
+  it('enforces the shared password attempt limit before accepting a login', async () => {
+    const { service, auth } = setup();
+    auth.takePasswordAttempt.mockResolvedValueOnce(false);
+    await expect(
+      service.loginWithUsernamePassword('shared@example.test', password),
+    ).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+    });
+    expect(auth.touchUserLastLogin).not.toHaveBeenCalled();
+  });
+
+  it('rejects an older session after the account session version changes', async () => {
+    const { service, auth } = setup();
+    const session = await service.loginWithUsernamePassword(
+      'shared@example.test',
+      password,
+      'doctor',
+    );
+    auth.findActivePortalSessionUser.mockResolvedValueOnce([
+      { user: { ...user, sessionVersion: 1 }, expiresInMs: 172_800_000 },
+    ]);
+    await expect(service.authenticateBearerToken(session.access_token)).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+    });
+  });
 
   it.each(['doctor', 'clinic_admin'] as const)(
     'preserves the selected %s role in the login response, bearer authentication and /me',
@@ -247,13 +282,22 @@ describe('role-specific password sessions', () => {
 
   it('accepts existing tokens without role claims', async () => {
     const { service } = setup([doctor]);
-    await expect(
-      service.authenticateBearerToken(service.createAccessToken(user.id)),
-    ).resolves.toMatchObject({
-      userId: user.id,
-      clinicRole: 'doctor',
-      doctorId: doctor.doctorId,
-    });
+    const payload = Buffer.from(
+      JSON.stringify({
+        sub: user.id,
+        exp: Math.floor(Date.now() / 1000) + 60,
+      }),
+    ).toString('base64url');
+    const signature = createHmac('sha256', 'test-secret')
+      .update(`portal-session:${payload}`)
+      .digest('base64url');
+    await expect(service.authenticateBearerToken(`${payload}.${signature}`)).resolves.toMatchObject(
+      {
+        userId: user.id,
+        clinicRole: 'doctor',
+        doctorId: doctor.doctorId,
+      },
+    );
   });
 
   it('rejects a token whose selected role has been tampered with', async () => {

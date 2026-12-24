@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
 import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
+import { AgentToggle } from '@/components/layout/AgentToggle';
 import { PageHeader } from '@/components/layout/PageHeader';
 import {
   ManualAppointmentModal,
@@ -120,7 +121,7 @@ function AppointmentActionCard({
   onCancel,
 }: AppointmentActionCardProps) {
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3" aria-busy={isUpdating}>
+    <div className="border-t border-slate-200 py-3 first:border-t-0" aria-busy={isUpdating}>
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-sm font-bold text-slate-900">{appointment.patientName}</p>
@@ -129,7 +130,7 @@ function AppointmentActionCard({
             <span className="font-semibold">{formatTime(appointment.appointmentTime)}</span>
             {appointment.appointmentDate ? ` · ${formatDate(appointment.appointmentDate)}` : ''}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-pretty text-xs text-slate-600">
             {appointment.serviceName}
             {appointment.reasonForVisit ? ` — ${appointment.reasonForVisit}` : ''}
           </p>
@@ -202,7 +203,7 @@ function CallbackActionCard({
   const requestedTime = formatInstantTime(callback.created_at, timezone);
 
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3" aria-busy={isUpdating}>
+    <div className="border-t border-slate-200 py-3 first:border-t-0" aria-busy={isUpdating}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="break-words text-sm font-bold text-slate-900">{caller}</p>
@@ -331,6 +332,7 @@ export function HomePageContent() {
 
   const [loading, setLoading] = useState(true);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const manualBookingButtonRef = useRef<HTMLButtonElement>(null);
   const [bookingRules, setBookingRules] = useState<BookingRules>(DEFAULT_BOOKING_RULES);
   const [activeAppointments, setActiveAppointments] = useState<Appointment[]>([]);
   const [callbackRequests, setCallbackRequests] = useState<CallbackRequestApiRow[]>([]);
@@ -605,15 +607,16 @@ export function HomePageContent() {
         clinicProfileStatus === 'idle' ||
         clinicProfileStatus === 'loading'));
 
+  const canCheckSetup = isAdmin && Boolean(clinicId) && !dashboardLoading;
   const checkInitialSetup =
-    isAdmin &&
-    Boolean(clinicId) &&
-    !dashboardLoading &&
+    canCheckSetup &&
     !actionError &&
     !clinicProfileError &&
     activeAppointments.length === 0 &&
     callbackRequests.length === 0;
-  const setup = useClinicSetupStatus(checkInitialSetup);
+  const setup = useClinicSetupStatus(
+    canCheckSetup && (checkInitialSetup || agentStatus !== 'active'),
+  );
 
   const roleScopedAppointments = useMemo(
     () =>
@@ -778,9 +781,17 @@ export function HomePageContent() {
   const missedActions = visibleMissedPending.length + groupedCallbacks.missed.length;
   const pendingStaffActions = pendingConfirmations + callbacks + emergencyAlerts;
 
+  const unfinishedSetup = setup.data && !setup.data.guidanceComplete ? setup.data : null;
   const showSetupWelcome =
-    checkInitialSetup &&
-    ((setup.data && !setup.data.guidanceComplete) || (setup.status === 'loading' && !setup.data));
+    checkInitialSetup && (unfinishedSetup !== null || (setup.status === 'loading' && !setup.data));
+  const agentSetupStatus =
+    setup.status === 'error'
+      ? 'error'
+      : setup.status !== 'ready' || !setup.data
+        ? 'loading'
+        : unfinishedSetup
+          ? 'incomplete'
+          : 'complete';
 
   return (
     <>
@@ -791,24 +802,30 @@ export function HomePageContent() {
             ? 'A few steps to get your clinic ready for bookings.'
             : 'What the receptionist or doctor needs to act on now.'
         }
-        showAgentToggle={!showSetupWelcome}
         actions={
           isAdmin && (
-            <button
-              type="button"
-              onClick={openManualBooking}
-              className="rounded-[13px] border border-brand-600 bg-brand-600 px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-brand-700"
-            >
-              Add manual booking
-            </button>
+            <>
+              <AgentToggle setupStatus={agentSetupStatus} onRetrySetup={setup.refresh} />
+              <button
+                ref={manualBookingButtonRef}
+                type="button"
+                onClick={openManualBooking}
+                className="rounded-[13px] border border-brand-600 bg-brand-600 px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-brand-700"
+              >
+                Add manual booking
+              </button>
+            </>
           )
         }
       />
 
+      {unfinishedSetup && (
+        <div className={showSetupWelcome ? undefined : 'mb-6'}>
+          <ClinicGettingStarted data={unfinishedSetup} compact={!showSetupWelcome} />
+        </div>
+      )}
       {showSetupWelcome ? (
-        setup.data ? (
-          <ClinicGettingStarted data={setup.data} />
-        ) : (
+        !unfinishedSetup && (
           <LoadingState
             title="Checking your clinic setup"
             description="Finding the next step for your clinic."
@@ -1017,6 +1034,7 @@ export function HomePageContent() {
 
       <ManualAppointmentModal
         isOpen={isManualModalOpen}
+        returnFocusRef={manualBookingButtonRef}
         onClose={() => setIsManualModalOpen(false)}
         bookingRules={bookingRules}
         clinicTimezone={clinicProfile?.timezone ?? null}

@@ -76,10 +76,10 @@ export function TemplateCoverageDisplay() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+              <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-white">
                 Internal
               </span>
-              <h3 className="text-lg font-bold text-slate-900">Template coverage</h3>
+              <h2 className="text-lg font-bold text-slate-900">Template coverage</h2>
             </div>
             <p className="mt-0.5 text-sm text-slate-500">
               Verify that message templates exist for all supported languages.
@@ -178,7 +178,7 @@ export function TemplateCoverageDisplay() {
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-sm text-slate-400">
+                <td colSpan={4} className="px-4 py-8 text-center text-sm text-slate-600">
                   No templates found.
                 </td>
               </tr>

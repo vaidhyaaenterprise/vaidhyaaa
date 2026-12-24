@@ -8,28 +8,28 @@ import {
 } from '@/lib/navigation';
 
 describe('portal navigation RBAC', () => {
-  it('admin sees all P00 tabs', () => {
+  it('shows clinic admin tabs in order', () => {
     const items = visibleNavItems('admin');
-    expect(items.map((item) => item.label)).toEqual(
-      expect.arrayContaining([
-        'Home',
-        'Call inbox',
-        'Appointments',
-        'Patient History',
-        'Clinic setup',
-        'Analytics',
-        'Knowledge base',
-      ]),
-    );
+    expect(items.map((item) => item.label)).toEqual([
+      'Home',
+      'Appointments',
+      'Call Inbox',
+      'Clinic setup',
+      'Settings',
+      'Knowledge base',
+      'Patient History',
+      'Analytics',
+      'Activity Log',
+    ]);
   });
 
-  it('doctor hides Call inbox and Knowledge base', () => {
-    const items = visibleNavItems('doctor');
-    const labels = items.map((item) => item.label);
-    expect(labels).toEqual(expect.arrayContaining(['Home', 'Appointments', 'Clinic setup']));
-    expect(labels).not.toContain('Call inbox');
-    expect(labels).not.toContain('Analytics');
-    expect(labels).not.toContain('Knowledge base');
+  it('shows only the tabs available to doctors', () => {
+    expect(visibleNavItems('doctor').map((item) => item.label)).toEqual([
+      'Home',
+      'Appointments',
+      'Clinic setup',
+      'Settings',
+    ]);
   });
 
   it('doctor cannot access admin-only routes by URL', () => {
@@ -47,27 +47,6 @@ describe('portal navigation RBAC', () => {
     expect(canAccessRoute('/call-inbox', 'admin')).toBe(true);
     expect(canAccessRoute('/knowledge-base', 'admin')).toBe(true);
     expect(canAccessRoute('/patient-history', 'admin')).toBe(true);
-  });
-
-  it('places Activity Log immediately after Settings for clinic admins only', () => {
-    const adminItems = visibleNavItems('admin');
-    const settingsIndex = adminItems.findIndex((item) => item.id === 'settings');
-    expect(adminItems[settingsIndex + 1]).toMatchObject({
-      label: 'Activity Log',
-      href: '/activity-log',
-    });
-    expect(visibleNavItems('doctor').some((item) => item.id === 'activity-log')).toBe(false);
-  });
-
-  it('places admin Analytics immediately after Clinic setup', () => {
-    const adminItems = visibleNavItems('admin');
-    const clinicSetupIndex = adminItems.findIndex((item) => item.id === 'clinic-setup');
-    expect(adminItems[clinicSetupIndex + 1]).toMatchObject({
-      id: 'analytics',
-      label: 'Analytics',
-      href: '/analytics',
-      adminOnly: true,
-    });
   });
 
   it('doctor cannot toggle agent', () => {

@@ -11,6 +11,8 @@ import {
 import {
   ADAPTER_TOKENS,
   AppError,
+  CLINIC_ACCOUNT_DELETED_EVENT,
+  getDueAppointmentReminderHours,
   type MessagingProvider,
   type NotificationChannel,
 } from '@vaidya/shared';
@@ -27,9 +29,11 @@ import {
 } from '../../common/adapters/whatsapp-message-templates';
 
 const recipientEmailSchema = z.string().trim().email();
+const actionRequestIdSchema = z.string().uuid();
 const EVOLUTION_FAILURE_REASONS = new Set([
   'provider_disabled',
   'configuration_missing',
+  'insecure_transport',
   'authentication_failed',
   'instance_unavailable',
   'rate_limited',
@@ -63,6 +67,10 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
     'An appointment reschedule request is awaiting clinic review.',
   ],
   'cancel.completed': ['Appointment cancelled', 'An appointment has been cancelled.'],
+  'cancel.request_submitted': [
+    'Cancellation requested',
+    'A cancellation request is awaiting clinic review.',
+  ],
   'handoff.created': ['Callback requested', 'A caller has requested a callback from the clinic.'],
   'llm.callback_fallback': [
     'Callback requested',
@@ -79,6 +87,18 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
   'clinic.user_management_updated': [
     'User management update',
     'A user-management change was saved in your clinic portal.',
+  ],
+  'clinic.agent_number_requested': [
+    'New AI Voice Agent number requested',
+    'This clinic has requested a new number for its AI Voice Agent.',
+  ],
+  'clinic.agent_number_assigned': [
+    'Your AI Voice Agent number is ready',
+    'Your agent number is ready. Open Agent settings to enable the AI Voice Agent.',
+  ],
+  [CLINIC_ACCOUNT_DELETED_EVENT]: [
+    'Clinic account deleted',
+    'A clinic administrator deleted a clinic account.',
   ],
 };
 
@@ -103,6 +123,7 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
   // Allow only operational details. Never serialize the event payload, patient
   // concerns, diagnoses, examination notes or arbitrary HTML into email.
   const userManagement = templateKey === 'clinic.user_management_updated';
+  const clinicDeleted = templateKey === CLINIC_ACCOUNT_DELETED_EVENT;
   const fields: Array<readonly [string, string]> =
     templateKey === 'portal.major_update' || userManagement
       ? [
@@ -118,6 +139,23 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
           ['appointment_time', 'Time'],
           ['appointment_start', 'Appointment'],
         ];
+  if (clinicDeleted) {
+    fields.push(
+      ['clinic_number', 'Clinic number'],
+      ['clinic_id', 'Clinic ID'],
+      ['deleted_at', 'Deleted at (UTC)'],
+    );
+  } else if (
+    templateKey === 'clinic.agent_number_requested' ||
+    templateKey === 'clinic.agent_number_assigned'
+  ) {
+    fields.push(
+      ['clinic_number', 'Clinic number'],
+      ['clinic_id', 'Clinic ID'],
+      ['requester_email', 'Requested by'],
+      ['agent_phone_number', 'Agent number'],
+    );
+  }
   const details = fields.flatMap(([key, label]) => {
     const value = payload[key];
     return typeof value === 'string' && value.trim() ? [[label, value.trim()] as const] : [];
@@ -148,7 +186,9 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
       : [];
     if (changedFields.length > 0) details.push(['Changed fields', changedFields.join(', ')]);
   }
-  const closing = 'Open the clinic portal to review the full details.';
+  const closing = clinicDeleted
+    ? 'Review this clinic in the Vaidhyaa platform admin portal.'
+    : 'Open the clinic portal to review the full details.';
   return {
     subject,
     text: [
@@ -270,6 +310,7 @@ export class NotificationDeliveryService {
         }
       }
 
+      if (!(await this.repos.notification.ownsDeliveryLease(claimed))) return null;
       const providerResult = await this.sendViaChannel(
         claimed.channel as NotificationChannel,
         recipient,
@@ -415,7 +456,7 @@ export class NotificationDeliveryService {
     if (!recipient) return null;
     // OTPs are transient direct sends and must never be accepted by the outbox.
     const appointmentTemplate =
-      /^whatsapp\.(booking|pending|confirmed|reschedule|cancel|visited|missed_action|action_request)\.(patient|doctor|admin)$/.exec(
+      /^whatsapp\.(booking|pending|confirmed|reschedule|reschedule_rejected|cancel|visited|missed_action|action_request)\.(patient|doctor|admin)$/.exec(
         templateKey,
       );
     const reminder = templateKey === 'whatsapp.reminder.patient';
@@ -458,6 +499,7 @@ export class NotificationDeliveryService {
         pending: 'appointment.pending_confirmation',
         confirmed: 'appointment.confirmed',
         reschedule: 'appointment.rescheduled',
+        reschedule_rejected: 'appointment.reschedule_rejected',
         cancel: 'appointment.cancelled',
         visited: 'appointment.visited',
         missed_action: 'appointment.missed_action',
@@ -479,6 +521,20 @@ export class NotificationDeliveryService {
       payload.appointment_id,
     );
     if (!current || current.clinicId !== event.clinicId) return null;
+    if (action === 'reschedule_rejected') {
+      const requestId = actionRequestIdSchema.safeParse(payload.action_request_id);
+      if (role !== 'patient' || !requestId.success) return null;
+      const [request] = await this.repos.appointmentLifecycle.findActionRequestById(
+        event.clinicId,
+        requestId.data,
+      );
+      if (
+        request?.appointmentId !== current.appointmentId ||
+        request.requestType !== 'reschedule' ||
+        request.status !== 'rejected'
+      )
+        return null;
+    }
     if (role === 'patient' && this.phone(current.patientPhone) !== recipient) return null;
     if (
       role === 'patient' &&
@@ -542,15 +598,15 @@ export class NotificationDeliveryService {
         return null;
     }
     if (reminder) {
-      const remaining = new Date(current.appointmentStartUtc).getTime() - Date.now();
-      const lead = payload.reminder_hours;
+      const reminderHours = getDueAppointmentReminderHours(
+        current.appointmentStartUtc,
+        current.appointmentCreatedAt,
+        new Date(),
+      );
       if (
         current.status !== 'confirmed' ||
-        !Number.isFinite(remaining) ||
-        remaining <= 0 ||
-        (lead !== 1 && lead !== 24) ||
-        remaining > lead * 3_600_000 ||
-        remaining <= lead * 3_600_000 - 300_000
+        reminderHours === undefined ||
+        payload.reminder_hours !== reminderHours
       )
         return null;
     }
@@ -561,7 +617,8 @@ export class NotificationDeliveryService {
         clinic_address: current.clinicAddress,
         clinic_timezone: current.clinicTimezone,
         appointment_id: current.appointmentId,
-        appointment_start: current.appointmentStart,
+        appointment_start:
+          action === 'reschedule_rejected' ? payload.appointment_start : current.appointmentStart,
         appointment_end: current.appointmentEnd,
         patient_name: current.patientName,
         doctor_id: current.doctorId,

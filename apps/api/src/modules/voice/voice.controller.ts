@@ -12,7 +12,7 @@ import { IntegrationClient } from '../../common/decorators/integration-client.de
 
 import { VoiceCallSessionServiceImpl } from './voice-call-session.service';
 
-@IntegrationClient()
+@IntegrationClient('voice')
 @Controller('voice/calls')
 export class VoiceController {
   constructor(
@@ -27,8 +27,7 @@ export class VoiceController {
       throw new AppError('VALIDATION_ERROR', 'Invalid incoming voice call payload.');
     }
 
-    const result = await this.voiceCallSession.handleIncomingCall(parsed.data);
-    return result;
+    return this.voiceCallSession.handleIncomingCall(parsed.data);
   }
 
   @Post(':callId/transcript-turn')

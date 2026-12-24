@@ -17,26 +17,20 @@ const profile = {
 afterEach(cleanup);
 
 describe('mandatory clinic profile details', () => {
-  it.each([
-    'Clinic name',
-    'Phone number',
-    'Address line 1',
-    'Address line 2',
-    'City',
-    'State',
-    'Postal code',
-    'Country',
-  ])('does not save when %s is blank', (label) => {
-    const onSave = vi.fn();
-    render(<ClinicProfileEditModal profile={profile} onSave={onSave} onClose={vi.fn()} />);
-    const input = screen.getByRole('textbox', { name: label });
-    expect(input).toBeRequired();
-    fireEvent.change(input, { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(onSave).not.toHaveBeenCalled();
-    expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(input).toHaveFocus();
-  });
+  it.each(['Clinic name', 'Phone number', 'Address', 'City', 'State', 'Postal code', 'Country'])(
+    'does not save when %s is blank',
+    (label) => {
+      const onSave = vi.fn();
+      render(<ClinicProfileEditModal profile={profile} onSave={onSave} onClose={vi.fn()} />);
+      const input = screen.getByRole('textbox', { name: label });
+      expect(input).toBeRequired();
+      fireEvent.change(input, { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(onSave).not.toHaveBeenCalled();
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveFocus();
+    },
+  );
   it('rejects whitespace-only text and invalid phone/PIN lengths', () => {
     const onSave = vi.fn();
     render(<ClinicProfileEditModal profile={profile} onSave={onSave} onClose={vi.fn()} />);
@@ -77,10 +71,54 @@ describe('mandatory clinic profile details', () => {
       />,
     );
     expect(screen.getByLabelText('Phone number')).toHaveValue('9876543210');
-    fireEvent.change(screen.getByLabelText('Clinic name'), { target: { value: ' Care Clinic ' } });
+    fireEvent.change(screen.getByLabelText('Clinic name'), { target: { value: ' Care Centre ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-    const { clinic_unique_number: _number, timezone: _timezone, ...details } = profile;
-    expect(onSave).toHaveBeenCalledWith(details);
+    const {
+      clinic_unique_number: _number,
+      timezone: _timezone,
+      address_line2: _line2,
+      ...details
+    } = profile;
+    expect(onSave).toHaveBeenCalledWith({ ...details, name: 'Care Centre' });
   });
+  it('rejects a changed name with a restricted term', () => {
+    const onSave = vi.fn();
+    render(<ClinicProfileEditModal profile={profile} onSave={onSave} onClose={vi.fn()} />);
+    const name = screen.getByLabelText('Clinic name');
+    fireEvent.change(name, { target: { value: 'New HoSpItAl' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(name).toHaveAccessibleDescription('Remove "clinic" or "hospital" from the name.');
+  });
+  it.each([null, 'Near the park'])(
+    'saves the edited address when the stored second line is %s',
+    async (addressLine2) => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      const onClose = vi.fn();
+      render(
+        <ClinicProfileEditModal
+          profile={{ ...profile, address_line2: addressLine2 }}
+          onSave={onSave}
+          onClose={onClose}
+        />,
+      );
+      expect(screen.queryByLabelText('Address line 2')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Address', { exact: true }), {
+        target: { value: '44 Clinic Road' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      const {
+        name: _name,
+        clinic_unique_number: _number,
+        timezone: _timezone,
+        address_line2: _line2,
+        ...details
+      } = profile;
+      expect(onSave).toHaveBeenCalledWith({ ...details, address_line1: '44 Clinic Road' });
+    },
+  );
 });

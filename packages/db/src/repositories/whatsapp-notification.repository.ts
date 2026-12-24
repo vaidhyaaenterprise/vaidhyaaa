@@ -1,5 +1,12 @@
-import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import {
+  APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
+  APPOINTMENT_DAY_BEFORE_REMINDER_MIN_LEAD_MS,
+  APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS,
+  APPOINTMENT_REMINDER_HOURS,
+  APPOINTMENT_REMINDER_WINDOW_MS,
+} from '@vaidya/shared';
 
 import type { Database } from '../client';
 import {
@@ -84,10 +91,26 @@ export type WhatsAppDailyDigest = {
 
 const doctorUsers = alias(users, 'whatsapp_doctor_user');
 const startUtc = sql`(${appointmentRequests.appointmentStart} AT TIME ZONE ${clinics.timezone})`;
+const appointmentScheduleVersion = sql<string>`coalesce((
+  SELECT e.id::text FROM appointment_events e
+  WHERE e.clinic_id = ${appointmentRequests.clinicId}
+    AND e.appointment_request_id = ${appointmentRequests.id}
+    AND e.event_type IN ('appointment.created', 'appointment.created_manual', 'appointment.rescheduled')
+  ORDER BY e.created_at DESC, e.id DESC LIMIT 1
+), to_char(${appointmentRequests.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`;
 const portalNotificationPhone = sql<string | null>`coalesce(
   nullif(btrim(${clinicUsers.notificationPhone}), ''),
   ${users.phone}
 )`;
+const verifiedAdminNotificationPhone = sql<string | null>`CASE
+  WHEN ${users.phoneVerifiedAt} IS NOT NULL THEN nullif(btrim(${users.phone}), '')
+END`;
+const appointmentStaffPhone = sql<string | null>`CASE
+  WHEN ${clinicUsers.role} = 'doctor' THEN
+    CASE WHEN ${clinicUsers.notificationPhoneVerifiedAt} IS NOT NULL
+      THEN ${clinicUsers.notificationPhone} END
+  ELSE ${verifiedAdminNotificationPhone}
+END`;
 
 export class WhatsAppNotificationRepository {
   constructor(private readonly db: Database) {}
@@ -116,13 +139,7 @@ export class WhatsAppNotificationRepository {
           ),
         appointmentUpdatedAt: appointmentRequests.updatedAt,
         appointmentCreatedAt: appointmentRequests.createdAt,
-        scheduleVersion: sql<string>`coalesce((
-          SELECT e.id::text FROM appointment_events e
-          WHERE e.clinic_id = ${appointmentRequests.clinicId}
-            AND e.appointment_request_id = ${appointmentRequests.id}
-            AND e.event_type IN ('appointment.created', 'appointment.created_manual', 'appointment.rescheduled')
-          ORDER BY e.created_at DESC, e.id DESC LIMIT 1
-        ), to_char(${appointmentRequests.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`,
+        scheduleVersion: appointmentScheduleVersion,
         status: appointmentRequests.status,
         patientId: appointmentRequests.patientId,
         patientName: appointmentRequests.patientName,
@@ -133,10 +150,11 @@ export class WhatsAppNotificationRepository {
         doctorName: doctors.name,
         doctorUserId: doctors.userId,
         doctorPhone: sql<string | null>`CASE WHEN ${doctorUsers.active} = true THEN (
-        SELECT coalesce(nullif(btrim(cu.notification_phone), ''), ${doctorUsers.phone})
+        SELECT cu.notification_phone
         FROM clinic_users cu WHERE cu.clinic_id = ${clinics.id}
           AND cu.user_id = ${doctorUsers.id} AND cu.doctor_id = ${doctors.id}
           AND cu.role = 'doctor' AND cu.active = true AND cu.deleted_at IS NULL
+          AND cu.notification_phone_verified_at IS NOT NULL
         LIMIT 1
       ) ELSE NULL END`,
         clinicServiceId: clinicServices.id,
@@ -178,6 +196,43 @@ export class WhatsAppNotificationRepository {
   }
 
   listReminderCandidates(now: Date) {
+    const upcoming = gt(startUtc, sql`${now.toISOString()}::timestamptz`);
+    const reminderWindowEnd = new Date(now.getTime() + APPOINTMENT_REMINDER_WINDOW_MS);
+    const dayBeforeWindowStart = new Date(
+      now.getTime() + APPOINTMENT_DAY_BEFORE_REMINDER_MIN_LEAD_MS,
+    );
+    const dayBeforeWindowEnd = new Date(now.getTime() + APPOINTMENT_DAY_BEFORE_REMINDER_WINDOW_MS);
+    const startsWithinThreeHours = lte(
+      startUtc,
+      sql`${reminderWindowEnd.toISOString()}::timestamptz`,
+    );
+    const dayBeforeReminderDue = and(
+      gte(startUtc, sql`${dayBeforeWindowStart.toISOString()}::timestamptz`),
+      lte(startUtc, sql`${dayBeforeWindowEnd.toISOString()}::timestamptz`),
+      sql`${startUtc} > ${appointmentRequests.createdAt} + make_interval(hours => ${APPOINTMENT_DAY_BEFORE_REMINDER_HOURS}::int)`,
+    );
+    const keyPrefix = sql`concat('appointment.reminder:', ${appointmentRequests.id}, ':', ${appointmentScheduleVersion}, ':')`;
+    const reminderHours = sql`CASE WHEN ${startsWithinThreeHours}
+      THEN ${String(APPOINTMENT_REMINDER_HOURS)}::text
+      ELSE ${String(APPOINTMENT_DAY_BEFORE_REMINDER_HOURS)}::text END`;
+    const existingReminder = this.db
+      .select({ id: notificationEvents.id })
+      .from(notificationEvents)
+      .where(
+        and(
+          eq(notificationEvents.clinicId, appointmentRequests.clinicId),
+          or(
+            eq(notificationEvents.deduplicationKey, sql`${keyPrefix} || (${reminderHours})`),
+            // A legacy one-hour reminder covers the same appointment-day reminder.
+            and(
+              startsWithinThreeHours,
+              inArray(notificationEvents.status, ['sent', 'processing', 'uncertain']),
+              eq(notificationEvents.deduplicationKey, sql`${keyPrefix} || '1'`),
+            ),
+          ),
+        ),
+      );
+
     // Appointment wall clocks must be interpreted in their own clinic timezone.
     return this.appointmentQuery()
       .where(
@@ -186,8 +241,9 @@ export class WhatsAppNotificationRepository {
           eq(doctors.active, true),
           eq(clinicServices.active, true),
           eq(appointmentRequests.status, 'confirmed'),
-          gt(startUtc, sql`${now.toISOString()}::timestamptz`),
-          lte(startUtc, sql`${now.toISOString()}::timestamptz + interval '24 hours'`),
+          upcoming,
+          or(startsWithinThreeHours, dayBeforeReminderDue),
+          notExists(existingReminder),
         ),
       )
       .orderBy(startUtc, appointmentRequests.id);
@@ -210,7 +266,7 @@ export class WhatsAppNotificationRepository {
 
   listActiveClinicAdmins(clinicId: string, db: Database = this.db) {
     return db
-      .select({ userId: users.id, name: users.name, phone: portalNotificationPhone })
+      .select({ userId: users.id, name: users.name, phone: verifiedAdminNotificationPhone })
       .from(clinicUsers)
       .innerJoin(users, eq(users.id, clinicUsers.userId))
       .where(
@@ -220,6 +276,7 @@ export class WhatsAppNotificationRepository {
           eq(clinicUsers.active, true),
           isNull(clinicUsers.deletedAt),
           eq(users.active, true),
+          isNotNull(verifiedAdminNotificationPhone),
         ),
       );
   }
@@ -233,7 +290,7 @@ export class WhatsAppNotificationRepository {
       .select({
         userId: users.id,
         role: clinicUsers.role,
-        phone: portalNotificationPhone,
+        phone: appointmentStaffPhone,
       })
       .from(clinicUsers)
       .innerJoin(users, eq(users.id, clinicUsers.userId))
@@ -244,6 +301,7 @@ export class WhatsAppNotificationRepository {
           eq(clinicUsers.active, true),
           isNull(clinicUsers.deletedAt),
           eq(users.active, true),
+          isNotNull(appointmentStaffPhone),
           doctorUserId
             ? or(
                 eq(clinicUsers.role, 'clinic_admin'),
@@ -385,11 +443,12 @@ export class WhatsAppNotificationRepository {
         coalesce((SELECT jsonb_agg(jsonb_build_object(
           'userId', u.id,
           'name', u.name,
-          'phone', coalesce(nullif(btrim(cu.notification_phone), ''), u.phone)
+          'phone', btrim(u.phone)
         ))
           FROM clinic_users cu JOIN users u ON u.id = cu.user_id
           WHERE cu.clinic_id = c.id AND cu.role = 'clinic_admin' AND cu.active = true
-            AND cu.deleted_at IS NULL AND u.active = true), '[]'::jsonb) AS admins
+            AND cu.deleted_at IS NULL AND u.active = true
+            AND u.phone_verified_at IS NOT NULL AND nullif(btrim(u.phone), '') IS NOT NULL), '[]'::jsonb) AS admins
       FROM clinics c WHERE c.active = true ORDER BY c.id
     `);
     return [...rows];

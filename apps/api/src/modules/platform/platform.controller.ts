@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards, Inject } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards, Inject } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
 
-import { AppError, type AuthContext } from '@vaidya/shared';
+import { AppError, agentNumberAssignmentSchema, type AuthContext } from '@vaidya/shared';
 
 import { AUTH_CONTEXT_KEY, getAuthContext } from '../../common/guards/auth.guard';
 import { PlatformAdminGuard } from '../../common/guards/role.guards';
@@ -13,6 +13,7 @@ import {
   parseCreatePlatformClinicBody,
 } from './platform.schemas';
 import { PlatformOnboardingService } from './platform-onboarding.service';
+import { ClinicAgentNumberService } from '../clinic-setup/clinic-agent-number.service';
 
 @Controller('internal/platform/clinics')
 @UseGuards(PlatformAdminGuard)
@@ -20,6 +21,7 @@ export class PlatformClinicsController {
   constructor(
     @Inject(PlatformOnboardingService)
     private readonly platformService: PlatformOnboardingService,
+    @Inject(ClinicAgentNumberService) private readonly agentNumbers: ClinicAgentNumberService,
   ) {}
 
   @Post()
@@ -68,6 +70,7 @@ export class PlatformClinicsController {
         name: clinic.name,
         active: clinic.active,
         onboarding_status: clinic.onboardingStatus,
+        deleted_at: clinic.deletedAt?.toISOString() ?? null,
       })),
     };
   }
@@ -82,12 +85,31 @@ export class PlatformClinicsController {
             agent_enabled: onboarding.settings.agentEnabled,
             answering_mode: onboarding.settings.answeringMode,
             booking_mode: onboarding.settings.bookingMode,
+            ...(await this.agentNumbers.status(onboarding.settings)),
           }
         : null,
       checklist: onboarding.checklist,
       languages: onboarding.languages,
       subscription: onboarding.subscription,
     };
+  }
+
+  @Patch(':clinicId/agent-number')
+  async assignAgentNumber(
+    @Param('clinicId') clinicId: string,
+    @Body() body: unknown,
+    @Req() request: FastifyRequest,
+  ) {
+    const parsed = agentNumberAssignmentSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
+    }
+    const status = await this.agentNumbers.assign(
+      clinicId,
+      parsed.data.agent_phone_number,
+      getAuthContext(request).userId,
+    );
+    return { agent_number: status };
   }
 
   @Post(':clinicId/admins/invite')

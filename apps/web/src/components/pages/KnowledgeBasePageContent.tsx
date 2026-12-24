@@ -21,10 +21,10 @@ import {
   type BulkKnowledgeApprovalSkippedEntry,
   type KnowledgeEntryApiRow,
 } from '@/lib/api/knowledge';
-import { subscribeToClinicKnowledge } from '@/lib/supabase-realtime';
+import { watchKnowledgeRefresh } from '@/lib/knowledge-refresh';
 import type { KnowledgeEntry } from '@/components/pages/knowledge-base/types';
 
-const REALTIME_RELOAD_DEBOUNCE_MS = 350;
+const AUTOMATIC_RELOAD_DEBOUNCE_MS = 350;
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -99,8 +99,8 @@ export function KnowledgeBasePageContent() {
   const [actionWarning, setActionWarning] = useState<string | null>(null);
   const bulkUpdateInProgressRef = useRef(false);
   const bulkOperationSequenceRef = useRef(0);
-  const realtimeReloadPendingRef = useRef(false);
-  const realtimeReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const automaticReloadPendingRef = useRef(false);
+  const automaticReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeLoadControllerRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
   const mountedRef = useRef(false);
@@ -142,10 +142,10 @@ export function KnowledgeBasePageContent() {
   useEffect(() => {
     bulkOperationSequenceRef.current += 1;
     bulkUpdateInProgressRef.current = false;
-    realtimeReloadPendingRef.current = false;
-    if (realtimeReloadTimerRef.current) {
-      clearTimeout(realtimeReloadTimerRef.current);
-      realtimeReloadTimerRef.current = null;
+    automaticReloadPendingRef.current = false;
+    if (automaticReloadTimerRef.current) {
+      clearTimeout(automaticReloadTimerRef.current);
+      automaticReloadTimerRef.current = null;
     }
     setActionError(null);
     setActionWarning(null);
@@ -256,20 +256,20 @@ export function KnowledgeBasePageContent() {
     };
   }, [loadEntries]);
 
-  const scheduleRealtimeReload = useCallback(() => {
-    realtimeReloadPendingRef.current = true;
+  const scheduleAutomaticReload = useCallback(() => {
+    automaticReloadPendingRef.current = true;
     if (bulkUpdateInProgressRef.current) {
       return;
     }
 
-    if (realtimeReloadTimerRef.current) {
-      clearTimeout(realtimeReloadTimerRef.current);
+    if (automaticReloadTimerRef.current) {
+      clearTimeout(automaticReloadTimerRef.current);
     }
-    realtimeReloadTimerRef.current = setTimeout(() => {
-      realtimeReloadTimerRef.current = null;
-      realtimeReloadPendingRef.current = false;
+    automaticReloadTimerRef.current = setTimeout(() => {
+      automaticReloadTimerRef.current = null;
+      automaticReloadPendingRef.current = false;
       void loadEntries(false);
-    }, REALTIME_RELOAD_DEBOUNCE_MS);
+    }, AUTOMATIC_RELOAD_DEBOUNCE_MS);
   }, [loadEntries]);
 
   useEffect(() => {
@@ -277,24 +277,24 @@ export function KnowledgeBasePageContent() {
       return;
     }
 
-    const unsubscribe = subscribeToClinicKnowledge(clinicId, () => {
-      scheduleRealtimeReload();
+    const unsubscribe = watchKnowledgeRefresh(() => {
+      scheduleAutomaticReload();
     });
 
     return () => {
       unsubscribe?.();
-      if (realtimeReloadTimerRef.current) {
-        clearTimeout(realtimeReloadTimerRef.current);
-        realtimeReloadTimerRef.current = null;
+      if (automaticReloadTimerRef.current) {
+        clearTimeout(automaticReloadTimerRef.current);
+        automaticReloadTimerRef.current = null;
       }
-      realtimeReloadPendingRef.current = false;
+      automaticReloadPendingRef.current = false;
     };
-  }, [clinicId, isAdmin, scheduleRealtimeReload]);
+  }, [clinicId, isAdmin, scheduleAutomaticReload]);
 
   useEffect(
     () => () => {
-      if (realtimeReloadTimerRef.current) {
-        clearTimeout(realtimeReloadTimerRef.current);
+      if (automaticReloadTimerRef.current) {
+        clearTimeout(automaticReloadTimerRef.current);
       }
     },
     [],
@@ -527,16 +527,16 @@ export function KnowledgeBasePageContent() {
         // If another event arrives while the refresh is in flight, schedule one
         // final coalesced read after bulk mode is released.
         if (isCurrentBulkContext()) {
-          realtimeReloadPendingRef.current = false;
+          automaticReloadPendingRef.current = false;
           await loadEntries(false);
-          const needsFollowupReload = realtimeReloadPendingRef.current;
-          realtimeReloadPendingRef.current = false;
-          if (realtimeReloadTimerRef.current) {
-            clearTimeout(realtimeReloadTimerRef.current);
-            realtimeReloadTimerRef.current = null;
+          const needsFollowupReload = automaticReloadPendingRef.current;
+          automaticReloadPendingRef.current = false;
+          if (automaticReloadTimerRef.current) {
+            clearTimeout(automaticReloadTimerRef.current);
+            automaticReloadTimerRef.current = null;
           }
           if (needsFollowupReload) {
-            scheduleRealtimeReload();
+            scheduleAutomaticReload();
           }
         }
         bulkUpdateInProgressRef.current = false;

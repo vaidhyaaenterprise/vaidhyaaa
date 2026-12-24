@@ -46,7 +46,7 @@ export function SubscriptionDisplay({ subscription }: SubscriptionDisplayProps) 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="border-b border-slate-100 px-5 py-4">
-        <h3 className="text-lg font-bold text-slate-900">Subscription & limits</h3>
+        <h2 className="text-lg font-bold text-slate-900">Subscription & limits</h2>
         <p className="mt-0.5 text-sm text-slate-500">
           Current plan details and monthly usage. Limits are enforced by the backend.
         </p>
@@ -57,7 +57,7 @@ export function SubscriptionDisplay({ subscription }: SubscriptionDisplayProps) 
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Current plan</p>
             <p className="mt-1 text-lg font-black text-slate-900">{subscription.planName}</p>
-            <p className="mt-0.5 text-xs text-slate-400">Key: {subscription.planKey}</p>
+            <p className="mt-0.5 text-xs text-slate-600">Key: {subscription.planKey}</p>
           </div>
           <span
             className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold ${statusCfg.classes}`}

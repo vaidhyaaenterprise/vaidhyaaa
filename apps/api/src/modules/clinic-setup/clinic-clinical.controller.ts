@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Inject,
   Param,
   Patch,
@@ -41,6 +42,11 @@ const createClinicServiceSchema = z.object({
   active: z.boolean().optional(),
 });
 
+const confirmBookingRuleSchema = updateBookingRuleSchema
+  .pick({ slot_duration_minutes: true, capacity_per_slot: true })
+  .required()
+  .strict();
+
 type ClinicalRequest = FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext };
 
 function doctorScope(request: ClinicalRequest, clinicId: string): string | undefined {
@@ -65,15 +71,20 @@ function doctorSettingsWriteScope(request: ClinicalRequest, clinicId: string): s
   return doctorScope(request, clinicId);
 }
 
-function doctorActivityArgs(request: ClinicalRequest, clinicId: string): [] | [DoctorActivityActor] {
+function doctorActivityArgs(
+  request: ClinicalRequest,
+  clinicId: string,
+): [] | [DoctorActivityActor] {
   const auth = getAuthContext(request);
   if (auth.clinicRole === 'clinic_admin' && auth.clinicId === clinicId) {
-    if (!auth.userId) throw new AppError('FORBIDDEN', 'A clinic administrator profile is required.');
+    if (!auth.userId)
+      throw new AppError('FORBIDDEN', 'A clinic administrator profile is required.');
     return [{ userId: auth.userId, role: 'clinic_admin' }];
   }
   if (auth.clinicRole !== 'doctor') return [];
   const doctorId = doctorScope(request, clinicId);
-  if (!doctorId || !auth.userId) throw new AppError('FORBIDDEN', 'A doctor profile for this clinic is required.');
+  if (!doctorId || !auth.userId)
+    throw new AppError('FORBIDDEN', 'A doctor profile for this clinic is required.');
   return [{ userId: auth.userId, doctorId }];
 }
 
@@ -216,6 +227,19 @@ export class ClinicClinicalController {
       ...doctorActivityArgs(request, clinicId),
     );
     return { booking_rule };
+  }
+
+  @Post('booking-rules/:ruleId/confirm')
+  @HttpCode(200)
+  @Roles('clinic_admin')
+  async confirmBookingRule(
+    @Param('clinicId') clinicId: string,
+    @Param('ruleId') ruleId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = confirmBookingRuleSchema.safeParse(body);
+    if (!parsed.success) throw new AppError('VALIDATION_ERROR', parsed.error.issues[0]!.message);
+    return this.clinicalService.confirmBookingRule(clinicId, ruleId, parsed.data);
   }
 
   @Post('booking-rules/:ruleId/preview')
@@ -375,6 +399,7 @@ export class ClinicClinicalController {
   @Roles('clinic_admin', 'doctor')
   async searchPatientHistory(
     @Param('clinicId') clinicId: string,
+    @Req() request: ClinicalRequest,
     @Query('phone') phone?: string,
     @Query('name') name?: string,
     @Query('age') age?: string,
@@ -388,11 +413,13 @@ export class ClinicClinicalController {
       }
     }
 
+    const doctorId = doctorScope(request, clinicId);
     const result = await this.doctorHistoryService.searchPatientHistory(clinicId, {
       ...(phone?.trim() ? { phone: phone.trim() } : {}),
       ...(name?.trim() ? { name: name.trim() } : {}),
       ...(parsedAge !== undefined ? { age: parsedAge } : {}),
       ...(date !== undefined ? { date } : {}),
+      ...(doctorId ? { doctorId } : {}),
     });
 
     return { patients: result.patients };

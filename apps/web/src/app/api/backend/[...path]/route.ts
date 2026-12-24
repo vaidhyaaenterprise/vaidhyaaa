@@ -179,7 +179,8 @@ async function forwardRequest(
         'booking-rules',
         'slot-reconciliation',
       ].includes(resource ?? '') &&
-      !path.includes('preview')
+      !path.includes('preview') &&
+      !(resource === 'booking-rules' && path.at(-1) === 'confirm')
     ) {
       after(async () => {
         try {

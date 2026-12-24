@@ -54,7 +54,8 @@ describe('A26 agent product regression (PO expectations 1-4)', () => {
     expect(second.session.collected_json.preferred_date).toBe(fridayDate);
     expect(second.session.collected_json.time_preference).toBe('morning');
     expect(toolsUsed(second)).toContain('check_slot_availability');
-    expect((second.session.collected_json.proposed_slots as unknown[] | undefined)?.length).toBeGreaterThan(0);
+    expect(reply).toMatch(/available time|during|exact time/);
+    expect(second.session.collected_json.selected_slot_id).toBeUndefined();
   });
 
   it('B: mid-booking fee question then resumes slot offer without losing answers', async () => {
@@ -67,7 +68,7 @@ describe('A26 agent product regression (PO expectations 1-4)', () => {
       'Priya, 9876543211, Friday morning',
       'a26-b-2',
     );
-    expect((details.session.collected_json.proposed_slots as unknown[] | undefined)?.length).toBeGreaterThan(0);
+    expect(details.assistant_message.message_text).toMatch(/available time|during|exact time/i);
 
     const fee = await sendMessage(
       app,
@@ -77,11 +78,12 @@ describe('A26 agent product regression (PO expectations 1-4)', () => {
     );
     const reply = fee.assistant_message.message_text.toLowerCase();
     expect(reply).toMatch(/₹|consultation|fee|1000|500|700/);
-    expect(reply).toMatch(/slot|book|\d{1,2}:\d{2}/);
+    expect(reply).toMatch(/slot|book|exact time|\d{1,2}:\d{2}/);
     expect(toolsUsed(fee)).toContain('get_clinic_info');
     expect(fee.session.collected_json.patient_name).toBe('Priya');
     expect(fee.session.collected_json.reason_for_visit).toBe('knee pain checkup');
-    expect((fee.session.collected_json.proposed_slots as unknown[] | undefined)?.length).toBeGreaterThan(0);
+    expect(fee.session.collected_json.preferred_date).toBe(fridayDate);
+    expect(fee.session.collected_json.time_preference).toBe('morning');
   });
 
   it('C: timing paraphrases all answered via get_clinic_info without clarify loops', async () => {

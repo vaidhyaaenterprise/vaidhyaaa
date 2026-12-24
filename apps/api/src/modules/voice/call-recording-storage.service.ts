@@ -8,6 +8,8 @@ import {
   type ObjectStorageProvider,
 } from '@vaidya/shared';
 
+import { managedCallRecordingKey } from '../../common/call-recording-key';
+
 @Injectable()
 export class CallRecordingStorageService implements CallRecordingStorage {
   constructor(
@@ -16,9 +18,7 @@ export class CallRecordingStorageService implements CallRecordingStorage {
   ) {}
 
   async storeRecordingMetadata(input: CallRecordingMetadataInput): Promise<CallRecordingMetadataResult> {
-    const key = input.storageKey.startsWith('recordings/')
-      ? input.storageKey
-      : `recordings/${input.clinicId}/${input.callId}/${input.storageKey}`;
+    const key = managedCallRecordingKey(input.storageKey, input.clinicId, input.callId);
 
     await this.objectStorage.put({
       key,

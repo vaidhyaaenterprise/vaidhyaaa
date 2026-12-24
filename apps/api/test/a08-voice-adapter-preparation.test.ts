@@ -187,6 +187,62 @@ describe('A08 voice adapter preparation', () => {
 
       forwardSpy.mockRestore();
     });
+
+    it('forwards new calls for a suspended clinic while allowing existing calls to end', async () => {
+      await setClinicVoiceSettings(sql, { agent_enabled: true, answering_mode: 'always_on' });
+      const headers = { 'x-api-key': process.env.INTEGRATION_API_TOKEN! };
+      const incoming = async (providerCallId: string) =>
+        app.inject({
+          headers,
+          method: 'POST',
+          url: '/v1/voice/calls/incoming',
+          payload: {
+            provider: 'mock',
+            provider_call_id: providerCallId,
+            provider_number: PROVIDER_NUMBER,
+            caller_phone: '+919888880010',
+          },
+        });
+
+      const active = await incoming('a08_before_suspend');
+      expect(active.statusCode).toBe(201);
+      const { call_id: callId } = apiSuccessBodySchema.parse(active.json()).data as {
+        call_id: string;
+      };
+
+      await sql`UPDATE clinics SET active = false WHERE id = ${SEED.CLINIC_ID}`;
+      try {
+        const forwarded = await incoming('a08_after_suspend');
+        expect(forwarded.statusCode).toBe(201);
+        expect(apiSuccessBodySchema.parse(forwarded.json()).data).toMatchObject({
+          action: 'forward',
+          session_id: null,
+          reason: 'clinic_suspended',
+        });
+
+        const [clinic] = await sql<{ primary_phone: string }[]>`
+          SELECT primary_phone FROM clinics WHERE id = ${SEED.CLINIC_ID}
+        `;
+        const phoneResolution = await app.inject({
+          headers,
+          method: 'GET',
+          url: '/v1/api/tools/clinic-by-phone',
+          query: { clinic_phone: clinic!.primary_phone },
+        });
+        expect(phoneResolution.statusCode).toBe(200);
+        expect(phoneResolution.json()).toMatchObject({ found: false, error: 'clinic_not_found' });
+
+        const ended = await app.inject({
+          headers,
+          method: 'POST',
+          url: `/v1/voice/calls/${callId}/events`,
+          payload: { event_type: 'call_ended' },
+        });
+        expect(ended.statusCode).toBe(201);
+      } finally {
+        await sql`UPDATE clinics SET active = true WHERE id = ${SEED.CLINIC_ID}`;
+      }
+    });
   });
 
   describe('3. answering modes', () => {
@@ -235,31 +291,29 @@ describe('A08 voice adapter preparation', () => {
     });
 
     it('after_hours_only and holiday_only modes are evaluated from clinic schedule', async () => {
-      const afterHours = await policy().evaluate({
+      const settings = {
         clinicId: SEED.CLINIC_ID,
         agentEnabled: true,
-        answeringMode: 'after_hours_only',
         fallbackPhone: FALLBACK_PHONE,
-      });
-      expect(typeof afterHours.shouldAnswer).toBe('boolean');
+      };
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2030-04-10T18:45:00Z'));
+      try {
+        await expect(policy().evaluate({ ...settings, answeringMode: 'after_hours_only' }))
+          .resolves.toEqual({ shouldAnswer: true, reason: 'after_hours' });
+        await expect(policy().evaluate({ ...settings, answeringMode: 'holiday_only' }))
+          .resolves.toEqual({ shouldAnswer: false, reason: 'not_holiday' });
 
-      await sql`
-        DELETE FROM clinic_holidays
-        WHERE clinic_id = ${SEED.CLINIC_ID}
-          AND holiday_date = CURRENT_DATE
-      `;
-      await sql`
-        INSERT INTO clinic_holidays (clinic_id, holiday_date, is_full_day, active, reason)
-        VALUES (${SEED.CLINIC_ID}, CURRENT_DATE, true, true, 'A08 test holiday')
-      `;
+        await sql`
+          INSERT INTO clinic_holidays (clinic_id, holiday_date, is_full_day, active, reason)
+          VALUES (${SEED.CLINIC_ID}, DATE '2030-04-11', true, true, 'A08 test holiday')
+        `;
 
-      const holidayOnly = await policy().evaluate({
-        clinicId: SEED.CLINIC_ID,
-        agentEnabled: true,
-        answeringMode: 'holiday_only',
-        fallbackPhone: FALLBACK_PHONE,
-      });
-      expect(holidayOnly.shouldAnswer).toBe(true);
+        await expect(policy().evaluate({ ...settings, answeringMode: 'holiday_only' }))
+          .resolves.toEqual({ shouldAnswer: true, reason: 'holiday_only_match' });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

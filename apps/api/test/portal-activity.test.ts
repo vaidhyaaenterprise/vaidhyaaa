@@ -103,10 +103,10 @@ describe('Administrator portal events', () => {
     expect(repository.insertAdmin).not.toHaveBeenCalled();
   });
 
-  it('records only explicit authenticated sign-out with a server-owned summary', async () => {
+  it('acknowledges a legacy sign-out event without recording it', async () => {
     const { service, repository } = setup();
-    await service.recordClientEvent(auth, clinicId, { event: 'portal_signed_out' });
-    expect(repository.insertAdmin).toHaveBeenCalledWith({ clinicId, actorUserId: userId, source: 'automatic', action: 'portal_signed_out', summary: 'Signed out of the clinic administrator portal.' });
+    await expect(service.recordClientEvent(auth, clinicId, { event: 'portal_signed_out' })).resolves.toEqual({ ignored: true });
+    expect(repository.insertAdmin).not.toHaveBeenCalled();
   });
 
   it('rejects forged logins, changes, manual facts and invalid event payloads', async () => {

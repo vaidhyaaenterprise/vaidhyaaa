@@ -4,6 +4,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
 
+import { AuthService } from '../src/modules/auth/auth.service';
 import { prepareTestDatabase } from './db-setup';
 import { devAuthHeaders, SEED } from './test-constants';
 import { createTestApp } from './test-app';
@@ -41,7 +42,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
         role: 'platform_admin',
       }),
       payload: {
-        name: 'C02 Test Clinic',
+        name: 'C02 Test Centre',
         primary_phone: '+919999999901',
         city: 'Chennai',
         admin: {
@@ -60,7 +61,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     };
     createdClinicId = data.clinic.id;
     createdAdminUserId = data.admin_user.id;
-    expect(data.clinic.name).toBe('C02 Test Clinic');
+    expect(data.clinic.name).toBe('C02 Test Centre');
   });
 
   it('2. newly created clinic has agent_enabled=false', async () => {
@@ -330,7 +331,7 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     expect(response.statusCode).toBe(403);
   });
 
-  it('10. platform admin can globally disable a user', async () => {
+  it('10. platform admin can globally disable a user without returning credential fields', async () => {
     const response = await app.inject({
       method: 'POST',
       url: `/internal/platform/users/${doctorLoginUserId}/disable`,
@@ -343,7 +344,10 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
 
     expect(response.statusCode).toBe(201);
     const body = apiSuccessBodySchema.parse(response.json());
-    expect((body.data as { user: { active: boolean } }).user.active).toBe(false);
+    const { user } = body.data as { user: { active: boolean } };
+    expect(user.active).toBe(false);
+    expect(user).not.toHaveProperty('passwordHash');
+    expect(user).not.toHaveProperty('passwordSalt');
   });
 
   it('11. normal clinic admin cannot call /internal/platform/*', async () => {
@@ -360,5 +364,32 @@ describe('C02 auth, RBAC, and platform onboarding', () => {
     expect(response.statusCode).toBe(403);
     const body = apiErrorBodySchema.parse(response.json());
     expect(body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('12. suspended clinics are unavailable to clinic portal sessions until reactivated', async () => {
+    const auth = app.get(AuthService);
+    const scope = { clinicId: createdClinicId, clinicRole: 'clinic_admin' as const };
+    const token = await auth.createAccessToken(createdAdminUserId, scope);
+    const platformHeaders = devAuthHeaders({
+      userId: SEED.PLATFORM_ADMIN_ID,
+      role: 'platform_admin',
+    });
+
+    await expect(auth.authenticateBearerToken(token)).resolves.toMatchObject(scope);
+    const suspended = await app.inject({
+      method: 'POST',
+      url: `/internal/platform/clinics/${createdClinicId}/suspend`,
+      headers: platformHeaders,
+    });
+    expect(suspended.statusCode).toBe(201);
+    await expect(auth.authenticateBearerToken(token)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    const activated = await app.inject({
+      method: 'POST',
+      url: `/internal/platform/clinics/${createdClinicId}/activate`,
+      headers: platformHeaders,
+    });
+    expect(activated.statusCode).toBe(201);
+    await expect(auth.authenticateBearerToken(token)).resolves.toMatchObject(scope);
   });
 });

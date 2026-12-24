@@ -62,14 +62,20 @@ const doctors = [
 
 function response(
   total = 5,
-  filters: AdminAnalyticsResponse['filters'] = {
-    doctor_id: null,
-    from: '2026-11-01',
-    to: '2026-11-30',
-    defaulted_to_current_month: true,
-  },
+  filters: Partial<AdminAnalyticsResponse['filters']> = {},
 ): AdminAnalyticsResponse {
-  return { analytics: analytics(total), doctors, filters };
+  return {
+    analytics: analytics(total),
+    doctors,
+    filters: {
+      doctor_id: null,
+      from: '2026-11-01',
+      to: '2026-11-30',
+      timezone: 'Asia/Kolkata',
+      defaulted_to_current_month: true,
+      ...filters,
+    },
+  };
 }
 
 beforeEach(() => {
@@ -84,7 +90,10 @@ beforeEach(() => {
   vi.mocked(fetchAdminAnalytics).mockResolvedValue(response());
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe('AdminAnalyticsPageContent', () => {
   it('loads all doctors for the current month and retains inactive doctor filters', async () => {
@@ -154,6 +163,62 @@ describe('AdminAnalyticsPageContent', () => {
     );
   });
 
+  it('applies the clinic-local date presets and keeps the selected doctor', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T20:00:00Z'));
+    vi.mocked(fetchAdminAnalytics).mockImplementation(async (_clinicId, query = {}) =>
+      response(5, {
+        doctor_id: query.doctor_id ?? null,
+        from: query.from ?? '2026-12-01',
+        to: query.to ?? '2026-12-31',
+        defaulted_to_current_month: !query.from,
+      }),
+    );
+    render(<AdminAnalyticsPageContent />);
+    await screen.findByText('Confirmed This Month');
+
+    const presets = within(screen.getByRole('group', { name: 'Date range presets' }));
+    const doctor = screen.getByLabelText('Doctor');
+    const week = presets.getByRole('button', { name: '7 days' });
+    const month = presets.getByRole('button', { name: '1 month' });
+    const year = presets.getByRole('button', { name: '1 year' });
+    expect(month).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(doctor, { target: { value: 'doctor-2' } });
+
+    fireEvent.click(week);
+    expect(week).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('From')).toHaveValue('2026-12-15');
+    expect(screen.getByLabelText('To')).toHaveValue('2026-12-21');
+    await screen.findByText('Showing Dr. Bala · 2026-12-15 to 2026-12-21');
+    expect(fetchAdminAnalytics).toHaveBeenLastCalledWith(
+      'clinic-1',
+      { doctor_id: 'doctor-2', from: '2026-12-15', to: '2026-12-21' },
+      expect.any(AbortSignal),
+    );
+
+    fireEvent.click(year);
+    expect(year).toHaveAttribute('aria-pressed', 'true');
+    expect(week).toHaveAttribute('aria-pressed', 'false');
+    await screen.findByText('Showing Dr. Bala · 2026-01-01 to 2026-12-31');
+    expect(fetchAdminAnalytics).toHaveBeenLastCalledWith(
+      'clinic-1',
+      { doctor_id: 'doctor-2', from: '2026-01-01', to: '2026-12-31' },
+      expect.any(AbortSignal),
+    );
+
+    fireEvent.click(month);
+    expect(month).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('From')).toHaveValue('');
+    expect(screen.getByLabelText('To')).toHaveValue('');
+    await screen.findByText('Showing Dr. Bala · Current month');
+    expect(fetchAdminAnalytics).toHaveBeenLastCalledWith(
+      'clinic-1',
+      { doctor_id: 'doctor-2' },
+      expect.any(AbortSignal),
+    );
+    expect(doctor).toHaveValue('doctor-2');
+  });
+
   it('applies a doctor and future custom range with range-accurate labels', async () => {
     vi.mocked(fetchAdminAnalytics).mockImplementation(
       async (_clinicId: string, query: AdminAnalyticsQuery = {}) =>
@@ -186,6 +251,11 @@ describe('AdminAnalyticsPageContent', () => {
     const visitedLabel = screen.getByText('Visited in Range');
     expect(within(visitedLabel.parentElement!).getByText('4')).toBeInTheDocument();
     expect(screen.getByText('Showing Dr. Asha · 2027-01-01 to 2027-01-31')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('group', { name: 'Date range presets' })).queryByRole('button', {
+        pressed: true,
+      }),
+    ).toBeNull();
     expect(
       screen.getByText(
         'Visited versus not visited among confirmed appointments in the selected range.',
@@ -250,7 +320,7 @@ describe('AdminAnalyticsPageContent', () => {
     expect(screen.getByLabelText('Doctor')).toHaveValue('all');
   });
 
-  it('aborts and ignores an older filter request', async () => {
+  it('shows a loading state and keeps the grouping while replacing a pending request', async () => {
     let resolveSlow!: (value: AdminAnalyticsResponse) => void;
     vi.mocked(fetchAdminAnalytics)
       .mockResolvedValueOnce(response())
@@ -269,17 +339,29 @@ describe('AdminAnalyticsPageContent', () => {
       );
     render(<AdminAnalyticsPageContent />);
     await screen.findByText('Confirmed This Month');
+    const results = screen.getByRole('region', { name: 'Analytics results' });
+    const confirmedCard = screen.getByTestId('confirmed-trend-card');
+    const weekly = within(confirmedCard).getByRole('button', { name: 'Weekly' });
+    fireEvent.click(weekly);
 
     fireEvent.change(screen.getByLabelText('Doctor'), { target: { value: 'doctor-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
     await waitFor(() => expect(fetchAdminAnalytics).toHaveBeenCalledTimes(2));
     const slowSignal = vi.mocked(fetchAdminAnalytics).mock.calls[1]![2]!;
+    expect(screen.getByRole('status')).toHaveTextContent('Loading analytics');
+    expect(results).toHaveAttribute('aria-busy', 'true');
+    expect(results).toHaveAttribute('inert');
 
     fireEvent.change(screen.getByLabelText('Doctor'), { target: { value: 'doctor-2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await waitFor(() => expect(fetchAdminAnalytics).toHaveBeenCalledTimes(3));
+    await screen.findByText('Showing Dr. Bala · Current month');
+    expect(fetchAdminAnalytics).toHaveBeenCalledTimes(3);
     expect(slowSignal.aborted).toBe(true);
-    const totalLabel = await screen.findByText('Confirmed This Month');
+    expect(results).toHaveAttribute('aria-busy', 'false');
+    expect(results).not.toHaveAttribute('inert');
+    expect(screen.queryByText('Loading analytics')).not.toBeInTheDocument();
+    expect(weekly).toHaveAttribute('aria-pressed', 'true');
+    const totalLabel = screen.getByText('Confirmed This Month');
     expect(within(totalLabel.parentElement!).getByText('7')).toBeInTheDocument();
 
     await act(async () => resolveSlow(response(99)));

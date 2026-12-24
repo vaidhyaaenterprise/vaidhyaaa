@@ -14,6 +14,7 @@ import { apiSuccessBodySchema } from '@vaidya/shared';
 import { SlotGenerationService } from '../src/modules/slots/slot-generation.service';
 import { SlotService } from '../src/modules/slots/slot.service';
 import { slotHour } from '../src/modules/booking/booking-field-extractor';
+import { ConversationService } from '../src/modules/conversation/conversation.service';
 
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp } from './test-app';
@@ -77,6 +78,14 @@ async function createConversation(app: NestFastifyApplication, phone: string) {
   expect(response.statusCode).toBe(201);
   const body = apiSuccessBodySchema.parse(response.json());
   return (body.data as { session: { id: string } }).session.id;
+}
+
+async function createVerifiedVoiceConversation(app: NestFastifyApplication, phone: string) {
+  const session = await app.get(ConversationService).createSession(
+    { clinic_id: SEED.CLINIC_ID, channel: 'voice_call', patient_phone: phone },
+    phone,
+  );
+  return session.id;
 }
 
 async function sendMessage(
@@ -311,7 +320,7 @@ describe('A17 receptionist scope and out-of-scope policy', () => {
     const phone = '+919222227008';
     await bookAppointmentForPhone(app, phone, bookingDate);
 
-    const sessionId = await createConversation(app, phone);
+    const sessionId = await createVerifiedVoiceConversation(app, phone);
     await sendMessage(app, sessionId, 'Appointment cancel pannunga', 'a17_8a');
     const step = await sendMessage(app, sessionId, 'vendam', 'a17_8b');
     expect(step.assistant_message.reply_template_key).toBe('cancel.not_cancelled');
@@ -326,7 +335,7 @@ describe('A17 receptionist scope and out-of-scope policy', () => {
     const phone = '+919222222509';
     await bookAppointmentForPhone(app, phone, bookingDate);
 
-    const sessionId = await createConversation(app, phone);
+    const sessionId = await createVerifiedVoiceConversation(app, phone);
     const step1 = await sendMessage(
       app,
       sessionId,

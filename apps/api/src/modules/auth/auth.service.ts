@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
@@ -16,7 +16,14 @@ import {
 } from '@vaidya/shared';
 
 import { hashPassword, verifyPassword } from '../../common/crypto/password';
-import { generateOtp, hashOtp, verifyOtp } from '../../common/crypto/otp';
+import {
+  generateOtp,
+  hashAccountOtp,
+  hashOtp,
+  matchesOtpHash,
+  verifyOtp,
+  type AccountOtpState,
+} from '../../common/crypto/otp';
 import { DEV_AUTH_HEADERS } from '../../common/constants/auth.constants';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../../modules/database/database.module';
@@ -37,6 +44,8 @@ const DEV_STUB_OTP = '000000';
 const OTP_TTL_MS = 10 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const RESEND_COOLDOWN_MS = 60 * 1000;
+const MAX_UNKNOWN_RESET_COOLDOWNS = 1024;
+const PORTAL_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 
 export type MeResponse = {
   user: {
@@ -53,6 +62,7 @@ export type MeResponse = {
     doctor_id: string | null;
     active: boolean;
   }>;
+  session_expires_in_ms?: number;
 };
 
 type DevAuthHint = {
@@ -65,15 +75,15 @@ type DevAuthHint = {
 type LoginScope = { clinicId: string; clinicRole: ClinicRole };
 type AccessTokenPayload = {
   sub: string;
-  exp: number;
+  sessionVersion?: number;
   clinicId?: string;
   clinicRole?: ClinicRole;
-};
+} & ({ idle: true } | { idle?: false; exp: number });
 
 @Injectable()
 export class AuthService {
   private readonly repos: Repositories;
-  private readonly passwordResetCooldowns = new Map<string, number>();
+  private readonly unknownResetCooldowns = new Map<string, number>();
   private readonly activityLogger = new Logger('AuthActivity');
   private readonly emailLogger = new Logger('AuthEmail');
 
@@ -127,20 +137,36 @@ export class AuthService {
     };
   }
 
-  async resolveAuthContext(hint: DevAuthHint): Promise<AuthContext> {
+  async resolveAuthContext(
+    hint: DevAuthHint,
+    session?: { tokenHash: string; version: number; idle: boolean },
+  ): Promise<AuthContext> {
     if (!hint.userId) {
       throw new AppError('UNAUTHORIZED', 'User identity is required.');
     }
 
-    const [user] = await this.repos.auth.findUserById(hint.userId);
-    if (!user || !user.active) {
+    const [portalSession] = session?.idle
+      ? await this.repos.auth.findActivePortalSessionUser(hint.userId, session.tokenHash)
+      : [];
+    if (session?.idle && !portalSession) {
+      throw new AppError('UNAUTHORIZED', 'Portal session expired. Please sign in again.');
+    }
+
+    const user =
+      portalSession?.user ??
+      (await this.repos.auth.findUserById(hint.userId, session?.tokenHash))[0];
+    if (!user || !user.active || (session && (user.sessionVersion ?? 0) !== session.version)) {
       throw new AppError('UNAUTHORIZED', 'User account is inactive or not found.');
     }
 
+    const identity = {
+      userId: user.id,
+      ...(portalSession ? { sessionExpiresInMs: portalSession.expiresInMs } : {}),
+    };
     const platformRole = user.platformRole as PlatformRole | null;
     if (platformRole === 'platform_admin' || platformRole === 'support') {
       return {
-        userId: user.id,
+        ...identity,
         platformRole,
         ...(hint.clinicId ? { clinicId: hint.clinicId } : {}),
       };
@@ -177,7 +203,7 @@ export class AuthService {
     }
 
     return {
-      userId: user.id,
+      ...identity,
       clinicId: membership.clinicId,
       clinicRole,
       doctorId,
@@ -192,10 +218,60 @@ export class AuthService {
 
   async authenticateBearerToken(token: string): Promise<AuthContext> {
     const payload = this.readAccessToken(token);
-    return this.resolveAuthContext({
-      userId: payload.sub,
-      ...(payload.clinicId ? { clinicId: payload.clinicId } : {}),
-      ...(payload.clinicRole ? { clinicRole: payload.clinicRole } : {}),
+    return this.resolveAuthContext(
+      {
+        userId: payload.sub,
+        ...(payload.clinicId ? { clinicId: payload.clinicId } : {}),
+        ...(payload.clinicRole ? { clinicRole: payload.clinicRole } : {}),
+      },
+      {
+        tokenHash: createHash('sha256').update(token).digest('hex'),
+        version: payload.sessionVersion ?? 0,
+        idle: payload.idle === true,
+      },
+    );
+  }
+
+  async recordPortalSessionActivity(auth: AuthContext, token: string, idleForMs: number) {
+    if (auth.sessionExpiresInMs === undefined) {
+      throw new AppError('UNAUTHORIZED', 'An active portal session is required.');
+    }
+    const expiresInMs = await this.repos.auth.extendPortalSession(
+      auth.userId,
+      createHash('sha256').update(token).digest('hex'),
+      PORTAL_IDLE_TIMEOUT_MS - idleForMs,
+    );
+    if (expiresInMs === undefined) {
+      throw new AppError('UNAUTHORIZED', 'Portal session expired. Please sign in again.');
+    }
+    return { session_expires_in_ms: expiresInMs };
+  }
+
+  async revokeAccessToken(token: string, requestId: string): Promise<void> {
+    const payload = this.readAccessToken(token);
+    const auth = await this.authenticateBearerToken(token);
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    await this.dbService.withTransaction(async (tx) => {
+      const revoked =
+        payload.idle === true
+          ? await this.repos.auth.deletePortalSession(tokenHash, tx)
+          : await this.repos.auth.revokeSession(tokenHash, new Date(payload.exp * 1000), tx);
+      if (!revoked || !auth.clinicId) return;
+
+      const attribution = { clinicId: auth.clinicId, actorUserId: auth.userId, requestId };
+      if (auth.clinicRole === 'doctor' && auth.doctorId) {
+        await this.repos.portalActivity.insertAuthEvent(
+          { ...attribution, actorRole: 'doctor', doctorId: auth.doctorId },
+          tx,
+          'portal_signed_out',
+        );
+      } else if (auth.clinicRole === 'clinic_admin') {
+        await this.repos.portalActivity.insertAuthEvent(
+          { ...attribution, actorRole: 'clinic_admin' },
+          tx,
+          'portal_signed_out',
+        );
+      }
     });
   }
 
@@ -205,8 +281,13 @@ export class AuthService {
       throw new AppError('NOT_FOUND', 'User not found.');
     }
 
+    const sessionExpiry =
+      auth.sessionExpiresInMs === undefined
+        ? {}
+        : { session_expires_in_ms: auth.sessionExpiresInMs };
     if (auth.platformRole === 'platform_admin' || auth.platformRole === 'support') {
       return {
+        ...sessionExpiry,
         user: {
           id: user.id,
           name: user.name,
@@ -221,6 +302,7 @@ export class AuthService {
 
     const memberships = await this.repos.auth.listActiveClinicMemberships(user.id);
     return {
+      ...sessionExpiry,
       user: {
         id: user.id,
         name: user.name,
@@ -246,28 +328,35 @@ export class AuthService {
       throw new AppError('UNAUTHORIZED', 'Login is allowed only for invited users.');
     }
 
-    const isKnownUser =
-      user.platformRole === 'platform_admin' ||
-      user.platformRole === 'support' ||
-      (await this.repos.auth.listActiveClinicMemberships(user.id)).length > 0;
-
-    if (!isKnownUser) {
+    const platformAccount =
+      user.platformRole === 'platform_admin' || user.platformRole === 'support';
+    const memberships = platformAccount
+      ? []
+      : await this.repos.auth.listActiveClinicMemberships(user.id);
+    if (!platformAccount && memberships.length === 0) {
       throw new AppError('UNAUTHORIZED', 'Login is allowed only for invited users.');
     }
 
-    const localStub =
-      this.env.EVOLUTION_ENABLED === false &&
-      this.env.APP_ENV === 'local' &&
-      this.env.NODE_ENV === 'test' &&
-      !this.env.EVOLUTION_API_URL &&
-      !this.env.EVOLUTION_API_KEY &&
-      !this.env.EVOLUTION_INSTANCE;
+    const localStub = this.useLocalLoginOtp();
     if (!localStub && !this.env.EVOLUTION_ENABLED) {
       throw new AppError('PROVIDER_FAILURE', 'WhatsApp messaging is not enabled.', {
         channel: 'whatsapp',
         provider: 'evolution',
         reason: 'provider_disabled',
       });
+    }
+    const phoneInvitation =
+      Boolean(user.phone) &&
+      !user.phoneInviteRedeemedAt &&
+      !user.email &&
+      !user.passwordHash &&
+      !user.passwordSalt &&
+      memberships.some((membership) => Boolean(membership.invitedByUserId));
+    if (!localStub && (!user.phone || (!user.phoneVerifiedAt && !phoneInvitation))) {
+      throw new AppError(
+        'FORBIDDEN',
+        'Verify your WhatsApp number in Settings before using it to sign in.',
+      );
     }
     const phone = localStub
       ? null
@@ -278,7 +367,7 @@ export class AuthService {
     const { challenge, retryAfterMs } = await this.repos.auth.issueBoundOtpChallenge({
       identifier: user.id,
       purpose,
-      otpHash: this.hashOtp(otp),
+      otpHash: hashAccountOtp(otp, this.env.JWT_SECRET, user, localStub ? 'local-login' : 'login'),
       expiresAt,
     });
 
@@ -313,14 +402,10 @@ export class AuthService {
   async verifyOtp(
     input: VerifyOtpInput,
     activityRequestId?: string,
-  ): Promise<{ access_token: string; user: MeResponse['user']; clinics: MeResponse['clinics'] }> {
+  ): Promise<MeResponse & { access_token: string }> {
     const [challenge] = await this.repos.auth.findActiveOtpChallenge(input.challenge_id);
 
     if (!challenge || challenge.purpose !== `login:${challenge.identifier}`) {
-      throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
-    }
-    if (!this.verifyOtpHash(input.otp, challenge.otpHash)) {
-      await this.repos.auth.rejectOtpChallengeAttempt(challenge.id, challenge.purpose);
       throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
     }
     const [user] = await this.repos.auth.findUserById(challenge.identifier);
@@ -328,12 +413,26 @@ export class AuthService {
       throw new AppError('UNAUTHORIZED', 'User account is inactive or not found.');
     }
 
-    const consumed = await this.repos.auth.consumeOtpChallenge(
-      challenge.id,
-      challenge.purpose,
-      challenge.otpHash,
+    const localStub = this.useLocalLoginOtp();
+    const otpHash = hashAccountOtp(
+      input.otp,
+      this.env.JWT_SECRET,
+      user,
+      localStub ? 'local-login' : 'login',
     );
-    if (consumed.length !== 1) throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
+    if (!matchesOtpHash(otpHash, challenge.otpHash)) {
+      await this.repos.auth.rejectOtpChallengeAttempt(challenge.id, challenge.purpose);
+      throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
+    }
+    const consumed = await this.repos.auth.consumeLoginChallenge({
+      challengeId: challenge.id,
+      userId: user.id,
+      otpHash,
+      sessionVersion: user.sessionVersion ?? 0,
+      otpFactorVersion: user.otpFactorVersion ?? 0,
+      localStub,
+    });
+    if (!consumed) throw new AppError('UNAUTHORIZED', 'Invalid or expired OTP.');
 
     const auth = await this.resolveAuthContext({
       userId: user.id,
@@ -341,13 +440,28 @@ export class AuthService {
     });
 
     const me = await this.getMe(auth);
-    const accessToken = this.createAccessToken(user.id);
+    const scope =
+      auth.clinicId && auth.clinicRole
+        ? { clinicId: auth.clinicId, clinicRole: auth.clinicRole }
+        : undefined;
+    const accessToken = await this.createAccessToken(user.id, scope, consumed.session_version);
     await this.recordSuccessfulSignIn(auth, activityRequestId);
     return {
       access_token: accessToken,
-      user: me.user,
-      clinics: me.clinics,
+      ...me,
+      session_expires_in_ms: PORTAL_IDLE_TIMEOUT_MS,
     };
+  }
+
+  private useLocalLoginOtp(): boolean {
+    return (
+      this.env.EVOLUTION_ENABLED === false &&
+      this.env.APP_ENV === 'local' &&
+      this.env.NODE_ENV === 'test' &&
+      !this.env.EVOLUTION_API_URL &&
+      !this.env.EVOLUTION_API_KEY &&
+      !this.env.EVOLUTION_INSTANCE
+    );
   }
 
   async loginWithUsernamePassword(
@@ -369,6 +483,10 @@ export class AuthService {
       throw new AppError('UNAUTHORIZED', invalidCredentialsMessage);
     }
 
+    if (!(await this.repos.auth.takePasswordAttempt(user.id))) {
+      throw new AppError('RATE_LIMITED', 'Too many sign-in attempts. Please try again later.');
+    }
+
     if (!verifyPassword(password, user.passwordSalt, user.passwordHash)) {
       throw new AppError('UNAUTHORIZED', invalidCredentialsMessage);
     }
@@ -384,9 +502,7 @@ export class AuthService {
 
     if (platformRole !== 'platform_admin' && platformRole !== 'support') {
       // Login already loaded the user. Resolve and return memberships once
-      // instead of reloading the same user and memberships through
-      // resolveAuthContext() followed by getMe(). This cuts the normal login
-      // path from six sequential database round trips to three.
+      // instead of reloading them through resolveAuthContext() and getMe().
       const memberships = (await this.repos.auth.listActiveClinicMemberships(user.id)).filter(
         (row) => !requestedRole || row.role === requestedRole,
       );
@@ -421,11 +537,13 @@ export class AuthService {
     }
 
     await this.repos.auth.touchUserLastLogin(user.id);
-    const accessToken = this.createAccessToken(user.id, loginScope);
+    await this.repos.auth.clearPasswordAttempts(user.id);
+    const accessToken = await this.createAccessToken(user.id, loginScope, user.sessionVersion);
     if (activityAuth) await this.recordSuccessfulSignIn(activityAuth, activityRequestId);
 
     return {
       access_token: accessToken,
+      session_expires_in_ms: PORTAL_IDLE_TIMEOUT_MS,
       user: {
         id: user.id,
         name: user.name,
@@ -487,7 +605,12 @@ export class AuthService {
   async verifyPasswordResetCode(input: VerifyPasswordResetCodeInput): Promise<{ ok: true }> {
     const email = this.normalizeEmail(input.email);
     const [latest] = await this.repos.otp.findLatestForEmail(email, 'PASSWORD_RESET');
-    await this.verifyOtpToken(latest, input.otp, { consumeOnSuccess: false });
+    const [user] = await this.repos.auth.findUserForPasswordReset(email);
+    if (!user?.active) throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
+    await this.verifyOtpToken(latest, input.otp, {
+      consumeOnSuccess: false,
+      accountCodeHash: hashAccountOtp(input.otp, this.env.JWT_SECRET, user, 'password-reset'),
+    });
     return { ok: true };
   }
 
@@ -497,16 +620,32 @@ export class AuthService {
     if (!latest) {
       throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
     }
-    await this.verifyOtpToken(latest, input.otp, { consumeOnSuccess: false });
-
-    const [user] = await this.repos.auth.findUserByEmail(email);
+    const [user] = await this.repos.auth.findUserForPasswordReset(email);
     if (!user || !user.active) {
-      throw new AppError('VALIDATION_ERROR', 'Account not found for this email.');
+      throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
     }
+    const otpHash = hashAccountOtp(input.otp, this.env.JWT_SECRET, user, 'password-reset');
+    await this.verifyOtpToken(latest, input.otp, {
+      consumeOnSuccess: false,
+      accountCodeHash: otpHash,
+    });
 
     const { hash, salt } = hashPassword(input.new_password);
-    await this.repos.users.updatePasswordHash(user.id, { hash, salt });
-    await this.repos.otp.markUsed(latest.id);
+    await this.dbService.withTransaction(async (tx) => {
+      const repositories = createRepositories(tx);
+      const [account] = await repositories.auth.lockOtpAccount(
+        user.id,
+        email,
+        user.sessionVersion ?? 0,
+        user.otpFactorVersion ?? 0,
+      );
+      if (!account) throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
+      const [claimed] = await repositories.otp.consumePasswordReset(latest.id, otpHash);
+      if (!claimed) throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
+      const [updated] = await repositories.users.updatePasswordHash(user.id, { hash, salt });
+      if (!updated) throw new AppError('VALIDATION_ERROR', 'Account not found for this email.');
+      await repositories.auth.clearPasswordAttempts(user.id);
+    });
     return { ok: true };
   }
 
@@ -514,11 +653,24 @@ export class AuthService {
     return email.trim().toLowerCase();
   }
 
-  private async assertResendCooldown(email: string, purpose: OtpPurpose): Promise<void> {
-    const [latest] = await this.repos.otp.findLatestForEmail(email, purpose);
-    if (latest && !latest.usedAt && Date.now() - latest.lastSentAt.getTime() < RESEND_COOLDOWN_MS) {
+  private async reserveOtp(email: string, purpose: OtpPurpose, account?: AccountOtpState) {
+    const otp = generateOtp(6);
+    const { token, retryAfterMs } = await this.repos.otp.issueWithCooldown({
+      email,
+      otpHash: account
+        ? hashAccountOtp(otp, this.env.JWT_SECRET, account, 'password-reset')
+        : hashOtp(otp, this.env.JWT_SECRET),
+      purpose,
+      ttlMs: OTP_TTL_MS,
+      cooldownMs: RESEND_COOLDOWN_MS,
+    });
+    if (retryAfterMs > 0) {
       throw new AppError('RATE_LIMITED', 'Please wait a moment before requesting another code.');
     }
+    if (!token) {
+      throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
+    }
+    return { otp, tokenId: token.id };
   }
 
   private async issueOtp(
@@ -526,62 +678,25 @@ export class AuthService {
     purpose: OtpPurpose,
     send: (otp: string) => Promise<{ messageId: string }>,
   ): Promise<void> {
-    await this.assertResendCooldown(email, purpose);
-
-    const otp = generateOtp(6);
-    await this.repos.otp.invalidateAllForEmail(email, purpose);
-    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-    const [token] = await this.repos.otp.insert({
-      email,
-      otpHash: hashOtp(otp, this.env.JWT_SECRET),
-      purpose,
-      expiresAt,
-    });
-    if (!token) {
-      throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
-    }
-
+    const { otp, tokenId } = await this.reserveOtp(email, purpose);
     try {
       await send(otp);
     } catch (error) {
-      await this.invalidateRejectedEmailOtp(token.id, error);
+      if (isDefiniteOtpDeliveryFailure(error)) await this.invalidateRejectedEmailOtp(tokenId);
       throw error;
     }
   }
 
   private async issuePasswordResetCode(email: string): Promise<void> {
-    const now = Date.now();
-    const lastSent = this.passwordResetCooldowns.get(email) ?? 0;
-
-    const [latestToken] = await this.repos.otp.findLatestForEmail(email, 'PASSWORD_RESET');
-    const lastTokenSent = latestToken && !latestToken.usedAt ? latestToken.lastSentAt.getTime() : 0;
-    const effectiveLastSent = Math.max(lastSent, lastTokenSent);
-
-    if (now - effectiveLastSent < RESEND_COOLDOWN_MS) {
-      throw new AppError('RATE_LIMITED', 'Please wait a moment before requesting another code.');
-    }
-    this.passwordResetCooldowns.set(email, now);
-
-    const [user] = await this.repos.auth.findUserByEmail(email);
+    const [user] = await this.repos.auth.findUserForPasswordReset(email);
     if (!user || !user.active) {
+      await this.throttleUnknownReset(email);
       return;
     }
 
-    const otp = generateOtp(6);
-    await this.repos.otp.invalidateAllForEmail(email, 'PASSWORD_RESET');
-    const expiresAt = new Date(now + OTP_TTL_MS);
-    const [token] = await this.repos.otp.insert({
-      email,
-      otpHash: hashOtp(otp, this.env.JWT_SECRET),
-      purpose: 'PASSWORD_RESET',
-      expiresAt,
-    });
-    if (!token) {
-      throw new AppError('INTERNAL_ERROR', 'Failed to create verification code.');
-    }
-
+    const { otp, tokenId } = await this.reserveOtp(email, 'PASSWORD_RESET', user);
     let phone: string | null = null;
-    if (this.env.EVOLUTION_ENABLED && user.phone) {
+    if (this.env.EVOLUTION_ENABLED && user.phone && user.phoneVerifiedAt) {
       try {
         phone = normalizeWhatsAppRecipient(user.phone, this.env.WHATSAPP_DEFAULT_COUNTRY_CODE);
       } catch {
@@ -599,27 +714,45 @@ export class AuthService {
       const error: unknown =
         failures[0]?.reason ??
         new AppError('PROVIDER_FAILURE', 'Verification delivery could not be confirmed.');
-      const invalidated =
-        failures.every((failure) => isDefiniteOtpDeliveryFailure(failure.reason)) &&
-        (await this.invalidateRejectedEmailOtp(token.id, error));
-      if (invalidated && this.passwordResetCooldowns.get(email) === now) {
-        this.passwordResetCooldowns.delete(email);
+      if (failures.every((failure) => isDefiniteOtpDeliveryFailure(failure.reason))) {
+        await this.invalidateRejectedEmailOtp(tokenId);
       }
       throw error;
     }
   }
 
-  private async invalidateRejectedEmailOtp(tokenId: string, error: unknown): Promise<boolean> {
-    if (!isDefiniteOtpDeliveryFailure(error)) return false;
+  private async throttleUnknownReset(email: string): Promise<void> {
+    const [latest] = await this.repos.otp.findLatestForEmail(email, 'PASSWORD_RESET');
+    const now = Date.now();
+    const lastRequest = Math.max(
+      this.unknownResetCooldowns.get(email) ?? 0,
+      latest?.lastSentAt.getTime() ?? 0,
+    );
+    if (now - lastRequest < RESEND_COOLDOWN_MS) {
+      throw new AppError('RATE_LIMITED', 'Please wait a moment before requesting another code.');
+    }
 
+    // Preserve the generic unknown-account response without storing an OTP for it.
+    this.unknownResetCooldowns.delete(email);
+    for (const [address, lastSent] of this.unknownResetCooldowns) {
+      if (
+        now - lastSent < RESEND_COOLDOWN_MS &&
+        this.unknownResetCooldowns.size < MAX_UNKNOWN_RESET_COOLDOWNS
+      ) {
+        break;
+      }
+      this.unknownResetCooldowns.delete(address);
+    }
+    this.unknownResetCooldowns.set(email, now);
+  }
+
+  private async invalidateRejectedEmailOtp(tokenId: string): Promise<void> {
     try {
       // Scope cleanup to this attempt. A concurrent request may have issued a
       // newer token while the email provider was responding.
-      await this.repos.otp.markUsed(tokenId);
-      return true;
+      await this.repos.otp.markDeliveryRejected(tokenId);
     } catch {
       this.emailLogger.warn('A rejected email verification code could not be invalidated.');
-      return false;
     }
   }
 
@@ -628,7 +761,7 @@ export class AuthService {
       | { id: string; otpHash: string; attempts: number; expiresAt: Date; usedAt: Date | null }
       | undefined,
     otp: string,
-    options: { consumeOnSuccess: boolean },
+    options: { consumeOnSuccess: boolean; accountCodeHash?: string },
   ): Promise<void> {
     if (!token || token.usedAt) {
       throw new AppError('VALIDATION_ERROR', 'Invalid verification code.');
@@ -648,7 +781,10 @@ export class AuthService {
       );
     }
 
-    if (!verifyOtp(otp, token.otpHash, this.env.JWT_SECRET)) {
+    const valid = options.accountCodeHash
+      ? matchesOtpHash(options.accountCodeHash, token.otpHash)
+      : verifyOtp(otp, token.otpHash, this.env.JWT_SECRET);
+    if (!valid) {
       const [updated] = await this.repos.otp.incrementAttempts(token.id);
       if (updated && updated.attempts >= MAX_OTP_ATTEMPTS) {
         await this.repos.otp.markUsed(token.id);
@@ -695,68 +831,68 @@ export class AuthService {
     }
   }
 
-  createAccessToken(userId: string, scope?: LoginScope): string {
+  async createAccessToken(userId: string, scope?: LoginScope, sessionVersion = 0): Promise<string> {
     const payload = Buffer.from(
       JSON.stringify({
         sub: userId,
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 12,
+        idle: true,
+        jti: randomUUID(),
+        sessionVersion,
         ...scope,
       }),
     ).toString('base64url');
-    const signature = createHash('sha256')
-      .update(`${payload}.${this.env.JWT_SECRET}`)
+    const signature = createHmac('sha256', this.env.JWT_SECRET)
+      .update(`portal-session:${payload}`)
       .digest('base64url');
-    return `${payload}.${signature}`;
-  }
-
-  verifyAccessToken(token: string): string {
-    return this.readAccessToken(token).sub;
+    const token = `${payload}.${signature}`;
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    await this.repos.auth.createPortalSession(userId, tokenHash, PORTAL_IDLE_TIMEOUT_MS);
+    return token;
   }
 
   private readAccessToken(token: string): AccessTokenPayload {
-    const [payloadPart, signaturePart] = token.split('.');
-    if (!payloadPart || !signaturePart) {
+    const [payloadPart, signaturePart, extra] = token.split('.');
+    if (!payloadPart || !signaturePart || extra !== undefined) {
       throw new AppError('UNAUTHORIZED', 'Invalid access token.');
     }
 
-    const expectedSignature = createHash('sha256')
-      .update(`${payloadPart}.${this.env.JWT_SECRET}`)
+    const expectedSignature = createHmac('sha256', this.env.JWT_SECRET)
+      .update(`portal-session:${payloadPart}`)
       .digest('base64url');
 
     const actual = Buffer.from(signaturePart);
     const expected = Buffer.from(expectedSignature);
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-      throw new AppError('UNAUTHORIZED', 'Invalid access token.');
-    }
-
-    const payload = JSON.parse(Buffer.from(payloadPart, 'base64url').toString()) as {
-      sub?: string;
-      exp?: number;
-    };
-
-    if (!payload.sub || !payload.exp || payload.exp < Math.floor(Date.now() / 1000)) {
-      throw new AppError('UNAUTHORIZED', 'Access token expired.');
-    }
-
-    const scopedPayload = payload as AccessTokenPayload;
+    // Existing sessions expire naturally during rollout and retain revocation checks.
+    const legacy = Buffer.from(
+      createHash('sha256').update(`${payloadPart}.${this.env.JWT_SECRET}`).digest('base64url'),
+    );
     if (
-      scopedPayload.clinicRole !== undefined &&
-      (typeof scopedPayload.clinicId !== 'string' ||
-        !['clinic_admin', 'doctor'].includes(scopedPayload.clinicRole))
+      actual.length !== expected.length ||
+      (!timingSafeEqual(actual, expected) && !timingSafeEqual(actual, legacy))
     ) {
       throw new AppError('UNAUTHORIZED', 'Invalid access token.');
     }
 
-    return scopedPayload;
-  }
+    const payload = JSON.parse(
+      Buffer.from(payloadPart, 'base64url').toString(),
+    ) as AccessTokenPayload;
 
-  private hashOtp(otp: string): string {
-    return createHash('sha256').update(`${otp}.${this.env.JWT_SECRET}`).digest('hex');
-  }
+    if (
+      !payload.sub ||
+      (payload.idle !== true &&
+        (!Number.isFinite(payload.exp) || payload.exp < Math.floor(Date.now() / 1000)))
+    ) {
+      throw new AppError('UNAUTHORIZED', 'Access token expired.');
+    }
 
-  private verifyOtpHash(otp: string, hash: string): boolean {
-    const actual = Buffer.from(this.hashOtp(otp));
-    const expected = Buffer.from(hash);
-    return actual.length === expected.length && timingSafeEqual(actual, expected);
+    if (
+      payload.clinicRole !== undefined &&
+      (typeof payload.clinicId !== 'string' ||
+        !['clinic_admin', 'doctor'].includes(payload.clinicRole))
+    ) {
+      throw new AppError('UNAUTHORIZED', 'Invalid access token.');
+    }
+
+    return payload;
   }
 }

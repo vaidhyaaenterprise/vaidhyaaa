@@ -1,5 +1,6 @@
 'use client';
 
+import { CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH, clinicNameSchema } from '@vaidya/shared';
 import { useEffect, useMemo, useState } from 'react';
 
 import { DigitsInput } from '@/components/ui/DigitsInput';
@@ -53,6 +54,10 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [adminPhoneConflict, setAdminPhoneConflict] = useState<{
+    phone: string;
+    message: string;
+  } | null>(null);
   const [result, setResult] = useState<RegisterClinicAdminResult | null>(null);
 
   const [codeState, setCodeState] = useState<EmailCodeState>('idle');
@@ -76,13 +81,23 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
   };
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.admin_email.trim());
+  const clinicName = form.clinic_name.trim();
+  const clinicNameResult = clinicNameSchema.safeParse(clinicName);
+  const clinicNameError =
+    clinicName && !clinicNameResult.success ? clinicNameResult.error.issues[0]?.message : undefined;
   const clinicPhoneValid = /^[0-9]{10}$/.test(form.clinic_phone);
   const adminPhoneValid = /^[0-9]{10}$/.test(form.admin_phone);
+  const adminPhoneError =
+    adminPhoneConflict?.phone === form.admin_phone ? adminPhoneConflict.message : null;
+  const adminPhoneInvalid =
+    Boolean(adminPhoneError) || (form.admin_phone.length > 0 && !adminPhoneValid);
+  const addressTooLong = form.address_line1.length > CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH;
 
   const canSubmit =
-    form.clinic_name.trim() &&
+    clinicNameResult.success &&
     clinicPhoneValid &&
     form.address_line1.trim() &&
+    !addressTooLong &&
     form.city.trim() &&
     form.state.trim() &&
     form.country.trim() &&
@@ -90,6 +105,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
     form.admin_name.trim() &&
     form.admin_email.trim() &&
     adminPhoneValid &&
+    !adminPhoneError &&
     form.password.length >= 6 &&
     form.confirm_password === form.password &&
     codeState === 'verified';
@@ -174,7 +190,15 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
       const registered = await registerClinicAdmin(form);
       setResult(registered);
     } catch (err) {
-      setError(errorMessage(err, 'Registration failed. Please try again.'));
+      if (
+        err instanceof ApiRequestError &&
+        err.apiError.code === 'CONFLICT' &&
+        err.apiError.details?.field === 'admin_phone'
+      ) {
+        setAdminPhoneConflict({ phone: form.admin_phone, message: err.apiError.message });
+      } else {
+        setError(errorMessage(err, 'Registration failed. Please try again.'));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -242,7 +266,7 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         <h1 className="mb-2 font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
           Register your clinic
         </h1>
-        <p className="text-xs text-slate-500">
+        <p className="text-pretty text-xs text-slate-500">
           Create the first admin login for your clinic. You will receive your clinic&apos;s
           unique number after registration.
         </p>
@@ -252,7 +276,20 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-clinic-name">
           Hospital / Clinic Name
         </label>
-        <input id="reg-clinic-name" value={form.clinic_name} onChange={update('clinic_name')} placeholder="e.g. Sri Murugan Clinic" className={inputClasses} />
+        <input
+          id="reg-clinic-name"
+          value={form.clinic_name}
+          onChange={update('clinic_name')}
+          placeholder="e.g. Sri Murugan Clinic"
+          className={inputClasses}
+          aria-invalid={Boolean(clinicNameError)}
+          aria-describedby={clinicNameError ? 'reg-clinic-name-error' : undefined}
+        />
+        {clinicNameError && (
+          <p id="reg-clinic-name-error" className="mt-1 text-xs text-red-700">
+            {clinicNameError}
+          </p>
+        )}
       </div>
       <div>
         <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-clinic-phone">
@@ -286,7 +323,19 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
         <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="reg-address">
           Hospital Address
         </label>
-        <input id="reg-address" value={form.address_line1} onChange={update('address_line1')} placeholder="Street address" className={inputClasses} />
+        <input
+          id="reg-address"
+          value={form.address_line1}
+          onChange={update('address_line1')}
+          placeholder="Street address"
+          maxLength={CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH}
+          aria-describedby="reg-address-help"
+          aria-invalid={addressTooLong}
+          className={inputClasses}
+        />
+        <p id="reg-address-help" className="mt-1 text-xs text-slate-500">
+          Up to {CLINIC_REGISTRATION_ADDRESS_MAX_LENGTH} characters.
+        </p>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -388,27 +437,25 @@ export function RegisterClinicForm({ onRegistered }: RegisterClinicFormProps) {
             <DigitsInput
               id="reg-admin-phone"
               value={form.admin_phone}
-              onValueChange={(value) =>
-                setForm((previous) => ({ ...previous, admin_phone: value }))
-              }
+              onValueChange={(value) => {
+                setForm((previous) => ({ ...previous, admin_phone: value }));
+                setAdminPhoneConflict(null);
+              }}
               minLength={10}
               maxLength={10}
               required
               autoComplete="tel"
               aria-describedby="reg-admin-phone-help"
-              aria-invalid={form.admin_phone.length > 0 && !adminPhoneValid}
+              aria-invalid={adminPhoneInvalid}
               placeholder="e.g. 9876543210"
               className={inputClasses}
             />
             <p
               id="reg-admin-phone-help"
-              className={`mt-1 text-xs ${
-                form.admin_phone.length > 0 && !adminPhoneValid
-                  ? 'font-semibold text-red-600'
-                  : 'text-slate-500'
-              }`}
+              role={adminPhoneError ? 'alert' : undefined}
+              className={`mt-1 text-xs ${adminPhoneInvalid ? 'font-semibold text-red-600' : 'text-slate-500'}`}
             >
-              Enter exactly 10 digits.
+              {adminPhoneError ?? 'Enter exactly 10 digits.'}
             </p>
           </div>
         </div>

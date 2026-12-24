@@ -34,6 +34,29 @@ function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+async function fillVerifiedRegistrationForm(phone = '9876543210') {
+  fill('Hospital / Clinic Name', 'Vaidhyaa Health Centre');
+  fill('Hospital Phone Number', phone);
+  fill('Hospital Address', '1 Clinic Street');
+  fill('City', 'Chennai');
+  fill('State', 'Tamil Nadu');
+  fill('ZIP / Postal Code', '600001');
+  fill('Full Name', 'Clinic Admin');
+  fill('Email', 'admin@example.test');
+  fill('Mobile Number', phone);
+  fill('Password', 'secret123');
+  fill('Confirm Password', 'secret123');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Send Code' }));
+  await waitFor(() => expect(sendVerificationCode).toHaveBeenCalledWith('admin@example.test'));
+  fireEvent.change(await screen.findByPlaceholderText('6-digit code'), {
+    target: { value: '123456' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+  await waitFor(() => expect(verifyEmail).toHaveBeenCalledWith('admin@example.test', '123456'));
+  expect(await screen.findByRole('button', { name: 'Verified' })).toBeDisabled();
+}
+
 describe('RegisterClinicForm phone number validation', () => {
   it.each(['Hospital Phone Number', 'Mobile Number'])(
     '%s accepts digits only and never allows more than ten digits',
@@ -59,29 +82,9 @@ describe('RegisterClinicForm phone number validation', () => {
     },
   );
 
-  it('keeps registration disabled until both phone numbers have exactly ten digits', async () => {
+  it('requires a valid clinic name, address length, and phone numbers', async () => {
     render(<RegisterClinicForm onRegistered={vi.fn()} />);
-
-    fill('Hospital / Clinic Name', 'Vaidhyaa Clinic');
-    fill('Hospital Phone Number', '987654321');
-    fill('Hospital Address', '1 Clinic Street');
-    fill('City', 'Chennai');
-    fill('State', 'Tamil Nadu');
-    fill('ZIP / Postal Code', '600001');
-    fill('Full Name', 'Clinic Admin');
-    fill('Email', 'admin@example.test');
-    fill('Mobile Number', '987654321');
-    fill('Password', 'secret123');
-    fill('Confirm Password', 'secret123');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Send Code' }));
-    await waitFor(() => expect(sendVerificationCode).toHaveBeenCalledWith('admin@example.test'));
-    fireEvent.change(screen.getByPlaceholderText('6-digit code'), {
-      target: { value: '123456' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
-    await waitFor(() => expect(verifyEmail).toHaveBeenCalledWith('admin@example.test', '123456'));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Verified' })).toBeDisabled());
+    await fillVerifiedRegistrationForm('987654321');
 
     const submit = screen.getByRole('button', { name: 'Register clinic' });
     expect(submit).toBeDisabled();
@@ -91,6 +94,52 @@ describe('RegisterClinicForm phone number validation', () => {
 
     fill('Mobile Number', '9876543210');
     expect(submit).toBeEnabled();
+
+    fill('Hospital / Clinic Name', 'Vaidhyaa HoSpItAl');
+    expect(submit).toBeDisabled();
+    expect(screen.getByLabelText('Hospital / Clinic Name')).toHaveAccessibleDescription(
+      'Remove "clinic" or "hospital" from the name.',
+    );
+
+    fill('Hospital / Clinic Name', 'Vaidhyaa Health Centre');
+    expect(submit).toBeEnabled();
+
+    const addressInput = screen.getByLabelText('Hospital Address');
+    expect(addressInput).toHaveAttribute('maxlength', '200');
+    expect(addressInput).toHaveAccessibleDescription('Up to 200 characters.');
+    fill('Hospital Address', 'a'.repeat(201));
+    expect(submit).toBeDisabled();
+    fill('Hospital Address', 'a'.repeat(200));
+    expect(submit).toBeEnabled();
+  });
+
+  it('shows a duplicate WhatsApp number beside the field and accepts a corrected number', async () => {
+    const message = 'This WhatsApp number is already registered. Enter a different number.';
+    vi.mocked(registerClinicAdmin).mockRejectedValueOnce(
+      new ApiRequestError({ code: 'CONFLICT', message, details: { field: 'admin_phone' } }),
+    );
+    render(<RegisterClinicForm onRegistered={vi.fn()} />);
+    await fillVerifiedRegistrationForm();
+
+    const number = screen.getByLabelText('Mobile Number');
+    const submit = screen.getByRole('button', { name: 'Register clinic' });
+    fireEvent.click(submit);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(number).toHaveAccessibleDescription(message);
+    expect(number).toHaveAttribute('aria-invalid', 'true');
+    expect(submit).toBeDisabled();
+
+    fill('Mobile Number', '9000000001');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    expect(await screen.findByText('Clinic registered!')).toBeInTheDocument();
+    expect(registerClinicAdmin).toHaveBeenLastCalledWith(
+      expect.objectContaining({ admin_phone: '9000000001', admin_email: 'admin@example.test' }),
+    );
+    expect(verifyEmail).toHaveBeenCalledTimes(1);
   });
 });
 

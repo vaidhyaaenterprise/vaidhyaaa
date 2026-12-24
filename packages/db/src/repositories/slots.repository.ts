@@ -23,6 +23,7 @@ import {
 import { ACTIVE_APPOINTMENT_STATUSES, ACTIVE_HOLD_STATUS } from '../services/slot-capacity';
 import { slotConfigurationReady } from '../services/slot-configuration-ready';
 import { slotMatchesEffectiveRule } from '../services/slot-effective-rule';
+import { clinicNotDeleted } from './clinic-deletion';
 
 function clinicLocalNow(clinicId: string) {
   return sql`(
@@ -608,6 +609,7 @@ export class SlotsRepository {
     clinicServiceId: string,
     date: string,
     time: string,
+    futureOnly = false,
   ) {
     const startTime = sql`${date}::date + ${time}::time`;
 
@@ -621,6 +623,7 @@ export class SlotsRepository {
           eq(appointmentSlots.clinicServiceId, clinicServiceId),
           eq(appointmentSlots.status, 'open'),
           sql`${appointmentSlots.startTime} = ${startTime}`,
+          futureOnly ? gt(appointmentSlots.startTime, clinicLocalNow(clinicId)) : undefined,
           slotConfigurationReady(),
           slotMatchesEffectiveRule(),
           sql`NOT EXISTS (
@@ -655,6 +658,7 @@ export class SlotsRepository {
     const conditions = [
       eq(slotHolds.status, ACTIVE_HOLD_STATUS),
       lte(slotHolds.holdExpiresAt, sql`now()`),
+      clinicNotDeleted(slotHolds.clinicId),
     ];
     if (clinicId) {
       conditions.push(eq(slotHolds.clinicId, clinicId));
@@ -677,7 +681,10 @@ export class SlotsRepository {
   }
 
   releaseSessionHolds(clinicId?: string) {
-    const conditions = [eq(slotHolds.status, ACTIVE_HOLD_STATUS)];
+    const conditions = [
+      eq(slotHolds.status, ACTIVE_HOLD_STATUS),
+      clinicNotDeleted(slotHolds.clinicId),
+    ];
     if (clinicId) {
       conditions.push(eq(slotHolds.clinicId, clinicId));
     }

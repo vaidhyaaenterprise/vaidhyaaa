@@ -291,21 +291,28 @@ describe('A25 agent orchestrator booking integration', () => {
     const first = await sendMessage(
       app,
       sessionId,
-      "Hi, I need to book with Dr Kumar tomorrow evening for knee pain, I'm Priya, number 9876543210",
+      `Hi, I need to book with Dr Kumar on ${bookingDate} evening for knee pain, I'm Priya, phone 9876543210`,
       'a25-rich-booking-1',
     );
 
     const firstReply = first.assistant_message.message_text.toLowerCase();
-    expect(firstReply).toMatch(/slot|6:30|7:00|choose|confirm/);
+    expect(firstReply).toMatch(/available time|during|exact time/);
     expect(firstReply).not.toMatch(/patient name|your name|enna problem|which doctor|reason/);
     expect(first.session.collected_json.patient_name).toBe('Priya');
     expect(first.session.collected_json.reason_for_visit).toBe('knee pain');
     expect(first.session.collected_json.doctor_name).toMatch(/kumar/i);
-    expect((first.session.collected_json.proposed_slots as unknown[] | undefined)?.length).toBeGreaterThan(0);
+    expect(first.session.collected_json.selected_slot_id).toBeUndefined();
 
-    const second = await sendMessage(app, sessionId, 'First slot please, confirm', 'a25-rich-booking-2');
+    const second = await sendMessage(app, sessionId, '18:30', 'a25-rich-booking-2');
+    expect(second.session.collected_json.selected_slot_id).toBeTruthy();
+    expect(second.assistant_message.message_text).toMatch(/18:30|confirm|pannalama/i);
+    const beforeConfirmation = await sql`
+      SELECT id FROM appointment_requests WHERE source_session_id = ${sessionId}
+    `;
+    expect(beforeConfirmation).toHaveLength(0);
 
-    expect(second.assistant_message.message_text.toLowerCase()).toMatch(/confirm|booked|appointment/);
+    const confirmed = await sendMessage(app, sessionId, 'Yes, please confirm', 'a25-rich-booking-3');
+    expect(confirmed.assistant_message.message_text.toLowerCase()).toMatch(/confirm|booked|appointment/);
 
     const appointments = await sql<{ id: string; patient_name: string; reason_for_visit: string }[]>`
       SELECT id, patient_name, reason_for_visit
@@ -318,6 +325,6 @@ describe('A25 agent orchestrator booking integration', () => {
     expect(appointments.length).toBe(1);
     expect(appointments[0]?.patient_name).toBe('Priya');
     expect(appointments[0]?.reason_for_visit).toBe('knee pain');
-    expect(second.session.collected_json.appointment_id).toBe(appointments[0]?.id);
+    expect(confirmed.session.collected_json.appointment_id).toBe(appointments[0]?.id);
   });
 });

@@ -31,6 +31,7 @@ export function mergeCollected(
     ...(extracted.selected_slot_id ? { selected_slot_id: extracted.selected_slot_id } : {}),
     ...(extracted.hold_id ? { hold_id: extracted.hold_id } : {}),
     ...(extracted.patient_name ? { patient_name: extracted.patient_name } : {}),
+    ...(extracted.patient_phone?.trim() ? { patient_phone: extracted.patient_phone.trim() } : {}),
     ...(extracted.patient_id ? { patient_id: extracted.patient_id } : {}),
     ...(extracted.is_followup !== undefined ? { is_followup: extracted.is_followup } : {}),
     ...(extracted.appointment_id ? { appointment_id: extracted.appointment_id } : {}),

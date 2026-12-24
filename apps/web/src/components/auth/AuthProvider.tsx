@@ -26,6 +26,7 @@ import {
   syncAuthSessionFromShared,
 } from '@/lib/dev-auth/storage';
 import { resolveEffectiveRole, type EffectiveRole } from '@/lib/navigation';
+import { usePortalSessionActivity } from './usePortalSessionActivity';
 
 type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'inactive' | 'error';
 type AuthContextValue = {
@@ -257,6 +258,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', onFocus);
     };
   }, [loadMe, invalidateRequest]);
+  usePortalSessionActivity(status === 'authenticated' ? me : null, loadMe);
   const clinicRole = useMemo(
     () => (me && profile ? selectedMembership(me, profile) : null),
     [me, profile],

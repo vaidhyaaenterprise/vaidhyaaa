@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeClinicSetupProgress, type ClinicSetupSnapshot } from './clinic-setup-status';
 
 const TODAY = '2026-11-26';
+const confirmedRules = { completed_once: false, booking_rules_confirmed: true };
 function configured(): ClinicSetupSnapshot {
   return {
     doctors: [
@@ -70,8 +71,13 @@ describe('saved clinic setup progress', () => {
     );
   });
 
-  it('recognizes a coherent saved doctor, service, hours, schedule, and rule', () => {
+  it('waits at three steps when the only booking rule is an unconfirmed default', () => {
     expect(computeClinicSetupProgress(configured(), TODAY)).toMatchObject({
+      complete: false,
+      guidanceComplete: false,
+      completedCount: 3,
+    });
+    expect(computeClinicSetupProgress(configured(), TODAY, confirmedRules)).toMatchObject({
       complete: true,
       guidanceComplete: true,
       completedCount: 4,
@@ -82,7 +88,7 @@ describe('saved clinic setup progress', () => {
     const progress = computeClinicSetupProgress(
       { doctors: [], services: [], mappings: [], hours: [], schedules: [], rules: [] },
       TODAY,
-      true,
+      { ...confirmedRules, completed_once: true },
     );
 
     expect(progress).toMatchObject({
@@ -98,7 +104,7 @@ describe('saved clinic setup progress', () => {
     (field) => {
       const snapshot = configured();
       snapshot[field] = snapshot[field].map((row) => ({ ...row, active: false })) as never;
-      const progress = computeClinicSetupProgress(snapshot, TODAY);
+      const progress = computeClinicSetupProgress(snapshot, TODAY, confirmedRules);
       expect(progress.steps.find((step) => step.id === 'doctors')?.complete).toBe(false);
       expect(progress.steps.find((step) => step.id === 'booking')?.complete).toBe(false);
     },
@@ -117,7 +123,7 @@ describe('saved clinic setup progress', () => {
   ])('ignores a schedule that cannot match the saved pair and clinic hours: %j', (patch) => {
     const snapshot = configured();
     snapshot.schedules = [{ ...snapshot.schedules[0]!, ...patch }];
-    const progress = computeClinicSetupProgress(snapshot, TODAY);
+    const progress = computeClinicSetupProgress(snapshot, TODAY, confirmedRules);
     expect(progress.steps.find((step) => step.id === 'schedules')?.complete).toBe(false);
     expect(progress.complete).toBe(false);
   });
@@ -133,7 +139,7 @@ describe('saved clinic setup progress', () => {
   ])('does not combine a schedule with an unrelated or invalid rule: %j', (patch) => {
     const snapshot = configured();
     snapshot.rules = [{ ...snapshot.rules[0]!, ...patch }];
-    expect(computeClinicSetupProgress(snapshot, TODAY)).toMatchObject({
+    expect(computeClinicSetupProgress(snapshot, TODAY, confirmedRules)).toMatchObject({
       complete: false,
       completedCount: 3,
     });
@@ -147,17 +153,17 @@ describe('saved clinic setup progress', () => {
       { ...snapshot.mappings[0]!, id: 'mapping-2', doctor_id: 'doctor-2' },
     ];
     snapshot.rules = [{ ...snapshot.rules[0]!, doctor_id: 'doctor-2' }];
-    expect(computeClinicSetupProgress(snapshot, TODAY).complete).toBe(false);
+    expect(computeClinicSetupProgress(snapshot, TODAY, confirmedRules).complete).toBe(false);
   });
 
   it('allows future saved configuration without promising slots within a booking horizon', () => {
     const snapshot = configured();
     snapshot.schedules = [{ ...snapshot.schedules[0]!, effective_from: '2028-01-01' }];
     snapshot.rules = [{ ...snapshot.rules[0]!, effective_from: '2028-01-01' }];
-    expect(computeClinicSetupProgress(snapshot, TODAY).complete).toBe(true);
+    expect(computeClinicSetupProgress(snapshot, TODAY, confirmedRules).complete).toBe(true);
     snapshot.schedules = [{ ...snapshot.schedules[0]!, effective_to: '2028-01-02' }];
     snapshot.rules = [{ ...snapshot.rules[0]!, effective_from: '2028-02-01' }];
-    expect(computeClinicSetupProgress(snapshot, TODAY).complete).toBe(false);
+    expect(computeClinicSetupProgress(snapshot, TODAY, confirmedRules).complete).toBe(false);
   });
 
   it('counts saved overlapping windows rather than reproducing slot availability validation', () => {
@@ -170,6 +176,6 @@ describe('saved clinic setup progress', () => {
         doctor_service_id: null,
       },
     ];
-    expect(computeClinicSetupProgress(snapshot, TODAY).complete).toBe(true);
+    expect(computeClinicSetupProgress(snapshot, TODAY, confirmedRules).complete).toBe(true);
   });
 });

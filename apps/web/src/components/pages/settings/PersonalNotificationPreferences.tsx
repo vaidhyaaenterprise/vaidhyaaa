@@ -13,7 +13,11 @@ export function PersonalNotificationPreferences({ embedded = false }: { embedded
   const scope = clinicId && me?.user.id ? `${clinicId}:${me.user.id}` : null;
   const currentScope = useRef(scope);
   currentScope.current = scope;
-  const [snapshot, setSnapshot] = useState<{ scope: string; phone: string | null } | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    scope: string;
+    phone: string | null;
+    verified?: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const current = snapshot?.scope === scope ? snapshot : null;
@@ -26,7 +30,13 @@ export function PersonalNotificationPreferences({ embedded = false }: { embedded
       void fetchPersonalNotificationPreferences(clinicId, controller.signal)
         .then((value) => {
           if (controller.signal.aborted || currentScope.current !== scope) return;
-          setSnapshot({ scope, phone: value.whatsapp_phone });
+          setSnapshot({
+            scope,
+            phone: value.whatsapp_phone,
+            ...(value.whatsapp_phone_verified !== undefined
+              ? { verified: value.whatsapp_phone_verified }
+              : {}),
+          });
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted || currentScope.current !== scope || isAbortError(cause))
@@ -44,16 +54,12 @@ export function PersonalNotificationPreferences({ embedded = false }: { embedded
   if (!scope) return null;
   return (
     <div
-      className={
-        embedded
-          ? 'mt-5'
-          : 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm'
-      }
+      className={embedded ? 'mt-5' : 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm'}
     >
       {!embedded && (
         <>
-          <h3 className="text-lg font-bold text-slate-900">WhatsApp notifications</h3>
-          <p className="mt-1 mb-4 text-sm text-slate-500">
+          <h2 className="text-lg font-bold text-slate-900">WhatsApp notifications</h2>
+          <p className="mb-4 mt-1 text-pretty text-sm text-slate-500">
             Manage the number used for your appointment notifications.
           </p>
         </>
@@ -64,13 +70,20 @@ export function PersonalNotificationPreferences({ embedded = false }: { embedded
         </p>
       )}
       {current && (
-        <VerifyWhatsAppPhone
-          key={scope}
-          phone={current.phone}
-          onVerified={(phone) => {
-            if (currentScope.current === scope) setSnapshot({ scope, phone });
-          }}
-        />
+        <>
+          {current.verified === false && (
+            <p className="mb-2 text-sm text-slate-600">
+              Verify your WhatsApp number to receive appointment notifications.
+            </p>
+          )}
+          <VerifyWhatsAppPhone
+            key={scope}
+            phone={current.phone}
+            onVerified={(phone) => {
+              if (currentScope.current === scope) setSnapshot({ scope, phone, verified: true });
+            }}
+          />
+        </>
       )}
       {error && (
         <div>

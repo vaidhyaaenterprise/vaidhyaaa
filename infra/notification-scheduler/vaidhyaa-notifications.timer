@@ -1,8 +1,8 @@
 [Unit]
-Description=Check Vaidhyaa notifications every minute
+Description=Check Vaidhyaa notifications every 15 minutes
 
 [Timer]
-OnCalendar=*-*-* *:*:00
+OnCalendar=*-*-* *:00,15,30,45:00
 AccuracySec=1s
 Persistent=true
 Unit=vaidhyaa-notifications.service

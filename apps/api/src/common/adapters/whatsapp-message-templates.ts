@@ -1,4 +1,8 @@
-import { AppError } from '@vaidya/shared';
+import {
+  APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
+  APPOINTMENT_REMINDER_HOURS,
+  AppError,
+} from '@vaidya/shared';
 
 export const WHATSAPP_TEMPLATE_KEYS = [
   'whatsapp.otp',
@@ -13,6 +17,7 @@ export const WHATSAPP_TEMPLATE_KEYS = [
   'whatsapp.reschedule.patient',
   'whatsapp.reschedule.doctor',
   'whatsapp.reschedule.admin',
+  'whatsapp.reschedule_rejected.patient',
   'whatsapp.cancel.patient',
   'whatsapp.cancel.doctor',
   'whatsapp.cancel.admin',
@@ -141,6 +146,9 @@ export function renderWhatsAppMessage(
   const patient = text(payload, 'patient_name');
   const doctor = `Dr. ${text(payload, 'doctor_name').replace(/^(?:dr\.?\s+)+/i, '')}`;
   const when = appointmentWhen(payload);
+  if (templateKey === 'whatsapp.reschedule_rejected.patient') {
+    return `Hi ${patient}, your request to reschedule your appointment with ${doctor} in ${clinic}, originally scheduled for ${when}, was declined. Please contact the clinic if you need a different time.`;
+  }
   const location =
     typeof payload.clinic_address === 'string' && payload.clinic_address.trim()
       ? text(payload, 'clinic_address', 1500)
@@ -163,15 +171,10 @@ export function renderWhatsAppMessage(
     ]
       .filter(Boolean)
       .join('\n');
-  const reason = () => {
-    if (typeof payload.reason !== 'string' || !payload.reason.trim())
-      return 'No reason was provided.';
-    const detail = text(payload, 'reason', 1000);
-    return `This change was made for the following reason: ${detail}${/[.!?]$/.test(detail) ? '' : '.'}`;
-  };
   if (templateKey === 'whatsapp.reminder.patient') {
     const hours = count(payload, 'reminder_hours');
-    if (hours !== 1 && hours !== 24) invalid();
+    if (hours !== APPOINTMENT_REMINDER_HOURS && hours !== APPOINTMENT_DAY_BEFORE_REMINDER_HOURS)
+      invalid();
     return message(`this is a reminder that ${subject} is scheduled for ${whenAt}.`);
   }
   if (templateKey.startsWith('whatsapp.reschedule.')) {
@@ -179,10 +182,10 @@ export function renderWhatsAppMessage(
       payload.previous_appointment_start === undefined
         ? []
         : [`Previous appointment: ${appointmentWhen(payload, true)}`];
-    return message(`${subject} has been rescheduled to ${whenAt}. ${reason()}`, previous);
+    return message(`${subject} has been rescheduled to ${whenAt}.`, previous);
   }
   if (templateKey.startsWith('whatsapp.cancel.'))
-    return message(`${subject} scheduled for ${whenAt} has been cancelled. ${reason()}`);
+    return message(`${subject} scheduled for ${whenAt} has been cancelled.`);
   if (templateKey.startsWith('whatsapp.confirmed.'))
     return message(`${subject} is confirmed for ${whenAt}.`);
   if (templateKey.startsWith('whatsapp.pending.') || templateKey.startsWith('whatsapp.booking.')) {

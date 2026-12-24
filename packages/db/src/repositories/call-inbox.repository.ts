@@ -1,15 +1,21 @@
 import { and, asc, desc, eq, getTableColumns, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { CALL_HISTORY_RETENTION_DAYS } from '@vaidya/shared';
 
 import type { Database } from '../client';
+import { clinicNotDeleted } from './clinic-deletion';
 import {
   appointmentActionRequests,
   appointmentRequests,
+  auditLogs,
   callbackRequests,
   calls,
   callTranscripts,
+  clinicSettings,
   conversationMessages,
   conversationSessions,
   emergencyIncidents,
+  messageIdempotencyKeys,
+  nluReviewItems,
   patients,
 } from '../schema';
 
@@ -24,6 +30,23 @@ const MAX_SOURCE_ROWS = 500;
 // time. Keep those summaries visible and their retention cutoff stable;
 // the API preserves the original clock separately for presentation.
 const callOccurredAt = sql`case when ${calls.startedAt} <= ${calls.createdAt} then ${calls.startedAt} else ${calls.createdAt} end`;
+
+function voiceSessionTranscriptExpiry(fallbackDays: number) {
+  const retention = sql`make_interval(days => coalesce(${clinicSettings.transcriptRetentionDays}, ${fallbackDays}))`;
+  return sql`least(
+    ${conversationSessions.createdAt} + make_interval(days => ${CALL_HISTORY_RETENTION_DAYS}),
+    coalesce(
+      (select min(least(
+         ${callOccurredAt} + make_interval(days => ${CALL_HISTORY_RETENTION_DAYS}),
+         coalesce(${calls.transcriptExpiresAt}, ${callOccurredAt} + ${retention})
+       ))
+       from ${calls}
+       where ${calls.clinicId} = ${conversationSessions.clinicId}
+         and ${calls.sessionId} = ${conversationSessions.id}),
+      ${conversationSessions.createdAt} + ${retention}
+    )
+  )`;
+}
 
 const GENERAL_INQUIRY_INTENTS = [
   'ask_clinic_identity',
@@ -61,9 +84,9 @@ export class CallInboxRepository {
         id: calls.id,
         clinicId: calls.clinicId,
         sessionId: calls.sessionId,
-        patientPhone: calls.patientPhone,
+        callerPhone: calls.callerPhone,
         patientId: calls.patientId,
-        patientName: patients.name,
+        patientName: sql<string | null>`coalesce(${calls.patientName}, ${patients.name})`,
         provider: calls.provider,
         providerCallId: calls.providerCallId,
         startedAt: calls.startedAt,
@@ -106,6 +129,7 @@ export class CallInboxRepository {
       .where(
         and(
           lt(callOccurredAt, sql.param(cutoff, calls.createdAt)),
+          clinicNotDeleted(calls.clinicId),
           ...(clinicId ? [eq(calls.clinicId, clinicId)] : []),
         ),
       )
@@ -113,13 +137,114 @@ export class CallInboxRepository {
       .limit(limit);
   }
 
-  /** Delete call history, not the operational records created during a call. */
+  async isVoiceSessionTranscriptExpired(
+    clinicId: string,
+    sessionId: string,
+    now: Date,
+    fallbackDays: number,
+  ) {
+    const [row] = await this.db
+      .select({
+        expired: sql<boolean>`${voiceSessionTranscriptExpiry(fallbackDays)} <= ${now.toISOString()}::timestamptz`,
+      })
+      .from(conversationSessions)
+      .leftJoin(clinicSettings, eq(clinicSettings.clinicId, conversationSessions.clinicId))
+      .where(and(eq(conversationSessions.clinicId, clinicId), eq(conversationSessions.id, sessionId)));
+    return row?.expired === true;
+  }
+
+  async redactExpiredVoiceSessions(
+    now: Date,
+    fallbackDays: number,
+    limit: number,
+    clinicId?: string,
+  ) {
+    const sensitiveAudit = sql`${auditLogs.actorType} = 'agent'
+      and ${auditLogs.source} in ('conversation_orchestrator', 'receptionist_agent')
+      and ${auditLogs.eventDataJson} ?| array['message_preview', 'reply_preview', 'args', 'result']`;
+    const sensitiveReview = sql`(${nluReviewItems.messageTextRedacted} <> '[redacted]'
+      or ${nluReviewItems.predictedEntitiesJson} <> '{}'::jsonb
+      or ${nluReviewItems.correctEntitiesJson} is not null)`;
+    const sessions = await this.db.execute<{ id: string }>(sql`
+      with expired as (
+        select ${conversationSessions.clinicId} as clinic_id, ${conversationSessions.id} as id
+        from ${conversationSessions}
+        left join ${clinicSettings} on ${clinicSettings.clinicId} = ${conversationSessions.clinicId}
+        where ${conversationSessions.channel} = 'voice_call'
+          and ${clinicNotDeleted(conversationSessions.clinicId)}
+          ${clinicId ? sql`and ${conversationSessions.clinicId} = ${clinicId}` : sql``}
+          and ${voiceSessionTranscriptExpiry(fallbackDays)} <= ${now.toISOString()}::timestamptz
+          and (
+            ${conversationSessions.status} <> 'expired'
+            or ${conversationSessions.collectedJson} <> '{}'::jsonb
+            or ${conversationSessions.patientPhone} is not null
+            or ${conversationSessions.verifiedCallerPhone} is not null
+            or exists (
+              select 1 from ${conversationMessages}
+              where ${conversationMessages.clinicId} = ${conversationSessions.clinicId}
+                and ${conversationMessages.sessionId} = ${conversationSessions.id}
+            )
+            or exists (
+              select 1 from ${messageIdempotencyKeys}
+              where ${messageIdempotencyKeys.clinicId} = ${conversationSessions.clinicId}
+                and ${messageIdempotencyKeys.sessionId} = ${conversationSessions.id}
+            )
+            or exists (
+              select 1 from ${nluReviewItems}
+              where ${nluReviewItems.clinicId} = ${conversationSessions.clinicId}
+                and ${nluReviewItems.sessionId} = ${conversationSessions.id}
+                and ${sensitiveReview}
+            )
+            or exists (
+              select 1 from ${auditLogs}
+              where ${auditLogs.clinicId} = ${conversationSessions.clinicId}
+                and ${auditLogs.eventDataJson}->>'session_id' = ${conversationSessions.id}::text
+                and ${sensitiveAudit}
+            )
+          )
+        order by ${conversationSessions.createdAt}, ${conversationSessions.id}
+        limit ${limit}
+        for update of ${conversationSessions} skip locked
+      ), removed_messages as (
+        delete from ${conversationMessages} using expired
+        where ${conversationMessages.clinicId} = expired.clinic_id
+          and ${conversationMessages.sessionId} = expired.id
+      ), removed_replays as (
+        delete from ${messageIdempotencyKeys} using expired
+        where ${messageIdempotencyKeys.clinicId} = expired.clinic_id
+          and ${messageIdempotencyKeys.sessionId} = expired.id
+      ), redacted_reviews as (
+        update ${nluReviewItems}
+        set message_text_redacted = '[redacted]',
+            predicted_entities_json = '{}'::jsonb, correct_entities_json = null,
+            review_status = case when review_status = 'pending' then 'dismissed' else review_status end
+        from expired where ${nluReviewItems.clinicId} = expired.clinic_id
+          and ${nluReviewItems.sessionId} = expired.id and ${sensitiveReview}
+      ), redacted_audits as (
+        update ${auditLogs}
+        set event_data_json = ${auditLogs.eventDataJson} - array['message_preview', 'reply_preview', 'args', 'result']
+        from expired where ${auditLogs.clinicId} = expired.clinic_id
+          and ${auditLogs.eventDataJson}->>'session_id' = expired.id::text and ${sensitiveAudit}
+      )
+      update ${conversationSessions}
+      set status = 'expired', collected_json = '{}'::jsonb, patient_phone = null,
+          verified_caller_phone = null, current_flow = 'none', current_state = 'IDLE',
+          updated_at = ${now.toISOString()}::timestamptz
+      from expired where ${conversationSessions.clinicId} = expired.clinic_id
+        and ${conversationSessions.id} = expired.id
+      returning ${conversationSessions.id}
+    `);
+    return sessions.length;
+  }
+
+  /** Delete call history while preserving the operational records created during a call. */
   deleteExpiredCall(clinicId: string, callId: string, cutoff: Date) {
     return this.db.transaction(async (tx) => {
       const callFilter = and(
         eq(calls.clinicId, clinicId),
         eq(calls.id, callId),
         lt(callOccurredAt, sql.param(cutoff, calls.createdAt)),
+        clinicNotDeleted(calls.clinicId),
       );
       const [expired] = await tx
         .select({ id: calls.id })

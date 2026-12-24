@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BookingRules } from './BookingRules';
 import { HolidaySetup } from './HolidaySetup';
 import {
+  confirmBookingRule,
   fetchBookingRules,
   fetchDoctors,
   fetchHolidays,
@@ -71,6 +72,7 @@ vi.mock('@/components/clinic/ClinicProfileProvider', () => ({
 }));
 
 vi.mock('@/lib/api/clinic-clinical', () => ({
+  confirmBookingRule: vi.fn(),
   createHoliday: vi.fn(),
   fetchBookingRules: vi.fn(),
   fetchDoctors: vi.fn(),
@@ -131,6 +133,20 @@ afterEach(() => {
 });
 
 describe('Clinic Setup mutation navigation safety', () => {
+  it('confirms the displayed defaults when an admin saves the onboarding step unchanged', async () => {
+    vi.mocked(confirmBookingRule).mockResolvedValue({ booking_rules_confirmed: true });
+    render(<BookingRules />);
+    expect(confirmBookingRule).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Booking rules saved.');
+    expect(confirmBookingRule).toHaveBeenCalledWith(FIRST_CLINIC_ID, FIRST_RULE.id, {
+      slot_duration_minutes: 30,
+      capacity_per_slot: 1,
+    });
+    expect(patchBookingRule).not.toHaveBeenCalled();
+  });
+
   it('edits only the latest rule of each service, not the earlier effective snapshots', async () => {
     mockedFetchBookingRules.mockResolvedValue([
       { ...FIRST_RULE, id: 'snapshot', version: 1 },

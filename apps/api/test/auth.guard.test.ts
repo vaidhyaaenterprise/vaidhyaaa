@@ -70,4 +70,21 @@ describe('AuthGuard', () => {
     await expect(guard.canActivate(createContext(false))).resolves.toBe(true);
     expect(authService.authenticateDevRequest).toHaveBeenCalled();
   });
+
+  it('enforces bearer session expiry for a signed-in browser in local development', async () => {
+    const authService = createAuthServiceMock();
+    const expired = new UnauthorizedException('Portal session expired.');
+    vi.mocked(authService.authenticateBearerToken).mockRejectedValue(expired);
+    const guard = new AuthGuard(
+      new Reflector(),
+      { AUTH_MODE: 'dev', NODE_ENV: 'development', APP_ENV: 'local' } as ApiEnv,
+      authService,
+    );
+    const context = createContext(false);
+    context.switchToHttp().getRequest().headers.authorization = 'Bearer expired-token';
+
+    await expect(guard.canActivate(context)).rejects.toBe(expired);
+    expect(authService.authenticateBearerToken).toHaveBeenCalledWith('expired-token');
+    expect(authService.authenticateDevRequest).not.toHaveBeenCalled();
+  });
 });

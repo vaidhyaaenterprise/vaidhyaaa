@@ -31,9 +31,9 @@ const STEPS: Record<ClinicSetupStepId, { title: string; instruction: string }> =
       'Choose a doctor, then Edit to add working hours within your clinic hours. Save when you are finished.',
   },
   booking: {
-    title: 'Review booking rules',
+    title: 'Review and save booking rules',
     instruction:
-      'Choose a doctor and review the saved slot duration and capacity. Choose Edit if you need to change them.',
+      'Choose a doctor and select Edit. Review the slot duration and capacity, then select Save.',
   },
 };
 const STEP_IDS = Object.keys(STEPS) as ClinicSetupStepId[];
@@ -178,25 +178,25 @@ export function ClinicSetupPageContent() {
       <section
         id="clinic-setup-doctors"
         tabIndex={-1}
-        className="min-w-0 scroll-mt-24 outline-none has-[.col-span-full]:col-span-full"
+        className="grid min-w-0 scroll-mt-24 outline-none has-[.col-span-full]:col-span-full"
       >
         <DoctorManagement />
       </section>
-      <section id="clinic-setup-hours" tabIndex={-1} className="min-w-0 scroll-mt-24 outline-none">
+      <section id="clinic-setup-hours" tabIndex={-1} className="grid min-w-0 scroll-mt-24 outline-none">
         <ClinicHours />
       </section>
       <HolidaySetup />
       <section
         id="clinic-setup-schedules"
         tabIndex={-1}
-        className="min-w-0 scroll-mt-24 outline-none"
+        className="grid min-w-0 scroll-mt-24 outline-none"
       >
         <DoctorSchedule />
       </section>
       <section
         id="clinic-setup-booking"
         tabIndex={-1}
-        className="min-w-0 scroll-mt-24 outline-none"
+        className="grid min-w-0 scroll-mt-24 outline-none"
       >
         <BookingRules />
       </section>

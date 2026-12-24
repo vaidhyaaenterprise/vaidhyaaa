@@ -43,9 +43,9 @@ export function inferBookingState(collected: BookingCollected): string {
 }
 
 export function resumeBookingSession<
-  T extends { currentFlow: string; currentState: string; collectedJson?: unknown },
+  T extends { currentFlow: string; currentState: string; collectedJson?: unknown; status?: string },
 >(session: T): T {
-  if (session.currentFlow === 'booking') {
+  if (session.status === 'completed' || session.currentFlow === 'booking') {
     return session;
   }
 

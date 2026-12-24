@@ -42,17 +42,17 @@ export class AuthGuard implements CanActivate {
       }
     >();
 
-    if (this.env.AUTH_MODE === 'dev') {
-      request[AUTH_CONTEXT_KEY] = await this.authService.authenticateDevRequest(request);
-      this.addUserLogContext(request[AUTH_CONTEXT_KEY]);
-      return true;
-    }
-
     const authorization = request.headers.authorization;
     if (typeof authorization === 'string' && authorization.startsWith('Bearer ')) {
       request[AUTH_CONTEXT_KEY] = await this.authService.authenticateBearerToken(
         authorization.slice('Bearer '.length),
       );
+      this.addUserLogContext(request[AUTH_CONTEXT_KEY]);
+      return true;
+    }
+
+    if (this.env.AUTH_MODE === 'dev') {
+      request[AUTH_CONTEXT_KEY] = await this.authService.authenticateDevRequest(request);
       this.addUserLogContext(request[AUTH_CONTEXT_KEY]);
       return true;
     }

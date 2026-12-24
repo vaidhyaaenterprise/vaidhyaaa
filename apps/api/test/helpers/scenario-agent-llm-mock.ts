@@ -113,11 +113,6 @@ function extractPhone(text: string): string | null {
   return match?.[0] ?? null;
 }
 
-function firstSlotLabel(slots: Array<Record<string, unknown>>): string {
-  const time = String(slots[0]?.time ?? '10:00');
-  return time;
-}
-
 export function createScenarioAgentLlmMock(options: ScenarioOptions): ReceptionistAgentLlmPort['chat'] {
   const patientTurns = new Set<string>();
 
@@ -191,7 +186,7 @@ export function createScenarioAgentLlmMock(options: ScenarioOptions): Receptioni
       };
     }
 
-    if (isFeeQuestion(patientMessage) && (collected.proposed_slots as unknown[] | undefined)?.length) {
+    if (isFeeQuestion(patientMessage) && collected.reason_for_visit && collected.preferred_date) {
       if (toolRounds === 0) {
         return {
           model: 'scenario-agent',
@@ -207,11 +202,9 @@ export function createScenarioAgentLlmMock(options: ScenarioOptions): Receptioni
       }
       const fee = extractToolResult(request.messages, 'get_clinic_info');
       const amount = String(fee?.consultationFee ?? '₹1000');
-      const slots = (collected.proposed_slots as Array<Record<string, unknown>>) ?? [];
-      const slotTime = firstSlotLabel(slots);
       return {
         model: 'scenario-agent',
-        content: `Consultation is ${amount}. Want me to book the ${slotTime} slot for you?`,
+        content: `Consultation is ${amount}. What exact time would you like to book?`,
         finishReason: 'stop',
       };
     }

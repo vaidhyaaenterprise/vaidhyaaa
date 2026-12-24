@@ -147,6 +147,8 @@ async function mockClinicSetupApi(page: Page) {
       };
     } else if (apiPath.endsWith('/doctor-services')) {
       data = { doctor_services: doctorServices };
+    } else if (apiPath.endsWith('/setup-guide') && request.method() === 'GET') {
+      data = { setup_guide: { completed_once: true, booking_rules_confirmed: true } };
     } else if (apiPath.endsWith('/doctor-schedules')) {
       data = {
         schedules: [
@@ -356,6 +358,49 @@ test('clinic and doctor schedule editors stack their controls without page overf
   }
 });
 
+test('clinic setup keeps an empty doctors card aligned with working hours', async ({ page }) => {
+  await mockClinicSetupApi(page);
+  await page.route('**/api/backend/v1/clinics/*/doctors', (route) =>
+    route.fulfill({ json: success({ doctors: [] }) }),
+  );
+  await page.route('**/api/backend/v1/clinics/*/hours', (route) =>
+    route.fulfill({
+      json: success({
+        hours: Array.from({ length: 7 }, (_, day) => ({
+          id: `hours-${day}`,
+          day_of_week: day,
+          start_time: '09:00',
+          end_time: '16:00',
+          active: true,
+        })),
+      }),
+    }),
+  );
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.goto('/clinic-setup');
+  const doctorsCard = page.getByTestId('doctor-management-card');
+  const hoursCard = page.getByTestId('clinic-hours-card');
+  await expect(doctorsCard).toContainText('No doctors configured.');
+  await expect(hoursCard).toContainText('Sunday');
+  await settleResponsiveLayout(page);
+
+  const desktopDoctors = (await doctorsCard.boundingBox())!;
+  const desktopHours = (await hoursCard.boundingBox())!;
+  expect(desktopHours.x).toBeGreaterThan(desktopDoctors.x);
+  expect(desktopHours.y).toBeCloseTo(desktopDoctors.y, 0);
+  expect(desktopHours.width).toBeCloseTo(desktopDoctors.width, 0);
+  expect(desktopHours.height).toBeCloseTo(desktopDoctors.height, 0);
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await settleResponsiveLayout(page);
+  await expectNoPageOverflow(page);
+  const mobileDoctors = (await doctorsCard.boundingBox())!;
+  const mobileHours = (await hoursCard.boundingBox())!;
+  expect(mobileHours.x).toBeCloseTo(mobileDoctors.x, 0);
+  expect(mobileHours.y).toBeGreaterThan(mobileDoctors.y + mobileDoctors.height);
+  expect(mobileHours.height).toBeGreaterThan(mobileDoctors.height);
+});
+
 test('shows clear clinic conflicts and restricts manual patient phones to ten digits', async ({
   page,
 }) => {
@@ -542,7 +587,7 @@ test('shared doctor hours reject overlaps and save every active doctor through t
   await expect(card.getByRole('heading', { name: 'Dr. Karthikeyan', exact: true })).toBeVisible();
 });
 
-test('clinic details require every field and enforce phone and PIN formats', async ({ page }) => {
+test('clinic details save a single address and enforce phone and PIN formats', async ({ page }) => {
   await mockClinicSetupApi(page);
   let saved = 0;
   await page.route('**/api/backend/v1/clinics/*/profile', async (route) => {
@@ -550,21 +595,31 @@ test('clinic details require every field and enforce phone and PIN formats', asy
     const details = route.request().postDataJSON();
     expect(details.primary_phone).toBe('9876543210');
     expect(details.postal_code).toBe('600097');
-    expect(details.address_line2).toBe('Near the park');
+    expect(details.address_line1).toBe('VPG Avenue 3rd Street');
+    expect(details).not.toHaveProperty('address_line2');
     saved++;
     await route.fulfill({
       json: success({
-        clinic: { ...details, clinic_unique_number: 1003, timezone: 'Asia/Kolkata' },
+        clinic: {
+          name: 'Responsive Care Clinic',
+          address_line2: null,
+          ...details,
+          clinic_unique_number: 1003,
+          timezone: 'Asia/Kolkata',
+        },
       }),
     });
   });
   await page.goto('/clinic-setup');
   await page.getByRole('button', { name: 'Edit clinic details' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit clinic details' });
+  await expect(dialog.getByLabel('Address line 2')).toHaveCount(0);
+  const address = dialog.getByLabel('Address', { exact: true });
+  await address.fill('');
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(dialog).toContainText('Address line 2 is required.');
+  await expect(dialog).toContainText('Address is required.');
   expect(saved).toBe(0);
-  await dialog.getByLabel('Address line 2').fill('Near the park');
+  await address.fill('VPG Avenue 3rd Street');
   const phone = dialog.getByLabel('Phone number');
   await phone.fill('');
   await phone.pressSequentially('98765abc43210+');

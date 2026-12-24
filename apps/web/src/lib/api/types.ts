@@ -20,6 +20,7 @@ export type MeClinicMembership = {
 export type MeResponse = {
   user: MeUser;
   clinics: MeClinicMembership[];
+  session_expires_in_ms?: number;
 };
 
 export type ApiClientError = {

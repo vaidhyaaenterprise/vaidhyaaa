@@ -16,7 +16,7 @@ function preferences() {
     deletedAt: null,
     doctorId: null,
   };
-  const user = { id: auth.userId, phone: '9876543210', active: true };
+  const user = { id: auth.userId, phone: '9876543210', phoneVerifiedAt: null as Date | null, active: true };
   const repos = {
     auth: {
       findClinicMembership: vi.fn().mockResolvedValue([membership]),
@@ -45,11 +45,21 @@ describe('personal WhatsApp app update preferences', () => {
     await expect(h.service.get(clinicId, auth)).resolves.toEqual({
       major_updates_opt_in: false,
       whatsapp_phone: '9876543210',
+      whatsapp_phone_verified: false,
     });
     await expect(h.service.update(clinicId, auth, true)).rejects.toThrow(
       'WhatsApp app updates are currently disabled.',
     );
     expect(h.repos.whatsappNotifications.setUserMajorUpdatesOptIn).not.toHaveBeenCalled();
+  });
+
+  it('shows the verified administrator account phone in Settings', async () => {
+    const h = preferences();
+    h.user.phoneVerifiedAt = new Date();
+    await expect(h.service.get(clinicId, auth)).resolves.toMatchObject({
+      whatsapp_phone: '9876543210',
+      whatsapp_phone_verified: true,
+    });
   });
 
   it('rejects another clinic and non-portal roles before reading or editing preferences', async () => {

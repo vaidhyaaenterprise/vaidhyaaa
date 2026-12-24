@@ -55,7 +55,10 @@ function changeHarness(occupied = false) {
     if (!transaction.active) throw new Error('Activity escaped the cutover transaction');
     return [{ id: 'admin-activity-1' }];
   }) };
-  const repos = { slots, clinicalSetup, doctorActivity, portalActivity };
+  const clinics = { confirmBookingRules: vi.fn(async () => {
+    if (!transaction.active) throw new Error('Booking rule confirmation escaped the transaction');
+  }) };
+  const repos = { slots, clinicalSetup, doctorActivity, portalActivity, clinics };
   const save = vi.fn(async (_clinic, _scope, mutate) => {
     transaction.active = true;
     try {
@@ -71,13 +74,14 @@ function changeHarness(occupied = false) {
   ) as SlotRuleChangeImpactService;
   dependency(service, 'repos', repos);
   dependency(service, 'reconciliation', { save });
-  return { service, rule, slots, clinicalSetup, doctorActivity, portalActivity, transaction, save };
+  return { service, rule, slots, clinicalSetup, doctorActivity, portalActivity, clinics, transaction, save };
 }
 
 describe('deferred booking rule changes', () => {
   it('records administrator rule cutovers as administrator activity in the same transaction', async () => {
     const h = changeHarness();
     await h.service.applyRuleUpdate('clinic-1', 'rule-1', { slot_duration_minutes: 30, implement_from: '2026-10-25 00:00' }, { userId: 'admin-1', role: 'clinic_admin' });
+    expect(h.clinics.confirmBookingRules).toHaveBeenCalledWith('clinic-1');
     expect(h.portalActivity.insertAdmin).toHaveBeenCalledWith(expect.objectContaining({
       clinicId: 'clinic-1', actorUserId: 'admin-1', source: 'automatic', action: 'booking_rules_updated',
       summary: 'Updated booking rules: 30-minute slots, 3 patients per slot, effective from 2026-10-25.',

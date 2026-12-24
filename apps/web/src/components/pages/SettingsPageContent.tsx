@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { AgentSettings } from '@/components/pages/settings/AgentSettings';
+import { ClinicAccountSettings } from '@/components/pages/settings/ClinicAccountSettings';
 import { NotificationSettings } from '@/components/pages/settings/NotificationSettings';
 import { PersonalNotificationPreferences } from '@/components/pages/settings/PersonalNotificationPreferences';
 import { PlatformSubscriptionManager } from '@/components/pages/settings/PlatformSubscriptionManager';
@@ -20,6 +21,7 @@ import {
 import {
   fetchClinicSettings,
   patchClinicSettings,
+  requestClinicAgentNumber,
   subscribeClinicSettings,
   type ClinicSettingsResponse,
 } from '@/lib/api/clinic-settings';
@@ -40,9 +42,13 @@ function mapSettingsToAgent(
 ): AgentSettingsType {
   return {
     agentEnabled: settings.agent_enabled,
+    agentPhoneNumber: settings.agent_phone_number ?? null,
+    agentNumberRequired:
+      settings.agent_number_required ?? (!settings.agent_phone_number && !settings.agent_enabled),
+    agentNumberRequestedAt: settings.agent_number_requested_at ?? null,
     bookingMode: settings.booking_mode as AgentSettingsType['bookingMode'],
     language,
-    onboardingComplete: true,
+    bookingRulesConfirmed: settings.booking_rules_confirmed ?? false,
   };
 }
 
@@ -116,7 +122,7 @@ const DEFAULT_SUBSCRIPTION: SubscriptionPlan = {
 };
 
 export function SettingsPageContent() {
-  const { effectiveRole } = useAuth();
+  const { effectiveRole, clinicRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
   const isDoctor = effectiveRole === 'doctor';
@@ -161,6 +167,42 @@ export function SettingsPageContent() {
       }
     });
   }, [clinicId, isAdmin]);
+
+  const waitingForNumber = Boolean(
+    agentSettings?.agentNumberRequired && agentSettings.agentNumberRequestedAt,
+  );
+  useEffect(() => {
+    if (!isAdmin || !clinicId || !waitingForNumber) return;
+    const controller = new AbortController();
+    const refreshNumber = () => {
+      void fetchClinicSettings(clinicId, controller.signal)
+        .then((saved) => {
+          if (controller.signal.aborted || activeClinicIdRef.current !== clinicId) return;
+          setAgentSettings((previous) =>
+            previous?.agentNumberRequired
+              ? {
+                  ...previous,
+                  agentPhoneNumber: saved.agent_phone_number ?? null,
+                  agentNumberRequired: saved.agent_number_required ?? !saved.agent_phone_number,
+                  agentNumberRequestedAt: saved.agent_number_requested_at ?? null,
+                  bookingRulesConfirmed:
+                    saved.booking_rules_confirmed ?? previous.bookingRulesConfirmed,
+                }
+              : previous,
+          );
+        })
+        .catch(() => {
+          // Keep the most recent state when a background refresh fails.
+        });
+    };
+    const interval = window.setInterval(refreshNumber, 30_000);
+    window.addEventListener('focus', refreshNumber);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshNumber);
+    };
+  }, [clinicId, isAdmin, waitingForNumber]);
 
   const loadSettings = useCallback(async () => {
     activeLoadControllerRef.current?.abort();
@@ -403,13 +445,31 @@ export function SettingsPageContent() {
         description={
           isDoctor ? 'View clinic settings.' : 'Configure agent behavior and notifications.'
         }
+        actions={
+          clinicId && clinicRole?.role === 'clinic_admin' ? (
+            <ClinicAccountSettings key={clinicId} clinicId={clinicId} />
+          ) : undefined
+        }
       />
 
       <div className="portal-card-grid gap-4">
         {!isAdmin && <PersonalNotificationPreferences />}
         {isAdmin && agentSettings && (
           <>
-            <AgentSettings settings={agentSettings} onUpdateSettings={handleUpdateAgentSettings} />
+            <AgentSettings
+              key={clinicId}
+              settings={agentSettings}
+              onUpdateSettings={handleUpdateAgentSettings}
+              onRequestNumber={async () => {
+                if (!clinicId) return;
+                const saved = await requestClinicAgentNumber(clinicId);
+                if (mountedRef.current && activeClinicIdRef.current === clinicId) {
+                  setAgentSettings((previous) =>
+                    previous ? mapSettingsToAgent(saved, previous.language) : previous,
+                  );
+                }
+              }}
+            />
             <NotificationSettings>
               <PersonalNotificationPreferences embedded />
             </NotificationSettings>
