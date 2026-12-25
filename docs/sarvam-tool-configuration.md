@@ -77,7 +77,7 @@ Do not configure or send `time_preference` in this default flow. The endpoint ma
 
 ## 1. resolve_clinic
 
-GET `/clinic-by-phone` at call start. Send `clinic_phone` from the inbound line and `caller_phone` from the provider’s caller ID metadata. Map `caller_phone` directly from telephony. The agent must never fill it from spoken input. Caller ID is required for appointment status, patient history, cancellations and reschedules. General inquiries and new bookings remain available without caller ID. Offer staff assistance for restricted actions when caller ID is unavailable.
+GET `/clinic-by-phone` at call start. Send `clinic_phone` from the inbound line and `caller_phone` (or `caller_number`) from the provider’s caller ID metadata. Map `caller_phone` directly from telephony. The agent must never fill it from spoken input. Caller ID is required for appointment status, patient history, cancellations and reschedules. General inquiries and new bookings remain available without caller ID. Offer staff assistance for restricted actions when caller ID is unavailable.
 
 Set the `X-Sarvam-Interaction-Id` header to Sarvam’s built-in **Interaction ID** using the `@` picker. Vaidhyaa binds that ID to the clinic and verified caller for the current call.
 
@@ -89,6 +89,7 @@ Set the `X-Sarvam-Interaction-Id` header to Sarvam’s built-in **Interaction ID
 | `clinicName` | `clinic_name` |
 | `sessionId` | `session_id` |
 | `callerPhoneVerified` | `caller_phone_verified` |
+| `callerPhone` | `caller_phone` |
 | `currentDate` | `clinic_current_date` |
 | `timezone` | `clinic_timezone` |
 | `timing.hoursSummary` | `clinic_hours_summary` |

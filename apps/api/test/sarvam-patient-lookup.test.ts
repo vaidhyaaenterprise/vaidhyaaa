@@ -329,6 +329,21 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
       callerPhoneVerified: true,
     });
     expect(getOrCreateSarvamCall).toHaveBeenCalledWith(clinicId, interactionId, callerPhone);
+    expect(resolved.json()).toMatchObject({ callerPhone });
+
+    const byCallerNumber = await app.inject({
+      headers,
+      method: 'GET',
+      url: `/v1/api/tools/clinic-by-phone?${new URLSearchParams({
+        clinic_phone: '+914400000001',
+        caller_number: '8925434407',
+      })}`,
+    });
+    expect(byCallerNumber.json()).toMatchObject({
+      found: true,
+      callerPhoneVerified: true,
+      callerPhone: '8925434407',
+    });
 
     const statusParams = new URLSearchParams({ clinic_id: clinicId, phone: query.phone });
     const statusUrl = `/v1/api/tools/appointment-status?${statusParams}`;

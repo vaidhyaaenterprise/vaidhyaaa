@@ -225,16 +225,6 @@ export function AgentToggle({
           >
             {saving ? 'Submitting…' : 'Request agent number'}
           </button>
-        ) : pendingAction === 'enable' || (needsActivation && !saving && !loading) ? (
-          <button
-            type="button"
-            disabled={!canEnable || saving}
-            aria-describedby={showSetupMessage ? setupMessageId : undefined}
-            onClick={() => void handleAction('enable')}
-            className={actionClassName}
-          >
-            Enable
-          </button>
         ) : waitingForNumber && !saving && !loading ? (
           <Link href="/settings#agent-settings" className={actionClassName}>
             Agent settings
@@ -245,12 +235,13 @@ export function AgentToggle({
             role="switch"
             aria-label="AI Voice Agent"
             aria-checked={enabled}
-            disabled={!clinicId || !saved || loading || saving}
-            onClick={() => void handleAction('pause')}
+            aria-describedby={showSetupMessage ? setupMessageId : undefined}
+            disabled={!clinicId || !saved || loading || saving || (!enabled && !canEnable)}
+            onClick={() => void handleAction(enabled ? 'pause' : 'enable')}
             className={`relative h-[26px] w-[46px] rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
               enabled ? 'bg-brand-700' : 'bg-slate-400'
             }`}
-            title="Pause AI voice agent"
+            title={enabled ? 'Pause AI voice agent' : 'Enable AI voice agent'}
           >
             <span
               className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow-sm ${

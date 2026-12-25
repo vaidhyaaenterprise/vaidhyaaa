@@ -987,8 +987,9 @@ describe('New clinic welcome', () => {
       'href',
       '/clinic-setup?section=booking',
     );
-    const enable = await screen.findByRole('button', { name: 'Enable' });
-    expect(enable).toBeDisabled();
+    await screen.findByText('Inactive');
+    const toggle = screen.getByRole('switch', { name: 'AI Voice Agent' });
+    expect(toggle).toBeDisabled();
     expect(patchClinicSettings).not.toHaveBeenCalled();
 
     vi.mocked(useClinicSetupStatus).mockReturnValue({
@@ -997,7 +998,7 @@ describe('New clinic welcome', () => {
     vi.mocked(patchClinicSettings).mockResolvedValue({ ...inactiveAgent, agent_enabled: true });
     view.rerender(<HomePageContent />);
     expect(screen.queryByText('3 of 4 steps saved')).not.toBeInTheDocument();
-    fireEvent.click(enable);
+    fireEvent.click(toggle);
     expect(patchClinicSettings).toHaveBeenCalledWith(CLINIC_ID, { agent_enabled: true });
     expect(await screen.findByRole('switch', { name: 'AI Voice Agent' })).toBeChecked();
   });
