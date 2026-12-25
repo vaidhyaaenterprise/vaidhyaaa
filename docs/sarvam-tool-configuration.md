@@ -33,7 +33,7 @@ The tool schema lists supported fields; they are not all required in every reque
 
 **Omit means the key is absent**, not `null`, `""`, `"null"`, `"any"`, a guessed value, or a stale value. For GET tools, omit the query parameter and do not send a JSON body. For POST tools, omit the JSON property. Do not duplicate case-dependent inputs in request headers: the API accepts header fallbacks, so a stale doctor header can accidentally restrict a search even when the query omits doctor_id. Keep genuine authentication headers as configured.
 
-Collect the required information first. Send `session_id` for patient history lookups, cancellation and rescheduling. For other tools, send it only where listed. Keep response status and error fields out of requests.
+Collect the required information first. Send `session_id` for patient history lookups. It is optional for cancellation and rescheduling. For other tools, send it only where listed. Keep response status and error fields out of requests.
 
 | Tool / case | Send | Omit |
 | --- | --- | --- |
@@ -55,8 +55,8 @@ Collect the required information first. Send `session_id` for patient history lo
 | `get_appointment_status` | `clinic_id` and `phone` (caller ID, or another booked number the caller gives) in the query | `session_id`, Interaction ID header, appointment ID, doctor/service/date/time/search fields |
 | `get_patient_names` | `clinic_id`, provider caller `phone`, `service_key`, `session_id` | Patient name, doctor fields, dates and booking fields |
 | `get_patient_doctor` | `clinic_id`, provider caller `phone`, `service_key`, selected `patient_name`, `session_id` | Doctor fields, dates and booking fields |
-| `cancel_appointment` | `clinic_id`, `phone`, `appointment_id`, `session_id` | Doctor/service/date/time/search fields, patient name, slot ID |
-| `reschedule_appointment` write | `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time`, `session_id` | Doctor/service fields, `date`, `time`, both slot-ID fields and all search/overview fields |
+| `cancel_appointment` | `clinic_id`, `phone` (the number the appointment was booked under), `appointment_id`; optional known `session_id` | Doctor/service/date/time/search fields, patient name, slot ID |
+| `reschedule_appointment` write | `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time`; optional known `session_id` | Doctor/service fields, `date`, `time`, both slot-ID fields and all search/overview fields |
 | `clinic_info`, services or location | `clinic_id`, relevant `topic` only | `doctor_id`, `day` and unrelated fields |
 | `clinic_info`, fee | `clinic_id`, `topic=fee`, resolved `doctor_id` | `day` and unrelated fields |
 | `clinic_info`, clinic timing | `clinic_id`, `topic=timing`; `day` only if requested | `doctor_id`; omit `day` for weekly summary |
@@ -226,11 +226,11 @@ GET `/appointment-status`. Send only `clinic_id` and `phone` in the query. No `s
 
 Only use details when this call succeeded, `status_error` is empty and `status_found=true`. The endpoint returns one appointment. Keep these separate from booking-search variables to avoid cancelling/rescheduling a different record.
 
-Cancellation and rescheduling still require the verified caller's own number and `session_id`; for an appointment found under a different number, offer staff assistance instead of cancelling or rescheduling.
+Cancellation and rescheduling need only `clinic_id`, the booked `phone` and `status_appointment_id`; no `session_id`, Interaction ID or OTP is required. For an appointment found under a different number, send that booked number as `phone`.
 
 ## 6. cancel_appointment
 
-POST `/cancel-appointment` after explicit confirmation. Send `clinic_id`, the provider’s caller ID as `phone`, the exact `appointment_id` UUID from status, and the `session_id` returned by resolve_clinic. The phone must match the verified call and the appointment.
+POST `/cancel-appointment` after explicit confirmation. Send `clinic_id`, the number the appointment was booked under as `phone`, and the exact `appointment_id` UUID from status. Include `session_id` only if known; it is not required. The phone must match the appointment. Errors: `phone_required`, `invalid_phone`, `appointment_not_found`, `appointment_not_active`.
 
 | Response field | Save into variable |
 | --- | --- |
@@ -239,11 +239,11 @@ POST `/cancel-appointment` after explicit confirmation. Send `clinic_id`, the pr
 | `submitted` | `cancel_submitted` |
 | `actionRequestId` | `cancel_request_id` |
 
-Check `cancel_error` first. `cancelled=true` means the appointment was cancelled. `cancel_submitted=true` means the clinic must approve the request. For `verified_call_required`, offer staff assistance.
+Check `cancel_error` first. `cancelled=true` means the appointment was cancelled. `cancel_submitted=true` means the clinic must approve the request.
 
 ## 7. reschedule_appointment
 
-POST `/reschedule-appointment`, after confirmation: only `clinic_id`, `phone`, `appointment_id`, `new_date`, `new_time` in HH:mm, and the `session_id` from resolve_clinic. The phone must match the verified call and the appointment. For `verified_call_required`, offer staff assistance. Omit `date`, `time`, both slot IDs and doctor/service/search fields. Check availability separately for the existing appointment's doctor/service.
+POST `/reschedule-appointment`, after confirmation: only `clinic_id`, the booked `phone`, `appointment_id`, `new_date` and `new_time` in HH:mm; include `session_id` only if known. The phone must match the appointment. No session or Interaction ID is required. Omit `date`, `time`, both slot IDs and doctor/service/search fields. Check availability separately for the existing appointment's doctor/service.
 
 | Response field | Save into variable |
 | --- | --- |
