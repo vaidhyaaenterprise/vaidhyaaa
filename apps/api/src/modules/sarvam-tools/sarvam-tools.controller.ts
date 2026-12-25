@@ -1047,8 +1047,8 @@ export class SarvamToolsController {
     const clinicId = await this.readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
-    const caller = await this.verifiedCaller(clinicId, b, req);
-    if (!caller) return { error: 'verified_call_required' };
+    const caller = await this.phoneCaller(clinicId, b, req);
+    if ('error' in caller) return { error: caller.error };
     const appointment = await this.resolveAppointmentRef(
       clinicId,
       caller.phoneVariants,
@@ -1091,8 +1091,8 @@ export class SarvamToolsController {
     const clinicId = await this.readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
 
-    const caller = await this.verifiedCaller(clinicId, b, req);
-    if (!caller) return { error: 'verified_call_required' };
+    const caller = await this.phoneCaller(clinicId, b, req);
+    if ('error' in caller) return { error: caller.error };
     const appointmentRef = readParam(b, req, 'appointment_id');
     const newTime = readParam(b, req, 'new_time');
     const newDate = readParam(b, req, 'new_date');
@@ -1576,6 +1576,45 @@ export class SarvamToolsController {
     const verifiedPhoneVariants = session ? verifiedCallerPhoneVariants(session, phone) : null;
     if (!verifiedPhoneVariants) return null;
     return { sessionId, phoneVariants: verifiedPhoneVariants };
+  }
+
+  /**
+   * Cancel/reschedule caller: only clinic_id + phone are required. A verified
+   * session (session_id or Sarvam interaction header) is reused when supplied;
+   * otherwise the pending request's session is reused for idempotent retries,
+   * or a new voice-call session is created to own the request and slot hold.
+   */
+  private async phoneCaller(
+    clinicId: string,
+    body: Record<string, unknown>,
+    request: FastifyRequest,
+  ): Promise<{ error: string } | { sessionId: string; phoneVariants: string[] }> {
+    const phone = readParam(body, request, 'phone');
+    if (!phone) return { error: 'phone_required' };
+    const phoneVariants = patientLookupPhoneVariants(phone);
+    if (!phoneVariants) return { error: 'invalid_phone' };
+
+    const verified = await this.verifiedCaller(clinicId, body, request);
+    if (verified) return { sessionId: verified.sessionId, phoneVariants };
+    const interactionId = readSarvamInteractionId(request.headers[SARVAM_INTERACTION_ID_HEADER]);
+    if (interactionId) {
+      const [session] = await this.repos.conversationSessions.findBySarvamInteractionId(
+        clinicId,
+        interactionId,
+      );
+      if (session) return { sessionId: session.id, phoneVariants };
+    }
+
+    const appointmentId = readParam(body, request, 'appointment_id');
+    if (appointmentId && uuidSchema.safeParse(appointmentId).success) {
+      const [pending] = await this.repos.appointmentLifecycle.findPendingActionRequest({
+        clinicId,
+        appointmentId,
+        requestType: 'reschedule',
+      });
+      if (pending?.sourceSessionId) return { sessionId: pending.sourceSessionId, phoneVariants };
+    }
+    return { sessionId: await this.createSarvamSession(clinicId, phone), phoneVariants };
   }
 
   private async resolveAppointmentRef(
