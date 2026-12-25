@@ -496,28 +496,20 @@ export class SlotHoldService {
       if (!ACTIVE_APPOINTMENT_STATUSES.some((status) => status === appointment.status)) {
         return { error: 'appointment_not_active' } as const;
       }
-      const [settings] = await repositories.clinics.findClinicSettings(input.clinicId);
-      const cancelled = settings?.allowPatientAutoCancel === true;
-      if (cancelled) {
-        await this.cancelLockedAppointment(tx, appointment);
-        await repositories.appointmentLifecycle.rejectPendingActionRequestsForAppointment(
-          input.clinicId,
-          input.appointmentId,
-        );
-      } else {
-        const [pending] = await repositories.appointmentLifecycle.findPendingActionRequest({
-          clinicId: input.clinicId,
-          appointmentId: input.appointmentId,
-          requestType: 'cancel',
-        });
-        if (pending) return { cancelled, actionRequestId: pending.id } as const;
-      }
+      // Patient cancellations are always applied immediately for every clinic;
+      // the clinic's allow_patient_auto_cancel setting is no longer consulted.
+      const cancelled = true as boolean;
+      await this.cancelLockedAppointment(tx, appointment);
+      await repositories.appointmentLifecycle.rejectPendingActionRequestsForAppointment(
+        input.clinicId,
+        input.appointmentId,
+      );
       const [request] = await repositories.appointmentLifecycle.insertActionRequest({
         clinicId: input.clinicId,
         appointmentId: input.appointmentId,
         requestType: 'cancel',
         requestedBy: 'patient_call',
-        status: cancelled ? 'completed' : 'pending',
+        status: 'completed',
         reason: 'Patient confirmed the cancellation request during the call.',
         sourceSessionId: input.sessionId,
       });

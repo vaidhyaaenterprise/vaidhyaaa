@@ -124,7 +124,7 @@ describe('portal security controls on the migrated database', () => {
     expect(admin.json().data.patients[0].history).toHaveLength(2);
   });
 
-  it('keeps an appointment confirmed when a verified call submits a cancellation for clinic approval', async () => {
+  it('cancels immediately even when the clinic setting disables auto-cancel', async () => {
     const { database } = app.get(DatabaseService);
     const [appointment] = await database.execute<{ id: string }>(sql`
       INSERT INTO appointment_requests (
@@ -157,13 +157,13 @@ describe('portal security controls on the migrated database', () => {
         phone: '9990000062',
       },
     });
-    expect(result.json()).toMatchObject({ cancelled: false, submitted: true, error: '' });
+    expect(result.json()).toMatchObject({ cancelled: true, submitted: false, error: '' });
     const [stored] = await database.execute<{ status: string; request_status: string }>(sql`
       SELECT a.status, r.status AS request_status
       FROM appointment_requests a JOIN appointment_action_requests r
         ON r.clinic_id = a.clinic_id AND r.appointment_id = a.id
       WHERE a.id = ${appointment!.id} AND r.request_type = 'cancel'
     `);
-    expect(stored).toMatchObject({ status: 'confirmed', request_status: 'pending' });
+    expect(stored).toMatchObject({ status: 'cancelled', request_status: 'completed' });
   });
 });

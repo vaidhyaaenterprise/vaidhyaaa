@@ -483,12 +483,12 @@ describe('A05B active-state LLM interpreter', () => {
       try {
         const confirm = await sendMessage(app, sessionId, 'seri', 'a05b_23_cancel_2');
         expect(interpretSpy).toHaveBeenCalled();
-        expect(confirm.assistant_message.reply_template_key).toBe('cancel.request_submitted');
+        expect(confirm.assistant_message.reply_template_key).toBe('cancel.completed');
         const [request] = await sql`
           SELECT request_type, status FROM appointment_action_requests
           WHERE source_session_id = ${sessionId}
         `;
-        expect(request).toEqual({ request_type: 'cancel', status: 'pending' });
+        expect(request).toEqual({ request_type: 'cancel', status: 'completed' });
       } finally {
         interpretSpy.mockRestore();
       }

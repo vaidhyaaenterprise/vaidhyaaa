@@ -301,7 +301,7 @@ describe('A05 cancel, reschedule, handoff, and emergency', () => {
     expect(actions[0]?.count).toBe(0);
   });
 
-  it('routes a verified native cancellation to clinic approval when configured', async () => {
+  it('cancels immediately even when the clinic setting disables auto-cancel', async () => {
     const phone = '+919222222598';
     await bookAppointmentForPhone(app, phone, bookingDate);
     const sessionId = await createConversation(app, phone);
@@ -313,13 +313,13 @@ describe('A05 cancel, reschedule, handoff, and emergency', () => {
       const prompt = await sendMessage(app, sessionId, 'Appointment cancel pannunga', 'review_c_1');
       expect(prompt.assistant_message.reply_template_key).toBe('cancel.confirm');
       const result = await sendMessage(app, sessionId, 'Seri', 'review_c_2');
-      expect(result.assistant_message.reply_template_key).toBe('cancel.request_submitted');
+      expect(result.assistant_message.reply_template_key).toBe('cancel.completed');
       const [stored] = await sql`
         SELECT a.status, r.status AS request_status FROM appointment_requests a
         JOIN appointment_action_requests r ON r.clinic_id = a.clinic_id AND r.appointment_id = a.id
         WHERE a.patient_phone = ${phone} AND r.source_session_id = ${sessionId}
       `;
-      expect(stored).toEqual({ status: 'pending_confirmation', request_status: 'pending' });
+      expect(stored).toEqual({ status: 'cancelled', request_status: 'completed' });
     } finally {
       await sql`
         UPDATE clinic_settings SET allow_patient_auto_cancel = true
