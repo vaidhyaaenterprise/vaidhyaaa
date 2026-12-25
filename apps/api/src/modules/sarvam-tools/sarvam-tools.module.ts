@@ -5,6 +5,7 @@ import { DatabaseModule } from '../database/database.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { PatientActionModule } from '../patient-action/patient-action.module';
 import { SlotsModule } from '../slots/slots.module';
+import { AppointmentStatusVerificationService } from './appointment-status-verification.service';
 import { SarvamToolsController } from './sarvam-tools.controller';
 
 @Module({
@@ -17,5 +18,6 @@ import { SarvamToolsController } from './sarvam-tools.controller';
     AdaptersModule,
   ],
   controllers: [SarvamToolsController],
+  providers: [AppointmentStatusVerificationService],
 })
 export class SarvamToolsModule {}

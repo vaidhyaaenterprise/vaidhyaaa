@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APPOINTMENT_STATUS_OTP_PURPOSE,
   normalizeWhatsAppRecipient,
   renderWhatsAppMessage,
   WHATSAPP_TEMPLATE_KEYS,
@@ -89,6 +90,17 @@ describe('fixed WhatsApp notification templates', () => {
       renderWhatsAppMessage('whatsapp.otp', { otp: '123456', message: 'Unexpected marketing' }),
     ).toBe('Your Vaidhyaa verification code is 123456. Do not share this code with anyone.');
     expect(() => renderWhatsAppMessage('whatsapp.otp', { otp: '12345<script>' })).toThrow();
+  });
+
+  it('identifies the appointment status code and its permitted use', () => {
+    expect(
+      renderWhatsAppMessage('whatsapp.otp', {
+        otp: '012345',
+        purpose: APPOINTMENT_STATUS_OTP_PURPOSE,
+      }),
+    ).toBe(
+      'Your Vaidhyaa appointment status code is 012345. Use it only on the clinic call you approved. Ignore this message if you did not request the code.',
+    );
   });
 
   it('matches the requested patient confirmation format without exposing the booking ID', () => {

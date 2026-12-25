@@ -3,6 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import type { ApiEnv } from '@vaidya/config';
 import type { DatabaseConnection, Repositories } from '@vaidya/db';
 import type { ServiceRouterAdapter } from '@vaidya/shared';
+import type { AppointmentStatusVerificationService } from '../src/modules/sarvam-tools/appointment-status-verification.service';
 import { SarvamToolsController } from '../src/modules/sarvam-tools/sarvam-tools.controller';
 import type { SlotService } from '../src/modules/slots/slot.service';
 import type { SlotHoldService } from '../src/modules/slots/slot-hold.service';
@@ -50,6 +51,7 @@ function setup(rows = slots) {
     {} as StaffNotificationService,
     {} as ServiceRouterAdapter,
     {} as ApiEnv,
+    {} as AppointmentStatusVerificationService,
   );
   const repos = {
     clinics: {

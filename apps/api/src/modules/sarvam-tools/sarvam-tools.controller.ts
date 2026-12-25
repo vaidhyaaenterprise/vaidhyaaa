@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Header, Headers, Inject, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Inject,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import { type ApiEnv } from '@vaidya/config';
@@ -44,6 +55,7 @@ import {
 import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
 import { SkipApiEnvelope } from '../../common/decorators/skip-api-envelope.decorator';
 import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../../common/verified-caller';
+import { AppointmentStatusVerificationService } from './appointment-status-verification.service';
 import { publicService, resolveSarvamRouting, type RoutingService } from './sarvam-routing';
 import {
   availabilityOverview,
@@ -301,6 +313,8 @@ export class SarvamToolsController {
     @Inject(ADAPTER_TOKENS.ServiceRouterAdapter)
     private readonly serviceRouter: ServiceRouterAdapter,
     @Inject(API_ENV) private readonly env: ApiEnv,
+    @Inject(AppointmentStatusVerificationService)
+    private readonly statusVerification: AppointmentStatusVerificationService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -1369,24 +1383,81 @@ export class SarvamToolsController {
     const b = parseBody(query);
     const clinicId = await this.readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
+    if (!uuidSchema.safeParse(clinicId).success) return { error: 'invalid_clinic_id', found: false };
     const phone = readParam(b, req, 'phone');
     if (!phone) return { error: 'phone_required' };
-    if (!patientLookupPhoneVariants(phone)) return { error: 'invalid_phone', found: false };
-    const interactionId = readSarvamInteractionId(req.headers[SARVAM_INTERACTION_ID_HEADER]);
-    let verifiedPhones: string[] | null | undefined;
-    if (interactionId) {
-      const [session] = await this.repos.conversationSessions.findBySarvamInteractionId(
-        clinicId,
-        interactionId,
-      );
-      verifiedPhones = session ? verifiedCallerPhoneVariants(session, phone) : null;
-    } else {
-      verifiedPhones = (await this.verifiedCaller(clinicId, b, req))?.phoneVariants;
-    }
-    if (!verifiedPhones) return { error: 'verified_call_required', found: false };
+    const phoneVariants = patientLookupPhoneVariants(phone);
+    if (!phoneVariants) return { error: 'invalid_phone', found: false };
 
-    const candidates = await this.appointmentLookup.listAppointmentCandidates(clinicId, verifiedPhones);
-    if (candidates.length === 0) return { found: false, error: '' };
+    // Lookup by clinic_id + phone only; no session_id / Sarvam interaction verification.
+    return this.lookupAppointmentStatus(clinicId, phoneVariants);
+  }
+
+  @Post('appointment-status/request-code')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store, private')
+  async requestAppointmentStatusCode(@Body() body: unknown, @Req() req: FastifyRequest) {
+    const b = parseBody(body);
+    const call = await this.appointmentStatusCall(b, req);
+    if ('error' in call) return { error: call.error, challengeId: '' };
+    const phone = readString(b.phone);
+    if (!phone) return { error: 'phone_required', challengeId: '' };
+    return this.statusVerification.requestCode(call, phone);
+  }
+
+  @Post('appointment-status/verify-code')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store, private')
+  async verifyAppointmentStatusCode(@Body() body: unknown, @Req() req: FastifyRequest) {
+    const b = parseBody(body);
+    const call = await this.appointmentStatusCall(b, req);
+    if ('error' in call) return { error: call.error, found: false };
+    const phone = readString(b.phone);
+    const challengeId = readString(b.challenge_id);
+    const otp = readString(b.otp);
+    if (!phone || !challengeId || !otp)
+      return { error: 'verification_code_required', found: false };
+
+    const verifiedPhones = await this.statusVerification.verifyCode(call, phone, challengeId, otp);
+    if (!verifiedPhones) return { error: 'invalid_or_expired_code', found: false };
+    const status = await this.lookupAppointmentStatus(call.clinicId, verifiedPhones);
+    if (!status.found) return status;
+
+    return {
+      found: true,
+      error: '',
+      status: status.status,
+      statusDisplay: status.statusDisplay,
+      patientName: status.patientName,
+      doctorName: status.doctorName,
+      dateDisplay: status.dateDisplay,
+      timeText: status.timeText,
+    };
+  }
+
+  private async appointmentStatusCall(body: Record<string, unknown>, req: FastifyRequest) {
+    const clinicId = readParam(body, req, 'clinic_id');
+    if (!clinicId) return { error: 'clinic_id_required' } as const;
+    if (!uuidSchema.safeParse(clinicId).success) return { error: 'invalid_clinic_id' } as const;
+    const interactionId = readSarvamInteractionId(req.headers[SARVAM_INTERACTION_ID_HEADER]);
+    if (!interactionId) return { error: 'verified_call_required' } as const;
+
+    const [session] = await this.repos.conversationSessions.findBySarvamInteractionId(
+      clinicId,
+      interactionId,
+    );
+    if (!session?.verifiedCallerPhone || !verifiedCallerPhoneVariants(session)) {
+      return { error: 'verified_call_required' } as const;
+    }
+    return { clinicId, sessionId: session.id, callerPhone: session.verifiedCallerPhone };
+  }
+
+  private async lookupAppointmentStatus(clinicId: string, verifiedPhones: string[]) {
+    const candidates = await this.appointmentLookup.listAppointmentCandidates(
+      clinicId,
+      verifiedPhones,
+    );
+    if (candidates.length === 0) return { found: false, error: '' } as const;
 
     const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
       clinicId,
@@ -1396,14 +1467,14 @@ export class SarvamToolsController {
       !appointment?.patientPhone ||
       !verifiedPhones.includes(appointment.patientPhone.replace(/\D/g, ''))
     ) {
-      return { found: false, error: '' };
+      return { found: false, error: '' } as const;
     }
 
     const [doctor] = await this.repos.doctors.findDoctorById(clinicId, appointment.doctorId);
     const parsedTime = parseClinicStartTime(appointment.appointmentStart);
 
     return {
-      found: true,
+      found: true as const,
       error: '',
       appointmentId: appointment.id,
       status: appointment.status,
