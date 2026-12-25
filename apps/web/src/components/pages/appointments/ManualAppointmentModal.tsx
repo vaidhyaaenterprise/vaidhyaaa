@@ -937,7 +937,6 @@ export function ManualAppointmentModal({
                 id="manual-patient-phone"
                 value={formData.patientPhone}
                 onValueChange={(value) => setFormData({ ...formData, patientPhone: value })}
-                placeholder="9876543210"
                 minLength={10}
                 maxLength={10}
                 autoComplete="tel-national"

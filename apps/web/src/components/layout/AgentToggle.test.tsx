@@ -84,32 +84,38 @@ describe('AgentToggle', () => {
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
     render(<AgentToggle setupStatus="complete" />);
-    const enable = await screen.findByRole('button', { name: 'Enable' });
+    await screen.findByText('Inactive');
+    const toggle = screen.getByRole('switch', { name: 'AI Voice Agent' });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
     expect(state.fetch).toHaveBeenCalledWith(FIRST, expect.any(AbortSignal));
     act(() => {
-      fireEvent.click(enable);
-      fireEvent.click(enable);
+      fireEvent.click(toggle);
+      fireEvent.click(toggle);
     });
     expect(state.patch).toHaveBeenCalledOnce();
     expect(state.patch).toHaveBeenCalledWith(FIRST, { agent_enabled: true });
-    expect(enable).toBeDisabled();
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
     expect(screen.getByText('Enabling…')).toBeInTheDocument();
     await act(async () => change.resolve(settings(true)));
-    expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeChecked();
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeEnabled();
   });
 
   it('keeps enable disabled until the four-step clinic setup is complete', async () => {
     const view = render(<AgentToggle setupStatus="incomplete" />);
-    const enable = await screen.findByRole('button', { name: 'Enable' });
-    expect(enable).toBeDisabled();
-    expect(enable).toHaveAccessibleDescription(
+    await screen.findByText('Inactive');
+    const toggle = screen.getByRole('switch', { name: 'AI Voice Agent' });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(
       'Complete the setup steps below to enable the voice agent.',
     );
-    fireEvent.click(enable);
+    fireEvent.click(toggle);
     expect(state.patch).not.toHaveBeenCalled();
 
     view.rerender(<AgentToggle setupStatus="complete" />);
-    expect(enable).toBeEnabled();
+    expect(toggle).toBeEnabled();
     expect(
       screen.queryByText('Complete the setup steps below to enable the voice agent.'),
     ).not.toBeInTheDocument();
@@ -145,7 +151,8 @@ describe('AgentToggle', () => {
     expect(screen.getByText('Pausing…')).toBeInTheDocument();
     await act(async () => change.resolve(settings(false)));
     expect(screen.getByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enable' })).toBeEnabled();
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
   });
 
   it('requests a number from the Home card and waits for acknowledgement', async () => {
@@ -181,7 +188,8 @@ describe('AgentToggle', () => {
     );
     state.fetch.mockResolvedValue(settings(false));
     fireEvent.focus(window);
-    expect(await screen.findByRole('button', { name: 'Enable' })).toBeEnabled();
+    await screen.findByText('Inactive');
+    expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeEnabled();
   });
 
   it('keeps the pending action label when the settings event arrives before the request resolves', async () => {
@@ -272,7 +280,7 @@ describe('AgentToggle', () => {
     await screen.findByText('Inactive');
     await act(async () => oldRead.resolve(settings(true)));
     expect(screen.getByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enable' })).toBeEnabled();
+    expect(screen.getByRole('switch', { name: 'AI Voice Agent' })).toBeEnabled();
   });
 
   it('ignores a previous clinic mutation response and allows the next clinic to be controlled', async () => {
