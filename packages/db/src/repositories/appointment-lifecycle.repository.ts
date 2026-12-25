@@ -205,6 +205,27 @@ export class AppointmentLifecycleRepository {
       .orderBy(appointmentRequests.appointmentStart);
   }
 
+  /** Latest active appointment for today (clinic local time) whose start time has already passed. */
+  findPassedTodayAppointmentByPhone(clinicId: string, patientPhone: string[]) {
+    return this.db
+      .select()
+      .from(appointmentRequests)
+      .where(
+        and(
+          eq(appointmentRequests.clinicId, clinicId),
+          inArray(
+            sql`regexp_replace(${appointmentRequests.patientPhone}, '[^0-9]', '', 'g')`,
+            patientPhone,
+          ),
+          inArray(appointmentRequests.status, [...ACTIVE_APPOINTMENT_STATUSES]),
+          sql`${appointmentRequests.appointmentStart} <= ${clinicLocalNow(clinicId)}`,
+          sql`${appointmentRequests.appointmentStart}::date = (${clinicLocalNow(clinicId)})::date`,
+        ),
+      )
+      .orderBy(desc(appointmentRequests.appointmentStart))
+      .limit(1);
+  }
+
   findAppointmentById(clinicId: string, appointmentId: string) {
     return this.db
       .select()
