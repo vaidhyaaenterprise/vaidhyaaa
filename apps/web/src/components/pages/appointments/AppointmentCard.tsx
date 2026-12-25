@@ -2,8 +2,11 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { useActiveClinicId } from '@/hooks/useActiveClinicId';
+import { fetchAvailableAppointmentSlots } from '@/lib/api/appointments';
+import { isAbortError } from '@/lib/api/client';
 import { EditablePatientName } from './EditablePatientName';
 import type { Appointment } from './types';
 
@@ -31,15 +34,23 @@ export function AppointmentCard({
   onViewHistory,
 }: AppointmentCardProps) {
   const { effectiveRole, clinicRole } = useAuth();
+  const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
+  const { doctorId, serviceId, appointmentDate, appointmentTime } = appointment;
   const currentDoctorId = clinicRole?.doctor_id;
   const isOwnAppointment = currentDoctorId ? currentDoctorId === appointment.doctorId : false;
 
   const [isEditingTime, setIsEditingTime] = useState(false);
-  const [editedDate, setEditedDate] = useState(appointment.appointmentDate);
-  const [editedTime, setEditedTime] = useState(appointment.appointmentTime);
+  const [editedDate, setEditedDate] = useState(appointmentDate);
+  const [editedTime, setEditedTime] = useState('');
   const [isSavingTime, setIsSavingTime] = useState(false);
   const [editTimeError, setEditTimeError] = useState<string | null>(null);
+  const [slotReload, setSlotReload] = useState(0);
+  const [slotResult, setSlotResult] = useState<{
+    key: string;
+    times: string[];
+    error: string | null;
+  } | null>(null);
   const [isMarkingVisited, setIsMarkingVisited] = useState(false);
   const [isSavingVisit, setIsSavingVisit] = useState(false);
   const [visitError, setVisitError] = useState<string | null>(null);
@@ -48,7 +59,24 @@ export function AppointmentCard({
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
-  const canEdit = isAdmin;
+  const canEditTime = isAdmin && appointment.status === 'confirmed' && Boolean(onEditTime);
+  const editDateAllowed = Boolean(
+    editedDate && (!minimumEditDate || editedDate >= minimumEditDate),
+  );
+  const shouldLoadSlots = isEditingTime && canEditTime && editDateAllowed;
+  const slotKey = [
+    clinicId,
+    doctorId,
+    serviceId,
+    appointmentDate,
+    appointmentTime,
+    editedDate,
+    slotReload,
+  ].join('/');
+  const currentSlots = shouldLoadSlots && slotResult?.key === slotKey ? slotResult : null;
+  const availableTimes = currentSlots?.times ?? [];
+  const isLoadingSlots = shouldLoadSlots && Boolean(clinicId) && !currentSlots;
+  const hasSelectedTime = shouldLoadSlots && availableTimes.includes(editedTime);
   // The confirmation and reschedule lifecycle endpoints are clinic-admin-only.
   // Doctors can still mark their own confirmed appointments as visited.
   const canConfirm = isAdmin;
@@ -58,6 +86,61 @@ export function AppointmentCard({
   );
   const canMarkVisited = hasMarkVisitedPermission && isScheduledForToday;
 
+  useEffect(() => {
+    if (!shouldLoadSlots || !clinicId) return;
+    const controller = new AbortController();
+
+    const loadSlots = async () => {
+      try {
+        const slots = await fetchAvailableAppointmentSlots(
+          clinicId,
+          { doctor_id: doctorId, clinic_service_id: serviceId, date: editedDate },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+
+        const times = new Set<string>();
+        for (const slot of slots) {
+          const [, date, time] =
+            slot.appointment_start.trim().match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/) ?? [];
+          if (
+            date === editedDate &&
+            time &&
+            slot.doctor_id === doctorId &&
+            slot.clinic_service_id === serviceId &&
+            slot.available_count > 0 &&
+            (date !== appointmentDate || time !== appointmentTime)
+          ) {
+            times.add(time);
+          }
+        }
+        setSlotResult({ key: slotKey, times: [...times].sort(), error: null });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setSlotResult({
+          key: slotKey,
+          times: [],
+          error:
+            error instanceof Error && !isAbortError(error)
+              ? error.message
+              : 'Unable to load available times.',
+        });
+      }
+    };
+
+    void loadSlots();
+    return () => controller.abort();
+  }, [
+    appointmentDate,
+    appointmentTime,
+    clinicId,
+    doctorId,
+    editedDate,
+    serviceId,
+    shouldLoadSlots,
+    slotKey,
+  ]);
+
   const handleConfirm = () => {
     if (onConfirm && canConfirm) {
       onConfirm(appointment.id);
@@ -65,7 +148,7 @@ export function AppointmentCard({
   };
 
   const handleEditTimeSave = async () => {
-    if (!onEditTime || !canEdit || !editedDate || !editedTime || isSavingTime) {
+    if (!onEditTime || !hasSelectedTime || isSavingTime) {
       return;
     }
 
@@ -78,6 +161,7 @@ export function AppointmentCard({
       setEditTimeError(
         error instanceof Error ? error.message : 'Unable to update the appointment time.',
       );
+      setSlotReload((previous) => previous + 1);
     } finally {
       setIsSavingTime(false);
     }
@@ -261,11 +345,15 @@ export function AppointmentCard({
           </button>
         )}
 
-        {appointment.status === 'confirmed' && canEdit && (
+        {canEditTime && (
           <button
+            type="button"
+            aria-expanded={isEditingTime}
             onClick={() => {
-              setEditedDate(appointment.appointmentDate);
-              setEditedTime(appointment.appointmentTime);
+              if (isEditingTime) return;
+              setEditedDate(appointmentDate);
+              setEditedTime('');
+              setSlotResult(null);
               setEditTimeError(null);
               setIsEditingTime(true);
             }}
@@ -328,7 +416,7 @@ export function AppointmentCard({
         </div>
       ) : null}
 
-      {isEditingTime && (
+      {isEditingTime && canEditTime && (
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="mb-2 grid gap-2 sm:grid-cols-2">
             <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -339,6 +427,8 @@ export function AppointmentCard({
                 value={editedDate}
                 onChange={(e) => {
                   setEditedDate(e.target.value);
+                  setEditedTime('');
+                  setSlotResult(null);
                   setEditTimeError(null);
                 }}
                 disabled={isSavingTime}
@@ -347,32 +437,64 @@ export function AppointmentCard({
             </label>
             <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Appointment time
-              <input
-                type="time"
-                value={editedTime}
+              <select
+                value={hasSelectedTime ? editedTime : ''}
                 onChange={(e) => {
                   setEditedTime(e.target.value);
                   setEditTimeError(null);
                 }}
-                disabled={isSavingTime}
+                aria-busy={isLoadingSlots}
+                disabled={isSavingTime || availableTimes.length === 0}
                 className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold normal-case tracking-normal text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
-              />
+              >
+                <option value="">
+                  {isLoadingSlots ? 'Loading slots…' : 'Select an available time'}
+                </option>
+                {availableTimes.map((time) => (
+                  <option key={time} value={time}>
+                    {formatTime(time)}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
+          {currentSlots?.error ? (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+              <p role="alert" className="font-semibold text-red-600">
+                {currentSlots.error}
+              </p>
+              <button
+                type="button"
+                onClick={() => setSlotReload((previous) => previous + 1)}
+                className="font-bold text-brand-700 hover:underline"
+              >
+                Retry loading slots
+              </button>
+            </div>
+          ) : editedDate && !editDateAllowed ? (
+            <p role="status" className="mb-2 text-xs text-slate-600">
+              Choose today or a later date.
+            </p>
+          ) : currentSlots && availableTimes.length === 0 && !editTimeError ? (
+            <p role="status" className="mb-2 text-xs text-slate-600">
+              No available slots for this date. Choose another date.
+            </p>
+          ) : null}
           <div className="mb-2 flex items-center gap-2">
             <button
+              type="button"
               onClick={() => void handleEditTimeSave()}
-              disabled={isSavingTime || !editedDate || !editedTime}
+              disabled={isSavingTime || !hasSelectedTime}
               className="rounded-lg border-2 border-green-300 bg-green-50 px-3 py-1.5 text-xs font-bold text-green-700 hover:bg-green-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSavingTime ? 'Saving…' : 'Save'}
             </button>
             <button
+              type="button"
               disabled={isSavingTime}
               onClick={() => {
                 setIsEditingTime(false);
-                setEditedDate(appointment.appointmentDate);
-                setEditedTime(appointment.appointmentTime);
+                setEditedTime('');
                 setEditTimeError(null);
               }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
