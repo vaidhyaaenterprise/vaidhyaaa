@@ -4,7 +4,6 @@ import {
   Get,
   Header,
   Headers,
-  HttpCode,
   Inject,
   Post,
   Query,
@@ -55,7 +54,6 @@ import {
 import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
 import { SkipApiEnvelope } from '../../common/decorators/skip-api-envelope.decorator';
 import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../../common/verified-caller';
-import { AppointmentStatusVerificationService } from './appointment-status-verification.service';
 import { publicService, resolveSarvamRouting, type RoutingService } from './sarvam-routing';
 import {
   availabilityOverview,
@@ -313,8 +311,6 @@ export class SarvamToolsController {
     @Inject(ADAPTER_TOKENS.ServiceRouterAdapter)
     private readonly serviceRouter: ServiceRouterAdapter,
     @Inject(API_ENV) private readonly env: ApiEnv,
-    @Inject(AppointmentStatusVerificationService)
-    private readonly statusVerification: AppointmentStatusVerificationService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -1393,63 +1389,35 @@ export class SarvamToolsController {
     return this.lookupAppointmentStatus(clinicId, phoneVariants);
   }
 
-  @Post('appointment-status/request-code')
-  @HttpCode(200)
-  @Header('Cache-Control', 'no-store, private')
-  async requestAppointmentStatusCode(@Body() body: unknown, @Req() req: FastifyRequest) {
-    const b = parseBody(body);
-    const call = await this.appointmentStatusCall(b, req);
-    if ('error' in call) return { error: call.error, challengeId: '' };
-    const phone = readString(b.phone);
-    if (!phone) return { error: 'phone_required', challengeId: '' };
-    return this.statusVerification.requestCode(call, phone);
-  }
-
-  @Post('appointment-status/verify-code')
-  @HttpCode(200)
-  @Header('Cache-Control', 'no-store, private')
-  async verifyAppointmentStatusCode(@Body() body: unknown, @Req() req: FastifyRequest) {
-    const b = parseBody(body);
-    const call = await this.appointmentStatusCall(b, req);
-    if ('error' in call) return { error: call.error, found: false };
-    const phone = readString(b.phone);
-    const challengeId = readString(b.challenge_id);
-    const otp = readString(b.otp);
-    if (!phone || !challengeId || !otp)
-      return { error: 'verification_code_required', found: false };
-
-    const verifiedPhones = await this.statusVerification.verifyCode(call, phone, challengeId, otp);
-    if (!verifiedPhones) return { error: 'invalid_or_expired_code', found: false };
-    const status = await this.lookupAppointmentStatus(call.clinicId, verifiedPhones);
-    if (!status.found) return status;
-
-    return {
-      found: true,
-      error: '',
-      status: status.status,
-      statusDisplay: status.statusDisplay,
-      patientName: status.patientName,
-      doctorName: status.doctorName,
-      dateDisplay: status.dateDisplay,
-      timeText: status.timeText,
-    };
-  }
-
-  private async appointmentStatusCall(body: Record<string, unknown>, req: FastifyRequest) {
-    const clinicId = readParam(body, req, 'clinic_id');
-    if (!clinicId) return { error: 'clinic_id_required' } as const;
-    if (!uuidSchema.safeParse(clinicId).success) return { error: 'invalid_clinic_id' } as const;
-    const interactionId = readSarvamInteractionId(req.headers[SARVAM_INTERACTION_ID_HEADER]);
-    if (!interactionId) return { error: 'verified_call_required' } as const;
-
-    const [session] = await this.repos.conversationSessions.findBySarvamInteractionId(
+  /**
+   * No upcoming appointment: report `appointment_time_passed` only when an active
+   * appointment was booked for today and its time has already gone. Appointments
+   * from earlier days are treated as no appointment.
+   */
+  private async noUpcomingAppointment(clinicId: string, phones: string[]) {
+    const [passed] = await this.repos.appointmentLifecycle.findPassedTodayAppointmentByPhone(
       clinicId,
-      interactionId,
+      phones,
     );
-    if (!session?.verifiedCallerPhone || !verifiedCallerPhoneVariants(session)) {
-      return { error: 'verified_call_required' } as const;
-    }
-    return { clinicId, sessionId: session.id, callerPhone: session.verifiedCallerPhone };
+    if (!passed) return { found: false, error: 'no_appointment_found' } as const;
+
+    const [doctor] = await this.repos.doctors.findDoctorById(clinicId, passed.doctorId);
+    const parsedTime = parseClinicStartTime(passed.appointmentStart);
+    return {
+      found: false as const,
+      error: 'appointment_time_passed',
+      appointmentId: passed.id,
+      status: passed.status,
+      doctorName: doctor?.name ?? 'Doctor',
+      patientName: passed.patientName,
+      startTime: passed.appointmentStart,
+      date: parsedTime?.date ?? passed.appointmentStart.slice(0, 10),
+      dateDisplay: parsedTime
+        ? formatDateDisplay(parsedTime.date)
+        : passed.appointmentStart.slice(0, 10),
+      time: passed.appointmentStart.slice(11, 16),
+      timeText: formatTimeText(passed.appointmentStart),
+    };
   }
 
   private async lookupAppointmentStatus(clinicId: string, verifiedPhones: string[]) {
@@ -1457,7 +1425,7 @@ export class SarvamToolsController {
       clinicId,
       verifiedPhones,
     );
-    if (candidates.length === 0) return { found: false, error: '' } as const;
+    if (candidates.length === 0) return this.noUpcomingAppointment(clinicId, verifiedPhones);
 
     const [appointment] = await this.repos.appointmentLifecycle.findAppointmentById(
       clinicId,
@@ -1467,7 +1435,7 @@ export class SarvamToolsController {
       !appointment?.patientPhone ||
       !verifiedPhones.includes(appointment.patientPhone.replace(/\D/g, ''))
     ) {
-      return { found: false, error: '' } as const;
+      return { found: false, error: 'no_appointment_found' } as const;
     }
 
     const [doctor] = await this.repos.doctors.findDoctorById(clinicId, appointment.doctorId);
@@ -1484,8 +1452,6 @@ export class SarvamToolsController {
       doctorName: doctor?.name ?? 'Doctor',
       clinicServiceId: appointment.clinicServiceId,
       patientName: appointment.patientName,
-      patientPhone: appointment.patientPhone,
-      reasonForVisit: appointment.reasonForVisit,
       startTime: appointment.appointmentStart,
       date: parsedTime?.date ?? appointment.appointmentStart.slice(0, 10),
       dateDisplay: parsedTime

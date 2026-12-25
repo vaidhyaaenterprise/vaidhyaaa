@@ -52,9 +52,7 @@ Collect the required information first. Send `session_id` for patient history lo
 | Any overview for all eligible doctors | Optionally add genuine non-empty same-service `exclude_doctor_ids` | Both doctor fields |
 | Exact-time recheck after overview | Date lookup base plus exact `time`; add chosen doctor ID only if specified, otherwise optional genuine exclusions | `mode`, range dates, `time_preference`, `after_time`, `before_time`, `doctor_name` |
 | `create_appointment` / `create_appointment_fast` | `clinic_id`, `patient_name`, confirmed appointment contact as `phone`, `reason_for_visit`, accepted `doctor_id`, `clinic_service_id`, `date`, `time`, caller's `is_followup`; known `session_id` | `slot_id`, `doctor_name`, `service_key`, search/overview fields, exclusions, `appointment_id` |
-| `get_appointment_status` | `clinic_id` and provider caller `phone` in the query, **Interaction ID** in the `X-Sarvam-Interaction-Id` header | `session_id`, appointment ID, doctor/service/date/time/search fields |
-| `request_appointment_status_code` | `clinic_id` and booked `phone` in the JSON body, **Interaction ID** header | `session_id`, caller phone and appointment details |
-| `verify_appointment_status_code` | `clinic_id`, booked `phone`, returned `challenge_id`, and received `otp` as a six-digit string in the JSON body, **Interaction ID** header | `session_id`, appointment ID, caller phone and other fields |
+| `get_appointment_status` | `clinic_id` and `phone` (caller ID, or another booked number the caller gives) in the query | `session_id`, Interaction ID header, appointment ID, doctor/service/date/time/search fields |
 | `get_patient_names` | `clinic_id`, provider caller `phone`, `service_key`, `session_id` | Patient name, doctor fields, dates and booking fields |
 | `get_patient_doctor` | `clinic_id`, provider caller `phone`, `service_key`, selected `patient_name`, `session_id` | Doctor fields, dates and booking fields |
 | `cancel_appointment` | `clinic_id`, `phone`, `appointment_id`, `session_id` | Doctor/service/date/time/search fields, patient name, slot ID |
@@ -209,7 +207,7 @@ Call this only after the latest exact-time recheck returned the same `requestedT
 
 ## 5. get_appointment_status
 
-GET `/appointment-status`. Send `clinic_id` and the provider’s caller ID as `phone` in the query. Set `X-Sarvam-Interaction-Id` to the built-in **Interaction ID** in the tool’s header editor. This uses the caller binding created by `resolve_clinic`. Older clients can use the saved `session_id` for caller verification. For `verified_call_required`, offer staff assistance.
+GET `/appointment-status`. Send only `clinic_id` and `phone` in the query. No `session_id`, Interaction ID header or OTP is needed. Use the provider’s caller ID as `phone`; if the caller says the appointment was booked under another number, call the same tool again with that number. Errors: `clinic_id_required`, `invalid_clinic_id`, `phone_required`, `invalid_phone`, `no_appointment_found` (no upcoming appointment, and none earlier today), `appointment_time_passed` (no upcoming appointment, but an active appointment booked for today has already passed its time; the response still carries `doctorName`, `patientName`, `dateDisplay` and `timeText` for that appointment). Appointments from earlier days are reported as `no_appointment_found`.
 
 | Response field | Save into variable |
 | --- | --- |
@@ -228,25 +226,7 @@ GET `/appointment-status`. Send `clinic_id` and the provider’s caller ID as `p
 
 Only use details when this call succeeded, `status_error` is empty and `status_found=true`. The endpoint returns one appointment. Keep these separate from booking-search variables to avoid cancelling/rescheduling a different record.
 
-### Check status using a different booked number
-
-Apply [migration 049](../packages/db/migrations/049_appointment_status_phone_verification.sql) and deploy the API before adding these two tools. The clinic's call must have resolved with the provider's caller ID and built-in **Interaction ID**. Both tools use the existing `X-API-Key`, the built-in **Interaction ID** in `X-Sarvam-Interaction-Id`, and the configured WhatsApp sender. The integration key needs the `tools:write` scope for these POST requests.
-
-**`request_appointment_status_code`** calls `POST /appointment-status/request-code`. Ask whether the caller wants a WhatsApp code sent to the booked number before calling. Send `clinic_id` and the booked number as `phone`. Save `error` as `status_code_error` and `challengeId` as `status_code_challenge_id`. If the error is empty and the challenge ID has a value, ask the caller to check WhatsApp on that number. Code requests do not reveal whether the number has an appointment.
-
-**`verify_appointment_status_code`** calls `POST /appointment-status/verify-code`. Send `clinic_id`, the same booked `phone`, the saved `challenge_id`, and `otp` as a string so leading zeroes are preserved. A code is tied to the calling session, clinic and booked number. It is valid for up to five minutes and can be used once. Keep the OTP out of call summaries. Map these fields separately from normal caller status variables.
-
-| Response field | Save into variable |
-| --- | --- |
-| `error` | `booked_status_error` |
-| `found` | `booked_status_found` |
-| `patientName` | `booked_status_patient_name` |
-| `doctorName` | `booked_status_doctor_name` |
-| `dateDisplay` | `booked_status_date_display` |
-| `timeText` | `booked_status_time_text` |
-| `statusDisplay` | `booked_status_display` |
-
-Read the appointment only when `booked_status_error` is empty and `booked_status_found=true`. Offer clinic staff assistance if the caller cannot receive the code or the lookup cannot be verified. Use this flow for appointment status only. For a cancellation, reschedule, or history lookup using a different number, offer staff assistance.
+Cancellation and rescheduling still require the verified caller's own number and `session_id`; for an appointment found under a different number, offer staff assistance instead of cancelling or rescheduling.
 
 ## 6. cancel_appointment
 

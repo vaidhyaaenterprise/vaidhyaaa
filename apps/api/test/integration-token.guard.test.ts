@@ -13,7 +13,6 @@ import { RbacGuard } from '../src/common/guards/rbac.guard';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import type { AppLogger } from '../src/common/logger/logger.service';
 import { API_ENV } from '../src/config/api-config.module';
-import { AppointmentStatusVerificationService } from '../src/modules/sarvam-tools/appointment-status-verification.service';
 import { SarvamToolsController } from '../src/modules/sarvam-tools/sarvam-tools.controller';
 import { ConversationController } from '../src/modules/conversation/conversation.controller';
 import { ConversationService } from '../src/modules/conversation/conversation.service';
@@ -162,7 +161,6 @@ describe('integration authentication over real HTTP routes', () => {
           SlotHoldService,
           KnowledgeSearchService,
           AppointmentLookupService,
-          AppointmentStatusVerificationService,
           StaffNotificationService,
           ADAPTER_TOKENS.ServiceRouterAdapter,
         ].map((provide) => ({ provide, useValue: {} })),
@@ -222,8 +220,6 @@ describe('integration authentication over real HTTP routes', () => {
     ['GET', '/v1/api/tools/recommend-service'],
     ['GET', '/v1/api/tools/search-knowledge'],
     ['GET', '/v1/api/tools/appointment-status'],
-    ['POST', '/v1/api/tools/appointment-status/request-code'],
-    ['POST', '/v1/api/tools/appointment-status/verify-code'],
     ['GET', '/v1/api/tools/patient-names'],
     ['GET', '/v1/api/tools/patient-doctor'],
     ['GET', '/v1/api/tools/check-slots'],

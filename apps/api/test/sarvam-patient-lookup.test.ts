@@ -5,7 +5,6 @@ import { Reflector } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { ApiEnv } from '@vaidya/config';
 import { ADAPTER_TOKENS } from '@vaidya/shared';
-import { AppointmentStatusVerificationService } from '../src/modules/sarvam-tools/appointment-status-verification.service';
 import { SarvamToolsController } from '../src/modules/sarvam-tools/sarvam-tools.controller';
 import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../src/common/verified-caller';
 import { ApiResponseInterceptor } from '../src/common/interceptors/api-response.interceptor';
@@ -257,6 +256,7 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
     createdAt: new Date(),
   };
   const listAppointmentCandidates = vi.fn().mockResolvedValue([]);
+  const findPassedTodayAppointmentByPhone = vi.fn().mockResolvedValue([]);
   const getOrCreateSarvamCall = vi.fn().mockResolvedValue(session);
   const findBySarvamInteractionId = vi.fn().mockImplementation(async (id, interaction) =>
     id === clinicId && interaction === interactionId ? [session] : [],
@@ -271,7 +271,6 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
         BookingAppointmentService,
         KnowledgeSearchService,
         StaffNotificationService,
-        AppointmentStatusVerificationService,
         ADAPTER_TOKENS.ServiceRouterAdapter,
       ].map((provide) => ({ provide, useValue: {} })),
       { provide: AppointmentLookupService, useValue: { listAppointmentCandidates } },
@@ -293,6 +292,8 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
         findClinicByAgentNumber: vi.fn().mockResolvedValue([clinic]),
       },
       slots: { listClinicHours: vi.fn().mockResolvedValue([]) },
+      appointmentLifecycle: { findPassedTodayAppointmentByPhone },
+      doctors: { findDoctorById: vi.fn().mockResolvedValue([{ name: 'Dr. Asha' }]) },
       conversationSessions: {
         ...callerSessionRepository(),
         getOrCreateSarvamCall,
@@ -331,37 +332,45 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
 
     const statusParams = new URLSearchParams({ clinic_id: clinicId, phone: query.phone });
     const statusUrl = `/v1/api/tools/appointment-status?${statusParams}`;
-    const status = await app.inject({ headers: callHeaders, method: 'GET', url: statusUrl });
+    // Only clinic_id + phone are needed: no Interaction ID header or session_id.
+    const status = await app.inject({ headers, method: 'GET', url: statusUrl });
     expect(status.statusCode).toBe(200);
     expect(status.headers['cache-control']).toBe('no-store, private');
-    expect(status.json()).toEqual({ found: false, error: '' });
+    expect(status.json()).toEqual({ found: false, error: 'no_appointment_found' });
     expect(listAppointmentCandidates).toHaveBeenCalledWith(
       clinicId,
       expect.arrayContaining([query.phone]),
     );
+    expect(findPassedTodayAppointmentByPhone).toHaveBeenCalledWith(
+      clinicId,
+      expect.arrayContaining([query.phone]),
+    );
 
-    const unrelatedCall = await app.inject({
-      headers: { ...callHeaders, 'x-sarvam-interaction-id': 'another-interaction' },
-      method: 'GET',
-      url: statusUrl,
+    findPassedTodayAppointmentByPhone.mockResolvedValueOnce([
+      {
+        id: '00000000-0000-4000-8000-000000000009',
+        status: 'confirmed',
+        doctorId: 'doctor-a',
+        patientName: 'Rajan',
+        appointmentStart: '2026-12-25 09:30:00',
+      },
+    ]);
+    const passed = await app.inject({ headers, method: 'GET', url: statusUrl });
+    expect(passed.json()).toMatchObject({
+      found: false,
+      error: 'appointment_time_passed',
+      doctorName: 'Dr. Asha',
+      patientName: 'Rajan',
+      time: '09:30',
     });
-    expect(unrelatedCall.json()).toEqual({ found: false, error: 'verified_call_required' });
 
-    statusParams.set('phone', '9876543211');
-    const mismatchedCaller = await app.inject({
-      headers: callHeaders,
+    statusParams.set('phone', '123');
+    const invalid = await app.inject({
+      headers,
       method: 'GET',
       url: `/v1/api/tools/appointment-status?${statusParams}`,
     });
-    expect(mismatchedCaller.json()).toEqual({ found: false, error: 'verified_call_required' });
-    expect(listAppointmentCandidates).toHaveBeenCalledTimes(1);
-
-    const legacyStatus = await app.inject({
-      headers,
-      method: 'GET',
-      url: `${statusUrl}&session_id=${sessionId}`,
-    });
-    expect(legacyStatus.json()).toEqual({ found: false, error: '' });
+    expect(invalid.json()).toEqual({ found: false, error: 'invalid_phone' });
 
     const params = new URLSearchParams({ ...query, patient_name: 'Rajan' });
     for (const [route, expected] of [
