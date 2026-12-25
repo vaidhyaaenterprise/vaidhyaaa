@@ -1383,23 +1383,14 @@ export class SarvamToolsController {
     const b = parseBody(query);
     const clinicId = await this.readClinicId(b, req);
     if (!clinicId) return { error: 'clinic_id_required' };
+    if (!uuidSchema.safeParse(clinicId).success) return { error: 'invalid_clinic_id', found: false };
     const phone = readParam(b, req, 'phone');
     if (!phone) return { error: 'phone_required' };
-    if (!patientLookupPhoneVariants(phone)) return { error: 'invalid_phone', found: false };
-    const interactionId = readSarvamInteractionId(req.headers[SARVAM_INTERACTION_ID_HEADER]);
-    let verifiedPhones: string[] | null | undefined;
-    if (interactionId) {
-      const [session] = await this.repos.conversationSessions.findBySarvamInteractionId(
-        clinicId,
-        interactionId,
-      );
-      verifiedPhones = session ? verifiedCallerPhoneVariants(session, phone) : null;
-    } else {
-      verifiedPhones = (await this.verifiedCaller(clinicId, b, req))?.phoneVariants;
-    }
-    if (!verifiedPhones) return { error: 'verified_call_required', found: false };
+    const phoneVariants = patientLookupPhoneVariants(phone);
+    if (!phoneVariants) return { error: 'invalid_phone', found: false };
 
-    return this.lookupAppointmentStatus(clinicId, verifiedPhones);
+    // Lookup by clinic_id + phone only; no session_id / Sarvam interaction verification.
+    return this.lookupAppointmentStatus(clinicId, phoneVariants);
   }
 
   @Post('appointment-status/request-code')

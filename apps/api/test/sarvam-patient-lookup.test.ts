@@ -93,13 +93,9 @@ describe('Sarvam patient identity lookups', () => {
     });
   });
 
-  it('requires a verified call before returning appointment or patient details', async () => {
+  it('requires a verified call before returning patient details', async () => {
     const { controller, patients } = setup();
     const input = { ...query, session_id: '' };
-    expect(await controller.getAppointmentStatus(input, request)).toMatchObject({
-      error: 'verified_call_required',
-      found: false,
-    });
     expect(await controller.getPatientNames(input, request)).toMatchObject({
       error: 'verified_call_required',
       patientNamesText: '',

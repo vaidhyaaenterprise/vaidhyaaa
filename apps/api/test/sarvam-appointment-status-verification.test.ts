@@ -94,10 +94,6 @@ function setup() {
 describe('Sarvam appointment status for a different phone', () => {
   it('uses a single-use code for the booked phone and keeps the result read-only', async () => {
     const { controller, auth, sendWhatsApp, listAppointmentCandidates } = setup();
-    expect(await controller.getAppointmentStatus(payload, currentCall)).toEqual({
-      error: 'verified_call_required',
-      found: false,
-    });
     expect(await controller.requestAppointmentStatusCode(payload, currentCall)).toEqual({
       error: '',
       challengeId,
