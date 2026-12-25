@@ -329,6 +329,7 @@ export class SarvamToolsController {
     @Query('clinic_phone') phoneParam: unknown,
     @Query('caller_phone') callerPhoneParam?: unknown,
     @Headers(SARVAM_INTERACTION_ID_HEADER) interactionIdParam?: unknown,
+    @Query('caller_number') callerNumberParam?: unknown,
   ) {
     const phone = readString(phoneParam);
     if (!phone) return { error: 'clinic_phone_required' };
@@ -340,7 +341,8 @@ export class SarvamToolsController {
     const timezone = clinic.timezone ?? 'Asia/Kolkata';
     const hours = await this.repos.slots.listClinicHours(clinic.id);
 
-    const callerPhone = readString(callerPhoneParam);
+    // Accept both caller_phone and caller_number for the caller's number.
+    const callerPhone = readString(callerPhoneParam) ?? readString(callerNumberParam);
     const verifiedCallerPhone =
       callerPhone && patientLookupPhoneVariants(callerPhone) ? callerPhone : undefined;
     const interactionId = readSarvamInteractionId(interactionIdParam);
@@ -372,6 +374,7 @@ export class SarvamToolsController {
       sessionId,
       clinicId: clinic.id,
       callerPhoneVerified: Boolean(verifiedCallerPhone),
+      callerPhone: verifiedCallerPhone ?? '',
       clinicName: clinic.name,
       currentDate: formatDateInTimezone(new Date(), timezone),
       timezone,
