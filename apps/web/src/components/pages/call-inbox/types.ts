@@ -21,7 +21,7 @@ export interface Call {
   linkedEmergencyId?: string;
   recordingUrl?: string;
   recordingExpiresAt?: string;
-  transcript?: string;
+  transcriptCallId?: string;
   transcriptExpiresAt?: string;
   intent?: string;
   source: 'voice_bot' | 'manual';

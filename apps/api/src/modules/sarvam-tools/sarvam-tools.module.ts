@@ -5,6 +5,8 @@ import { DatabaseModule } from '../database/database.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { PatientActionModule } from '../patient-action/patient-action.module';
 import { SlotsModule } from '../slots/slots.module';
+import { SarvamCallWebhookController } from './sarvam-call-webhook.controller';
+import { SarvamCallWebhookService } from './sarvam-call-webhook.service';
 import { SarvamToolsController } from './sarvam-tools.controller';
 
 @Module({
@@ -16,6 +18,7 @@ import { SarvamToolsController } from './sarvam-tools.controller';
     PatientActionModule,
     AdaptersModule,
   ],
-  controllers: [SarvamToolsController],
+  controllers: [SarvamToolsController, SarvamCallWebhookController],
+  providers: [SarvamCallWebhookService],
 })
 export class SarvamToolsModule {}

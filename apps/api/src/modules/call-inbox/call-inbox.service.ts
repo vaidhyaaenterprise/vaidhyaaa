@@ -12,6 +12,7 @@ import {
   normalizeCallInboxOutcome,
   type CallInboxOutcome,
   type CallInboxSource,
+  type CallInboxTranscriptResponse,
 } from '@vaidya/shared';
 
 import { canExposeCallRecording } from '../../common/call-recording-retention';
@@ -50,6 +51,7 @@ type CallInboxItem = {
   recording_expires_at: string | null;
   recording_deleted_at: string | null;
   transcript_expires_at: string | null;
+  transcript_available: boolean;
   created_appointment_request_id: string | null;
   created_callback_request_id: string | null;
   created_emergency_incident_id: string | null;
@@ -79,6 +81,9 @@ function callFields(call: RepositoryCall, now: Date, recordingRetentionDays: num
     recording_expires_at: iso(call.recordingExpiresAt),
     recording_deleted_at: iso(call.recordingDeletedAt),
     transcript_expires_at: iso(call.transcriptExpiresAt),
+    transcript_available: Boolean(
+      call.hasTranscript && call.transcriptExpiresAt && call.transcriptExpiresAt > now,
+    ),
   };
 }
 
@@ -91,6 +96,12 @@ export class CallInboxService {
     @Inject(API_ENV) private readonly env: ApiEnv,
   ) {
     this.repos = createRepositories(connection.db);
+  }
+
+  async transcript(clinicId: string, callId: string): Promise<CallInboxTranscriptResponse> {
+    const now = new Date();
+    const earliest = new Date(now.getTime() - CALL_INBOX_VISIBLE_DAYS * 86_400_000);
+    return { turns: await this.repos.callInbox.listCallTranscript(clinicId, callId, earliest, now) };
   }
 
   async list(input: {

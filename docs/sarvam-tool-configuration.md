@@ -12,7 +12,7 @@ All `/v1/api/tools/*` endpoints now require a server integration token, includin
 
 1. Generate a token in Terminal: `openssl rand -hex 32`.
 2. Save it as the secret environment variable **`INTEGRATION_API_TOKEN`** in the **API project's** Vercel environments, then redeploy. It is separate from `SARVAM_API_KEY` and `sarvam_api_key`. The hosted scope defaults to `tools:read,tools:write,health`.
-3. In Sarvam, configure a fixed secret header **`X-API-Key: <that token>`** on **every API tool and the post-call webhook**. `Authorization: Bearer <that token>` is also supported; choose one. Keep `Content-Type: application/json` for JSON POSTs. Never ask the caller for the token or put it in prompt text, response mappings, request bodies or query strings.
+3. In Sarvam, configure a fixed secret header **`X-API-Key: <that token>`** on **every API tool and the `record-call` summary POST**. `Authorization: Bearer <that token>` is also supported; choose one. Keep `Content-Type: application/json` for JSON POSTs. Never ask the caller for the token or put it in prompt text, response mappings, request bodies or query strings.
 4. The existing web proxy forwards the caller's header; it does not supply or substitute a server token. No token is added to the public portal browser bundle or a `NEXT_PUBLIC_*` variable. Portal users continue using their own login tokens and clinic/doctor permissions.
 
 During rotation, set `INTEGRATION_API_TOKEN_PREVIOUS` to the old token and `INTEGRATION_API_TOKEN` to the new one, redeploy, update all tools/webhooks, then remove the previous value and redeploy. Leaving it configured keeps the old token valid. A missing current token fails closed; it never makes the endpoint public, including in development mode.
@@ -63,7 +63,7 @@ Collect the required information first. Send `session_id` for patient history lo
 | `clinic_info`, doctor schedule | `clinic_id`, `topic=doctor_availability`, resolved `doctor_id`; `day` if requested | `date`, time filters; omit `day` to use today |
 | `search_clinic_knowledge` | `clinic_id`, `query` only | Session, topic, patient/doctor/service/date/time fields |
 | `request_callback` | `clinic_id`, `phone`; known `session_id`, `name`, `reason` only | Unknown optional details, `patient_name`, `patient_phone`, all booking/search fields |
-| `record_call` | `clinic_id`, `outcome`, `summary`; known `session_id`, `patient_name`, provider metadata as `caller_phone`, actual individual timing fields | Unknown optional values, `patient_id`, `patient_phone`, `phone`, all booking/search and unconfigured fields |
+| `record_call` | `clinic_id`, `outcome`, `summary`; Sarvam's `interaction_id`, known `session_id`, `patient_name`, provider metadata as `caller_phone`, actual individual timing fields | Unknown optional values, `patient_id`, `patient_phone`, `phone`, all booking/search and unconfigured fields |
 
 The default Sarvam booking flow is date-first:
 
@@ -304,6 +304,8 @@ Require an empty error, submitted=true and a non-empty ID. No inserted record no
 
 POST `/record-call` with `clinic_id`, `outcome`, and `summary`. Send `patient_name` as text when known. Map `caller_phone` directly to the original provider caller ID. Keep the confirmed appointment number in the booking tool's `phone` field for patient WhatsApp messages. Include `session_id` and each measured `started_at`, `ended_at`, and `duration_seconds` field when available. Omit `patient_id`, `patient_phone`, `phone`, unknown optional values, and unrelated booking or search fields.
 
+In the JSON body, map `interaction_id` to Sarvam's built-in **Interaction ID**. This also links calls that finish before `resolve_clinic` returns a session. Vaidhyaa can link an existing summary from the session when `resolve_clinic` saved the same Sarvam Interaction ID.
+
 Send `summary` as nonblank plain text. Prefer `appointment_booked`, `appointment_cancelled`, `appointment_rescheduled`, `general_inquiry`, `callback_requested`, or `emergency` for `outcome`; use `other` when no category accurately describes the call. A pending reschedule/cancellation request is not a completed change. Existing summaries with missing or unrecognized outcomes remain visible as **Other call**. The inbox shows the last 30 days using the actual call start, or its saved creation time when the start is missing or its stored value is later than creation. This fallback also applies to the 45-day database retention window. Refresh the inbox after new summaries arrive.
 
 Timing fields describe the call, never the appointment. Keep the measured values supplied by the call integration; omit unknown values. The inbox API provides a separate `occurred_at_local` display value, for example `2026-12-03T21:54:00`. The UI displays this as 9:54 PM on December 3 without applying another timezone shift. Supplied IST clock values stored later than receipt keep their original date/time for display; the receipt fallback is used only for filtering and retention. Properly offset timestamps and server receipt times are formatted once in IST.
@@ -315,6 +317,16 @@ Timing fields describe the call, never the appointment. Keep the measured values
 | `callId` | `record_call_id` |
 
 Use actual outcomes and timings, never invented values. Do not describe a pending request as confirmed.
+
+### Inbound call transcript webhook
+
+1. Apply [migration 050](../packages/db/migrations/050_sarvam_call_transcripts.sql) to the database for the API environment being deployed.
+2. In the Sarvam workspace, open **Settings → Webhooks → Add webhook**. Name it **Vaidhyaa Call Transcripts** and set **Callback URL** to `https://vaidhyaa.vercel.app/api/backend/v1/webhooks/sarvam/call-completed` for Production. Leave custom headers blank. Save the webhook and copy its signing secret. [Sarvam webhook setup](https://docs.sarvam.ai/voice-agents/settings/webhooks)
+3. In the **Vercel API project**, set `SARVAM_WEBHOOK_SIGNING_SECRET` to the full `whsec_…` value and `SARVAM_WEBHOOK_ID` to the saved `webhook_id`. To find the ID, [list webhook configs](https://docs.sarvam.ai/api-reference/webhook-configs/list) in the same `sarvam_org_id` and `sarvam_workspace_id` that Vaidhyaa uses. Redeploy the API. Use the matching callback URL, signing secret, and webhook ID for each Vercel environment that should receive calls.
+4. Open **Deploy → Inbounds** in Sarvam, edit each existing clinic deployment, select **Vaidhyaa Call Transcripts** in the **Webhook** picker, and save. Vaidhyaa attaches `SARVAM_WEBHOOK_ID` automatically to newly created deployments. Each inbound line must have a matching deployment ID in `clinic_agent_deployments` for that workspace. [Sarvam inbound deployments](https://docs.sarvam.ai/voice-agents/deploy/inbounds)
+5. Keep the summary POST configured as above, including the integration token header and `interaction_id` mapping. Place a test call to the clinic's agent number and hang up. Confirm a completed delivery in [Sarvam webhook deliveries](https://docs.sarvam.ai/api-reference/deployments/webhooks/list), then open the call in **Call Inbox** to see its summary and transcript.
+
+The native call-completion webhook sends the transcript automatically. Vaidhyaa verifies the signature with the saved webhook secret before storing the turns. Transcript access follows the clinic's retention settings and the Call Inbox display window. [Sarvam payload and signature](https://docs.sarvam.ai/api-reference/deployments/webhooks/webhook-payload)
 
 ## 12. get_patient_names
 

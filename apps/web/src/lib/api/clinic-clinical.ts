@@ -1,3 +1,4 @@
+import type { CallInboxTranscriptResponse } from '@vaidya/shared';
 import { apiGet, apiPatch, apiPost, apiPut, apiDelete } from '@/lib/api/client';
 
 function clinicPath(clinicId: string, suffix: string) {
@@ -126,6 +127,7 @@ export type CallInboxApiRow = {
   recording_url: string | null;
   recording_expires_at: string | null;
   transcript_expires_at: string | null;
+  transcript_available?: boolean;
   created_appointment_request_id: string | null;
   created_callback_request_id: string | null;
   created_emergency_incident_id: string | null;
@@ -405,6 +407,14 @@ export async function fetchCallInbox(
     signal,
   );
   return data.items;
+}
+
+export async function fetchCallTranscript(clinicId: string, callId: string, signal?: AbortSignal) {
+  const data = await apiGet<CallInboxTranscriptResponse>(
+    clinicPath(clinicId, `/call-inbox/${encodeURIComponent(callId)}/transcript`),
+    signal,
+  );
+  return data.turns;
 }
 
 export type CallbackRequestApiRow = {

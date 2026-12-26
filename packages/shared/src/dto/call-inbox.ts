@@ -96,6 +96,7 @@ export const callInboxItemSchema = z
     recording_expires_at: timestamptzSchema.nullable(),
     recording_deleted_at: timestamptzSchema.nullable(),
     transcript_expires_at: timestamptzSchema.nullable(),
+    transcript_available: z.boolean().optional(),
     created_appointment_request_id: uuidSchema.nullable(),
     created_callback_request_id: uuidSchema.nullable(),
     created_emergency_incident_id: uuidSchema.nullable().optional(),
@@ -115,6 +116,10 @@ export const callTranscriptEntrySchema = z.object({
   created_at: timestamptzSchema,
 });
 
+export const callInboxTranscriptResponseSchema = z.object({
+  turns: z.array(callTranscriptEntrySchema.pick({ id: true, speaker: true, transcript_text: true })),
+});
+
 export const callInboxListResponseSchema = z.object({
   items: z.array(callInboxItemSchema),
   next_cursor: z.string().nullable(),
@@ -122,6 +127,7 @@ export const callInboxListResponseSchema = z.object({
 
 export type CallInboxItem = z.infer<typeof callInboxItemSchema>;
 export type CallTranscriptEntry = z.infer<typeof callTranscriptEntrySchema>;
+export type CallInboxTranscriptResponse = z.infer<typeof callInboxTranscriptResponseSchema>;
 export type CallInboxListResponse = z.infer<typeof callInboxListResponseSchema>;
 export type CallInboxOutcome = z.infer<typeof callInboxOutcomeSchema>;
 export type CallInboxSource = z.infer<typeof callInboxSourceSchema>;

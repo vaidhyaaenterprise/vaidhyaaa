@@ -1,4 +1,5 @@
 export const SARVAM_INTERACTION_ID_HEADER = 'x-sarvam-interaction-id';
+export const SARVAM_INTERACTION_ID_PATTERN = /^[\w-][\w./:-]{0,199}$/;
 
 // Sarvam tools also accept these inputs as underscore or hyphenated headers.
 export const SARVAM_TOOL_HEADER_PARAMETERS = [
@@ -15,6 +16,7 @@ export const SARVAM_TOOL_HEADER_PARAMETERS = [
   'doctor_name',
   'exclude_doctor_ids',
   'from_date',
+  'interaction_id',
   'is_followup',
   'mode',
   'name',

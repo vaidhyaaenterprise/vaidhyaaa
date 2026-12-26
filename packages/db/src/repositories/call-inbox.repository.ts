@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, gte, inArray, isNotNull, lt, lte, ne, sql } from 'drizzle-orm';
 import { CALL_HISTORY_RETENTION_DAYS } from '@vaidya/shared';
 
 import type { Database } from '../client';
@@ -30,6 +30,14 @@ const MAX_SOURCE_ROWS = 500;
 // time. Keep those summaries visible and their retention cutoff stable;
 // the API preserves the original clock separately for presentation.
 const callOccurredAt = sql`case when ${calls.startedAt} <= ${calls.createdAt} then ${calls.startedAt} else ${calls.createdAt} end`;
+const transcriptCall = and(
+  eq(callTranscripts.clinicId, calls.clinicId),
+  eq(callTranscripts.callId, calls.id),
+);
+const visibleTranscriptTurn = and(
+  isNotNull(callTranscripts.turnIndex),
+  ne(callTranscripts.transcriptText, '[redacted]'),
+);
 
 function voiceSessionTranscriptExpiry(fallbackDays: number) {
   const retention = sql`make_interval(days => coalesce(${clinicSettings.transcriptRetentionDays}, ${fallbackDays}))`;
@@ -79,6 +87,11 @@ export class CallInboxRepository {
     if (range.from) filters.push(gte(callOccurredAt, sql.param(range.from, calls.createdAt)));
     if (range.to) filters.push(lte(callOccurredAt, sql.param(range.to, calls.createdAt)));
 
+    const transcript = this.db
+      .select({ id: callTranscripts.id })
+      .from(callTranscripts)
+      .where(and(transcriptCall, visibleTranscriptTurn));
+
     return this.db
       .select({
         id: calls.id,
@@ -99,6 +112,7 @@ export class CallInboxRepository {
         recordingExpiresAt: calls.recordingExpiresAt,
         recordingDeletedAt: calls.recordingDeletedAt,
         transcriptExpiresAt: calls.transcriptExpiresAt,
+        hasTranscript: sql<boolean>`exists (${transcript})`,
         createdAppointmentRequestId: calls.createdAppointmentRequestId,
         createdCallbackRequestId: calls.createdCallbackRequestId,
         linkedAppointmentStart: appointmentRequests.appointmentStart,
@@ -120,6 +134,30 @@ export class CallInboxRepository {
       .where(and(...filters))
       .orderBy(desc(callOccurredAt))
       .limit(MAX_SOURCE_ROWS);
+  }
+
+  listCallTranscript(clinicId: string, callId: string, from: Date, now: Date) {
+    return this.db
+      .select({
+        id: callTranscripts.id,
+        speaker: callTranscripts.speaker,
+        transcript_text: callTranscripts.transcriptText,
+      })
+      .from(callTranscripts)
+      .innerJoin(calls, transcriptCall)
+      .where(
+        and(
+          eq(calls.clinicId, clinicId),
+          eq(calls.id, callId),
+          clinicNotDeleted(clinicId),
+          gt(calls.transcriptExpiresAt, now),
+          gte(callOccurredAt, sql.param(from, calls.createdAt)),
+          lte(callOccurredAt, sql.param(now, calls.createdAt)),
+          sql`nullif(btrim(${calls.summary}), '') is not null`,
+          visibleTranscriptTurn,
+        ),
+      )
+      .orderBy(asc(callTranscripts.turnIndex));
   }
 
   listExpiredCalls(cutoff: Date, limit: number, clinicId?: string) {

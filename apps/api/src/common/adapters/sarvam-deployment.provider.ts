@@ -174,6 +174,7 @@ export class SarvamDeploymentProvider {
     } catch {
       throw new SarvamDeploymentError('invalid_input');
     }
+    const webhookId = this.env.SARVAM_WEBHOOK_ID;
     const response = await this.request('POST', '', {
       name,
       description: 'Inbound support line',
@@ -186,6 +187,9 @@ export class SarvamDeploymentProvider {
         allowed_days: [...DAYS],
         timezone,
       },
+      ...(webhookId
+        ? { webhook_config: { webhook_id: identifier(webhookId, 'configuration_invalid') } }
+        : {}),
     });
     const deploymentId = identifier(response.deployment_id, 'invalid_response');
     if (

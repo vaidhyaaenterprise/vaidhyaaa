@@ -3,7 +3,7 @@ import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CallInboxPageContent } from '@/components/pages/call-inbox/CallInboxPageContent';
-import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical';
+import { fetchCallInbox, fetchCallTranscript, type CallInboxApiRow } from '@/lib/api/clinic-clinical';
 import { recordAdminPortalEvent } from '@/lib/api/clinic-activity';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -58,6 +58,7 @@ vi.mock('@/hooks/useActiveClinicId', () => ({
 
 vi.mock('@/lib/api/clinic-clinical', () => ({
   fetchCallInbox: vi.fn(),
+  fetchCallTranscript: vi.fn(),
 }));
 vi.mock('@/lib/api/clinic-activity', () => ({ recordAdminPortalEvent: vi.fn() }));
 
@@ -120,6 +121,7 @@ beforeEach(() => {
   auth.effectiveRole = 'admin';
   auth.clinicRole = { clinic_id: CLINIC_ID, role: 'clinic_admin', active: true };
   vi.mocked(recordAdminPortalEvent).mockReset().mockResolvedValue(undefined);
+  vi.mocked(fetchCallTranscript).mockReset().mockResolvedValue([]);
   mockedFetchCallInbox
     .mockReset()
     .mockImplementation(async (_clinicId, outcomes = []) =>
@@ -638,7 +640,7 @@ describe('CallInboxPageContent', () => {
     expect(screen.queryByRole('heading', { name: 'Call list' })).not.toBeInTheDocument();
   });
 
-  it('does not show recording or transcript sections in call details', async () => {
+  it('shows the existing call details when no transcript is available', async () => {
     render(<CallInboxPageContent />);
 
     fireEvent.click(await screen.findByText('Booked summary'));
@@ -657,6 +659,36 @@ describe('CallInboxPageContent', () => {
     expect(
       screen.queryByText('Transcript unavailable (expired or not available)'),
     ).not.toBeInTheDocument();
+    expect(fetchCallTranscript).not.toHaveBeenCalled();
+  });
+
+  it('loads the selected call transcript beside its original summary', async () => {
+    const call = { ...ROWS[0]!, transcript_available: true };
+    mockedFetchCallInbox.mockResolvedValue([call, ROWS[1]!]);
+    vi.mocked(fetchCallTranscript).mockResolvedValue([
+      { id: 'line-1', speaker: 'assistant', transcript_text: 'How can I help?' },
+      { id: 'line-2', speaker: 'patient', transcript_text: 'I would like an appointment.' },
+    ]);
+
+    render(<CallInboxPageContent />);
+    const openCall = await screen.findByText('Booked summary');
+    expect(fetchCallTranscript).not.toHaveBeenCalled();
+    fireEvent.click(openCall);
+    const details = screen.getByRole('dialog', { name: 'Call details' });
+    expect(within(details).getByText('Booked summary')).toBeInTheDocument();
+    const transcript = within(details).getByRole('region', { name: 'Transcript' });
+    expect(await within(transcript).findByText('How can I help?')).toBeInTheDocument();
+    expect(within(transcript).getAllByRole('listitem').map((turn) => turn.textContent)).toEqual([
+      'AI agentHow can I help?',
+      'CallerI would like an appointment.',
+    ]);
+    expect(fetchCallTranscript).toHaveBeenCalledOnce();
+    expect(fetchCallTranscript).toHaveBeenCalledWith(CLINIC_ID, call.call_id, expect.any(AbortSignal));
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Close call details' }));
+    fireEvent.click(screen.getByText('Cancelled summary'));
+    expect(screen.queryByText('How can I help?')).not.toBeInTheDocument();
+    expect(fetchCallTranscript).toHaveBeenCalledOnce();
   });
 
   it('opens lower calls in a viewport panel and restores focus without scrolling on close', async () => {

@@ -1,4 +1,5 @@
-import { boolean, date, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { isNotNull } from 'drizzle-orm';
+import { boolean, date, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export const knowledgeFiles = pgTable(
   'knowledge_files',
@@ -39,16 +40,25 @@ export const clinicKnowledgeTranslations = pgTable(
   }),
 );
 
-export const callTranscripts = pgTable('call_transcripts', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  clinicId: uuid('clinic_id').notNull(),
-  callId: uuid('call_id').notNull(),
-  speaker: text('speaker').notNull(),
-  transcriptText: text('transcript_text').notNull(),
-  startedAtMs: integer('started_at_ms'),
-  endedAtMs: integer('ended_at_ms'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const callTranscripts = pgTable(
+  'call_transcripts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clinicId: uuid('clinic_id').notNull(),
+    callId: uuid('call_id').notNull(),
+    speaker: text('speaker', { enum: ['patient', 'assistant', 'system'] }).notNull(),
+    transcriptText: text('transcript_text').notNull(),
+    turnIndex: integer('turn_index'),
+    startedAtMs: integer('started_at_ms'),
+    endedAtMs: integer('ended_at_ms'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    orderedTurnUnique: uniqueIndex('idx_call_transcripts_ordered_turn')
+      .on(table.clinicId, table.callId, table.turnIndex)
+      .where(isNotNull(table.turnIndex)),
+  }),
+);
 
 export const callbackRequests = pgTable(
   'callback_requests',

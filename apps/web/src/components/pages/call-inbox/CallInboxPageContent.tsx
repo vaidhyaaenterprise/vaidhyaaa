@@ -14,6 +14,7 @@ import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical'
 
 import type { Call, CallFilters, CallOutcome } from './types';
 import { CallDetailsPanel } from './CallDetailsPanel';
+import { CallTranscript } from './CallTranscript';
 
 const OUTCOME_FILTER_DEBOUNCE_MS = 250;
 
@@ -117,6 +118,9 @@ export function CallInboxPageContent() {
         }
         if (row.transcript_expires_at) {
           call.transcriptExpiresAt = row.transcript_expires_at;
+        }
+        if (row.transcript_available && row.call_id) {
+          call.transcriptCallId = row.call_id;
         }
         if (row.created_appointment_request_id) {
           call.linkedAppointmentId = row.created_appointment_request_id;
@@ -622,6 +626,10 @@ export function CallInboxPageContent() {
               </h3>
               <p className="text-sm text-slate-700">{selectedCall.summary}</p>
             </div>
+
+            {clinicId && selectedCall.transcriptCallId && (
+              <CallTranscript clinicId={clinicId} callId={selectedCall.transcriptCallId} />
+            )}
 
             <div>
               <h3 className="mb-2 text-sm font-bold uppercase tracking-wider text-slate-500">

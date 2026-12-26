@@ -109,6 +109,17 @@ describe('Sarvam deployment authoring client', () => {
     );
   });
 
+  it('attaches the saved transcript webhook to new deployments', async () => {
+    const provider = new SarvamDeploymentProvider(environment({
+      SARVAM_WEBHOOK_ID: 'webhook-test',
+      SARVAM_WEBHOOK_SIGNING_SECRET: 'whsec_test-signing-secret',
+    }));
+    await provider.create(clinic);
+    const { body } = fetchMock.mock.calls[0]![1];
+    expect(JSON.parse(body).webhook_config).toEqual({ webhook_id: 'webhook-test' });
+    expect(body).not.toContain('whsec_test-signing-secret');
+  });
+
   it.each(['9876543210', '+919876543210', '00919876543210', '919876543210', '+91 98765-43210'])(
     'normalizes clinic phone %s to E.164',
     async (clinicPhone) => {
