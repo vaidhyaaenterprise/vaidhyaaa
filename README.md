@@ -60,13 +60,17 @@ During an upgrade, a retained bearer token without a tab profile is verified thr
 
 Doctor navigation uses `/doctor` for Today, `/doctor/activity-log`, `/doctor/analytics`, `/doctor/patient-history`, and `/doctor/settings`. These are real routes: refresh, duplication, opening a link in another tab, and browser Back/Forward retain the selected section. An unauthenticated deep link preserves its destination through sign-in using a role-appropriate internal allowlist; Clinic Admin's home remains `/`.
 
-The root Vercel project deploys the Next.js web application only. The Nest API must run at a publicly reachable HTTPS origin; `localhost` on Vercel is the isolated Vercel runtime, not the computer or server running the API.
+The root Vercel project deploys the Next.js web application only. The Nest API must run at an HTTPS origin the web project can reach. `localhost` on Vercel is the isolated Vercel runtime.
 
 1. Deploy `apps/api` as the separate NestJS Vercel project and expose its `/v1/health` endpoint over HTTPS. Set its `DATABASE_URL` to Supabase's Transaction pooler URL (port `6543`). The deployment validator rejects a Vercel build that still uses the session pooler.
 2. In the Vercel web project, set the server-only `API_BASE_URL` to that API origin, without `/v1` (for example, `https://api.example.com`). Do not set `NEXT_PUBLIC_API_BASE_URL`.
 3. Apply migration `052_password_login_ip_rate_limit.sql` before deploying the API. Generate a secret with `openssl rand -hex 32` and set the same server-only `PORTAL_LOGIN_PROXY_SECRET` on the web and API projects for that environment. For `develop_prem`, use the Preview environment and point the web project to the matching Preview API.
 4. Ensure Vercel's Production Branch contains the current same-origin proxy, then redeploy after changing the environment variables. Vercel environment changes do not affect old deployments.
 5. Verify the API directly, then verify `https://<web-domain>/api/backend/v1/health` before testing sign-in.
+
+For a protected API Preview, create a dedicated automation credential in the **API project → Settings → Deployment Protection → Protection Bypass for Automation**. Set `API_VERCEL_AUTOMATION_SECRET` to that value as a server-only variable in the **web project’s** matching Preview environment, scoped to `develop_prem` if needed. Set `API_BASE_URL` to the API branch deployment’s HTTPS origin and redeploy the web Preview. The proxy sends the credential to Vaidhyaa API routes on that origin. [Vercel programmatic deployment access](https://vercel.com/docs/deployment-protection/automated-agent-access)
+
+The web runtime log event `upstream_access_denied` records the upstream hostname, status, and whether the proxy sent its automation credential. It identifies deployment challenges separately from Vaidhyaa authentication errors.
 
 Password sign-in allows 10 requests from each IP in a 60-second window. Other backend endpoints allow two requests per IP per one-second window for each HTTP method and route. Path parameters and query strings share the quota for their route. Both direct and proxied requests use the Postgres counters. A request over the limit receives HTTP `429` with `Retry-After` in seconds.
 

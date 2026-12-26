@@ -1,4 +1,9 @@
-import { createRequestId, REQUEST_ID_HEADER, toApiErrorBody } from '@vaidya/shared';
+import {
+  apiErrorBodySchema,
+  createRequestId,
+  REQUEST_ID_HEADER,
+  toApiErrorBody,
+} from '@vaidya/shared';
 import {
   normalizeClientIp,
   REQUEST_SOURCE_HEADER,
@@ -19,6 +24,8 @@ const LOCAL_API_BASE_URL = 'http://127.0.0.1:3000';
 // Finish before the browser client's 20-second timeout so it receives a
 // structured response instead of reporting a generic network failure.
 const UPSTREAM_TIMEOUT_MS = 18_000;
+const VERCEL_AUTOMATION_HEADER = 'x-vercel-protection-bypass';
+const VERCEL_ACCESS_HEADERS = [VERCEL_AUTOMATION_HEADER, 'x-vercel-set-bypass-cookie'] as const;
 const REQUEST_HEADERS_TO_REMOVE = [
   'connection',
   'content-length',
@@ -26,6 +33,7 @@ const REQUEST_HEADERS_TO_REMOVE = [
   'host',
   'keep-alive',
   'transfer-encoding',
+  ...VERCEL_ACCESS_HEADERS,
   REQUEST_SOURCE_HEADER,
   SESSION_ID_HEADER,
   'x-dev-user-id',
@@ -40,6 +48,7 @@ const RESPONSE_HEADERS_TO_REMOVE = [
   'content-encoding',
   'content-length',
   'keep-alive',
+  ...VERCEL_ACCESS_HEADERS,
   REQUEST_SOURCE_HEADER,
   'set-cookie',
   'transfer-encoding',
@@ -68,6 +77,34 @@ function authError(status: 401 | 403, requestId: string): Response {
     status,
     headers: { [REQUEST_ID_HEADER]: requestId, 'cache-control': 'no-store, private' },
   });
+}
+
+async function isUpstreamAccessChallenge(
+  response: Response,
+  url: URL,
+  isLogin: boolean,
+): Promise<boolean> {
+  if (response.status === 401) {
+    const payload: unknown = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    const protection = (payload as { protection?: { vercel_auth_enabled?: boolean } } | null)
+      ?.protection;
+    return (
+      protection?.vercel_auth_enabled === true ||
+      (isLogin && !apiErrorBodySchema.safeParse(payload).success)
+    );
+  }
+
+  const location = response.headers.get('location');
+  if (response.status < 300 || response.status >= 400 || !location) return false;
+  try {
+    const destination = new URL(location, url);
+    return destination.origin === 'https://vercel.com' && destination.pathname === '/sso-api';
+  } catch {
+    return false;
+  }
 }
 
 function isSameOrigin(request: NextRequest): boolean {
@@ -295,6 +332,21 @@ async function forwardRequest(
     );
   }
 
+  for (const name of VERCEL_ACCESS_HEADERS) {
+    if (upstreamUrl.searchParams.has(name)) upstreamUrl.searchParams.delete(name);
+  }
+  if (process.env.VERCEL_ENV === 'preview' && /^\/(?:v1|internal)\//.test(upstreamUrl.pathname)) {
+    const secret = process.env.API_VERCEL_AUTOMATION_SECRET?.trim();
+    if (secret && !/^[!-~]+$/.test(secret)) {
+      webLogger.error('API_VERCEL_AUTOMATION_SECRET is invalid.', { event: 'configuration_error' });
+      return (
+        browserLogout ??
+        errorResponse('The service is temporarily unavailable. Please contact support.', requestId)
+      );
+    }
+    if (secret) headers.set(VERCEL_AUTOMATION_HEADER, secret);
+  }
+
   const setRequestSource = (outgoing: Headers) => {
     if (clientIp && proxySecret) {
       outgoing.set(REQUEST_SOURCE_HEADER, signRequestSource(clientIp, requestId, proxySecret));
@@ -338,6 +390,16 @@ async function forwardRequest(
 
     setRequestSource(headers);
     const upstreamResponse = await fetch(upstreamUrl, upstreamRequest);
+    if (await isUpstreamAccessChallenge(upstreamResponse, upstreamUrl, isLogin)) {
+      webLogger.error('API deployment rejected the web proxy before it returned an API response.', {
+        event: 'upstream_access_denied',
+        upstream_host: upstreamUrl.hostname,
+        status_code: upstreamResponse.status,
+        automation_access_configured: headers.has(VERCEL_AUTOMATION_HEADER),
+      });
+      await upstreamResponse.body?.cancel().catch(() => undefined);
+      return errorResponse('The portal could not access the API deployment.', requestId, 502);
+    }
     // The settings write commits a durable job. Run it after returning the save response,
     // using Next's request-lifetime support instead of an untracked fire-and-forget promise.
     const clinicIndex = path.indexOf('clinics');

@@ -107,6 +107,127 @@ describe('API proxy route', () => {
   const account = { user: { id: 'clinic-admin' }, clinics: [] };
   const reply = (data: unknown) => Response.json({ data, meta: { request_id: 'req_session' } });
   const contextFor = (path: string) => ({ params: Promise.resolve({ path: path.split('/') }) });
+  const protectedDeployment = () =>
+    Response.json(
+      {
+        error: { message: 'Protected deployment', code: '401' },
+        protection: { vercel_auth_enabled: true },
+      },
+      { status: 401 },
+    );
+
+  it.each([
+    [() => new Response('Authentication Required', { status: 401 }), 401, 502],
+    [() => Response.redirect('https://vercel.com/sso-api?return=preview', 302), 302, 502],
+    [protectedDeployment, 401, 502],
+    [
+      () =>
+        Response.json(
+          toApiErrorBody('UNAUTHORIZED', 'Invalid username or password.', 'req_login'),
+          { status: 401 },
+        ),
+      401,
+      401,
+    ],
+  ] as const)(
+    'distinguishes deployment authentication from account rejection',
+    async (upstream, upstreamStatus, expectedStatus) => {
+      vi.stubEnv('API_BASE_URL', 'https://api.example.test');
+      const fetchMock = vi.fn().mockResolvedValue(upstream());
+      vi.stubGlobal('fetch', fetchMock);
+      const response = await POST(
+        new NextRequest(`${site}/api/backend/v1/auth/login`, {
+          method: 'POST',
+          headers: { origin: site },
+          body: '{}',
+        }),
+        contextFor('v1/auth/login'),
+      );
+      expect(response.status).toBe(expectedStatus);
+      expect(response.headers.get('location')).toBeNull();
+      expect(fetchMock).toHaveBeenCalledOnce();
+      if (expectedStatus === 502) {
+        expect(await response.json()).toMatchObject({ error: { code: 'INTERNAL_ERROR' } });
+        expect(webLogger.error).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            event: 'upstream_access_denied',
+            upstream_host: 'api.example.test',
+            status_code: upstreamStatus,
+          }),
+        );
+      } else {
+        expect(await response.json()).toMatchObject({ error: { code: 'UNAUTHORIZED' } });
+      }
+    },
+  );
+
+  it.each([
+    ['preview', 'api-automation-test-credential'],
+    ['production', null],
+  ] as const)(
+    'uses the server credential for the API deployment from %s',
+    async (environment, expectedCredential) => {
+      vi.stubEnv('VERCEL_ENV', environment);
+      vi.stubEnv('API_BASE_URL', 'https://api.example.test');
+      vi.stubEnv('PORTAL_LOGIN_PROXY_SECRET', 'portal-login-proxy-secret-for-tests');
+      vi.stubEnv('API_VERCEL_AUTOMATION_SECRET', 'api-automation-test-credential');
+
+      const fetchMock = vi.fn(async (_url: URL, options: RequestInit) => {
+        const access = new Headers(options.headers).get('x-vercel-protection-bypass');
+        if (access !== expectedCredential) return protectedDeployment();
+        return Response.json(
+          { data: { ...account, access_token: credential } },
+          {
+            headers: access ? { 'x-vercel-protection-bypass': access } : {},
+          },
+        );
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const response = await POST(
+        new NextRequest(
+          `${site}/api/backend/v1/auth/login?source=portal&x-vercel-protection-bypass=caller&x-vercel-set-bypass-cookie=true`,
+          {
+            method: 'POST',
+            headers: {
+              origin: site,
+              'x-vercel-forwarded-for': '192.0.2.10',
+              'x-vercel-protection-bypass': 'caller',
+              'x-vercel-set-bypass-cookie': 'true',
+            },
+            body: '{}',
+          },
+        ),
+        contextFor('v1/auth/login'),
+      );
+
+      const [url, init] = fetchMock.mock.calls[0]!;
+      expect(String(url)).toBe('https://api.example.test/v1/auth/login?source=portal');
+      expect(init.redirect).toBe('manual');
+      const forwarded = new Headers(init.headers);
+      expect(forwarded.get('x-vercel-protection-bypass')).toBe(expectedCredential);
+      expect(forwarded.get('x-vercel-set-bypass-cookie')).toBeNull();
+      expect(response.status).toBe(200);
+      expect(response.headers.getSetCookie()).toHaveLength(2);
+      expect(response.headers.get('x-vercel-protection-bypass')).toBeNull();
+    },
+  );
+
+  it('identifies Vercel Protection on the upstream health check', async () => {
+    vi.stubEnv('API_BASE_URL', 'https://api.example.test');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(protectedDeployment()));
+    const response = await GET(
+      new NextRequest(`${site}/api/backend/v1/health`),
+      contextFor('v1/health'),
+    );
+    expect(response.status).toBe(502);
+    expect(webLogger.error).toHaveBeenCalledWith(expect.any(String), {
+      event: 'upstream_access_denied',
+      upstream_host: 'api.example.test',
+      status_code: 401,
+      automation_access_configured: false,
+    });
+  });
 
   it.each([
     ['POST', 'v1/auth/login', '42', 'Too many sign-in attempts. Try again in 42 seconds.'],
