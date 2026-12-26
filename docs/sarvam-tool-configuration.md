@@ -137,6 +137,8 @@ GET `/check-slots`.
 - Declined random doctor: add its ID to comma-separated `exclude_doctor_ids`. The response echoes this list into the saved rejection variable; new service searches omit it to reset it.
 - Explicit overview request: `mode=overview`; use `date` for one day or omit `date` for future available dates. Optional `from_date`/`to_date` restrict the range. Omit all time filters. Restrict doctor/exclusions as requested.
 
+Use `slots_success` and `slots_error` to handle rejected input. An impossible date such as `2026-02-30` returns HTTP 200 with `success=false` and `error="invalid_date"`. Invalid range dates return `invalid_date_range`. Malformed IDs return `invalid_clinic_id`, `invalid_doctor_id`, or `invalid_clinic_service_id`. A doctor or service unavailable in the clinic returns `doctor_not_found` or `service_not_found`. If the doctor does not offer the selected service, the error is `doctor_service_mismatch`. Ask for corrected input before trying the lookup again.
+
 | Response field | Save into variable |
 | --- | --- |
 | `success` | `slots_success` |
@@ -308,7 +310,7 @@ In the JSON body, map `interaction_id` to Sarvam's built-in **Interaction ID**. 
 
 Send `summary` as nonblank plain text. Prefer `appointment_booked`, `appointment_cancelled`, `appointment_rescheduled`, `general_inquiry`, `callback_requested`, or `emergency` for `outcome`; use `other` when no category accurately describes the call. A pending reschedule/cancellation request is not a completed change. Existing summaries with missing or unrecognized outcomes remain visible as **Other call**. The inbox shows the last 30 days using the actual call start, or its saved creation time when the start is missing or its stored value is later than creation. This fallback also applies to the 45-day database retention window. Refresh the inbox after new summaries arrive.
 
-Timing fields describe the call, never the appointment. Keep the measured values supplied by the call integration; omit unknown values. The inbox API provides a separate `occurred_at_local` display value, for example `2026-12-03T21:54:00`. The UI displays this as 9:54 PM on December 3 without applying another timezone shift. Supplied IST clock values stored later than receipt keep their original date/time for display; the receipt fallback is used only for filtering and retention. Properly offset timestamps and server receipt times are formatted once in IST.
+Use measured call start and end times from the integration. Omit times the integration did not provide. ISO timestamps with offsets identify an exact instant. An offset-free ISO timestamp such as `2026-12-03T21:54:00` uses the clinic timezone. The database stores the clinic wall clock alongside each measured instant. The inbox API returns `occurred_at_local` for display and uses the effective instant for filtering and retention. Earlier call rows keep their existing display fallback.
 
 | Response field | Save into variable |
 | --- | --- |

@@ -18,6 +18,25 @@ function controllerWithVoice(voice: object) {
 }
 
 describe('Sarvam record-call to inbox', () => {
+  it.each([
+    ['2026-12-03 00:10:00', '2026-12-03 00:10:00'],
+    ['2026-12-03T00:10:00+05:30', new Date('2026-12-02T18:40:00Z')],
+    ['2026-12-02T18:40:00Z', new Date('2026-12-02T18:40:00Z')],
+    ['2026-02-30T00:10:00', undefined],
+    ['0000-01-01T00:10:00', undefined],
+  ])('normalizes the call timestamp %s according to its offset', async (value, expected) => {
+    const createCall = vi.fn().mockResolvedValue([{ id: CALL_ID }]);
+    const controller = controllerWithVoice({ createCall });
+
+    await controller.recordCall(
+      { clinic_id: CLINIC_ID, started_at: value, ended_at: value, summary: 'Call summary' },
+      { headers: {} } as FastifyRequest,
+    );
+    expect(createCall).toHaveBeenCalledWith(
+      expect.objectContaining({ startedAt: expected, endedAt: expected }),
+    );
+  });
+
   it('accepts only keys scoped to the existing call', async () => {
     const key = `recordings/${CLINIC_ID}/${CALL_ID}/audio.mp3`;
     const anotherCallId = '00000000-0000-0000-0000-000000000003';

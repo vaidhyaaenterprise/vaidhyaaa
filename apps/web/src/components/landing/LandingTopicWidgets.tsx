@@ -8,6 +8,7 @@ import { LandingIcon } from './LandingIcon';
 import { pricingHref } from './landing-content';
 import { demoScripts } from './landing-demo-scripts';
 import { workspaceViews } from './landing-workspace-views';
+import { useSampleRecording } from './useSampleRecording';
 import styles from './LandingTopicContent.module.css';
 
 type DemoLanguage = keyof typeof demoScripts.languageNames;
@@ -20,22 +21,44 @@ const outcomeTones = {
   urgent: styles.toneUrgent,
 };
 
+function formatAudioTime(seconds: number) {
+  const wholeSeconds = Math.floor(seconds);
+  return Math.floor(wholeSeconds / 60) + ':' + String(wholeSeconds % 60).padStart(2, '0');
+}
+
 export function SampleCall() {
   const [selected, setSelected] = useState(0);
-  const [language, setLanguage] = useState<DemoLanguage>('en');
+  const [preferredLanguage, setPreferredLanguage] = useState<DemoLanguage | null>(null);
   const [playback, setPlayback] = useState({ playing: false, turns: null as number | null });
   const transcript = useRef<HTMLOListElement>(null);
   const scenario = demoScripts.scenarios[selected] ?? demoScripts.scenarios[0];
-  const turns = scenario.scripts[language];
+  const recording = 'recording' in scenario ? scenario.recording : undefined;
+  const audio = useSampleRecording(recording?.src);
+  const { phase, time, duration } = audio.playback;
+  const language = preferredLanguage ?? recording?.language ?? 'en';
+  const turns =
+    'recording' in scenario
+      ? scenario.recording.cues.map(({ speaker, text }) => ({ speaker, text: text[language] }))
+      : scenario.scripts[language];
   const speakers = demoScripts.speakers[language];
-  const count = playback.turns ?? turns.length;
+  const recordingStarted = recording && phase !== 'idle' && phase !== 'error';
+  const count = recordingStarted
+    ? recording.cues.filter((cue) => cue.start <= time).length
+    : (playback.turns ?? turns.length);
   const nextTurn = turns[count];
   const pausedAtEnd = count >= turns.length;
-  const playLabel = playback.playing ? 'Pause' : pausedAtEnd ? 'Play sample call' : 'Resume';
+  const currentCue = recordingStarted ? recording.cues[count - 1] : undefined;
+  const activeCue = currentCue && time < currentCue.end ? currentCue : undefined;
+  const isPlaying = recording ? phase === 'playing' : playback.playing;
+  const canPause = isPlaying || phase === 'loading';
+  const canResume = recording ? phase === 'paused' : !pausedAtEnd;
+  const playLabel = canPause ? 'Pause' : canResume ? 'Resume' : 'Play sample call';
+  const speaking = recording ? activeCue?.speaker : nextTurn?.speaker;
+  const recordingDuration = duration || recording?.duration || 0;
+  const bookingInProgress = recordingStarted && time < recording.confirmedAt;
 
   useEffect(() => {
-    if (!playback.playing) return;
-    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+    if (recording || !playback.playing) return;
     const timer = window.setTimeout(
       () =>
         setPlayback(
@@ -44,11 +67,41 @@ export function SampleCall() {
       pausedAtEnd ? 0 : nextTurn?.speaker === 'agent' ? 2300 : 1500,
     );
     return () => window.clearTimeout(timer);
-  }, [count, nextTurn, pausedAtEnd, playback.playing]);
+  }, [count, nextTurn, pausedAtEnd, playback.playing, recording]);
+
+  useEffect(() => {
+    if ((recordingStarted || playback.turns !== null) && transcript.current) {
+      transcript.current.scrollTop = transcript.current.scrollHeight;
+    }
+  }, [count, playback.turns, recordingStarted]);
 
   function resetPlayback() {
+    audio.reset();
     setPlayback({ playing: false, turns: null });
     if (transcript.current) transcript.current.scrollTop = 0;
+  }
+
+  function togglePlayback() {
+    if (recording) {
+      void audio.toggle();
+    } else {
+      setPlayback({ playing: !playback.playing, turns: pausedAtEnd ? 0 : count });
+    }
+  }
+
+  let callStatus = recording ? 'Recorded sample call' : 'Simulated sample call';
+  if (phase === 'loading') {
+    callStatus = 'Loading recording…';
+  } else if (isPlaying) {
+    const speakerStatus = {
+      agent: speakers.agent + ' is responding…',
+      patient: 'Listening to the ' + speakers.patient.toLowerCase() + '…',
+    };
+    callStatus = speaking
+      ? speakerStatus[speaking]
+      : recording
+        ? 'Playing sample call…'
+        : 'Wrapping up the call…';
   }
 
   return (
@@ -59,16 +112,14 @@ export function SampleCall() {
           <span>Vaidhyaa</span>
         </div>
         <div className={styles.demoStatus}>
-          <span className={styles.sampleCall} data-playing={playback.playing}>
-            {playback.playing
-              ? !nextTurn
-                ? 'Wrapping up the call…'
-                : nextTurn.speaker === 'agent'
-                  ? speakers.agent + ' is responding…'
-                  : 'Listening to the ' + speakers.patient.toLowerCase() + '…'
-              : 'Simulated sample call'}
+          <span className={styles.sampleCall} data-playing={isPlaying}>
+            {callStatus}
           </span>
-          <span className={styles.demoLanguageBadge}>{demoScripts.languageNames[language]}</span>
+          <span className={styles.demoLanguageBadge}>
+            {recording
+              ? demoScripts.languageNames[recording.language] + ' audio'
+              : demoScripts.languageNames[language]}
+          </span>
         </div>
       </header>
 
@@ -85,6 +136,7 @@ export function SampleCall() {
               className={styles.scenarioTab}
               aria-pressed={index === selected}
               onClick={() => {
+                if (index === selected) return;
                 setSelected(index);
                 resetPlayback();
               }}
@@ -96,18 +148,22 @@ export function SampleCall() {
             </button>
           ))}
         </div>
-        <div className={styles.languageTabs} role="group" aria-label="Choose a language">
+        <div
+          className={styles.languageTabs}
+          role="group"
+          aria-label={recording ? 'Transcript language' : 'Choose a language'}
+        >
           {demoScripts.languages.map(({ id, label, name }) => (
             <button
               key={id}
               type="button"
               className={styles.languageTab}
               lang={id}
-              aria-label={'Play the sample call in ' + name}
+              aria-label={recording ? name + ' transcript' : 'Play the sample call in ' + name}
               aria-pressed={id === language}
               onClick={() => {
-                setLanguage(id);
-                resetPlayback();
+                setPreferredLanguage(id);
+                if (!recording) resetPlayback();
               }}
             >
               {label}
@@ -117,12 +173,32 @@ export function SampleCall() {
       </div>
 
       <div className={styles.demoBody}>
-        <article className={styles.voicePanel}>
+        <article className={styles.voicePanel} data-recorded={Boolean(recording)}>
           <p className={styles.demoKicker}>AI VOICE AGENT</p>
           <h2>Every word becomes a clinic action.</h2>
           <p className={styles.demoScenarioEyebrow}>{scenario.eyebrow}</p>
+          {recording && (
+            <audio
+              ref={audio.playerRef}
+              src={recording.src}
+              preload="metadata"
+              onLoadedMetadata={({ currentTarget }) => audio.sync(currentTarget)}
+              onTimeUpdate={({ currentTarget }) => audio.sync(currentTarget)}
+              onSeeking={({ currentTarget }) => audio.sync(currentTarget)}
+              onSeeked={({ currentTarget }) => audio.sync(currentTarget)}
+              onPlaying={({ currentTarget }) => audio.sync(currentTarget, 'playing')}
+              onWaiting={({ currentTarget }) => {
+                if (!currentTarget.paused) audio.sync(currentTarget, 'loading');
+              }}
+              onPause={({ currentTarget }) =>
+                audio.sync(currentTarget, currentTarget.ended ? 'ended' : 'paused')
+              }
+              onEnded={({ currentTarget }) => audio.sync(currentTarget, 'ended')}
+              onError={({ currentTarget }) => audio.sync(currentTarget, 'error')}
+            />
+          )}
           <div className={styles.demoAudioRow}>
-            <div className={styles.wave} data-playing={playback.playing} aria-hidden="true">
+            <div className={styles.wave} data-playing={isPlaying} aria-hidden="true">
               {Array.from({ length: 11 }, (_, index) => (
                 <span key={index} />
               ))}
@@ -132,51 +208,76 @@ export function SampleCall() {
                 type="button"
                 className={styles.playButton}
                 aria-label={
-                  playback.playing
-                    ? 'Pause simulated call'
-                    : pausedAtEnd
-                      ? 'Play simulated sample call'
-                      : 'Resume simulated call'
+                  recording
+                    ? playLabel
+                    : canPause
+                      ? 'Pause simulated call'
+                      : canResume
+                        ? 'Resume simulated call'
+                        : 'Play simulated sample call'
                 }
-                onClick={() =>
-                  setPlayback({ playing: !playback.playing, turns: pausedAtEnd ? 0 : count })
-                }
+                onClick={togglePlayback}
               >
                 <svg className={styles.playButtonIcon} viewBox="0 0 24 24" aria-hidden="true">
                   <path
                     fill="currentColor"
-                    d={playback.playing ? 'M7 5h4v14H7zm6 0h4v14h-4z' : 'M7 4.5v15l12-7.5z'}
+                    d={canPause ? 'M7 5h4v14H7zm6 0h4v14h-4z' : 'M7 4.5v15l12-7.5z'}
                   />
                 </svg>
                 {playLabel}
               </button>
-              <span className={styles.demoStep}>
-                {count === 0 && playback.playing
-                  ? 'Connecting'
-                  : 'Turn ' + count + ' / ' + turns.length}
-              </span>
+              {!recording && (
+                <span className={styles.demoStep}>
+                  {count === 0 && playback.playing
+                    ? 'Connecting'
+                    : 'Turn ' + count + ' / ' + turns.length}
+                </span>
+              )}
             </div>
+            {recording && (
+              <div className={styles.recordingTimeline}>
+                <span aria-hidden="true">{formatAudioTime(time)}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={recordingDuration}
+                  step="any"
+                  value={Math.min(time, recordingDuration)}
+                  disabled={!duration || phase === 'error'}
+                  aria-label="Recording position"
+                  aria-valuetext={
+                    formatAudioTime(time) + ' of ' + formatAudioTime(recordingDuration)
+                  }
+                  onChange={(event) => audio.seek(Number(event.currentTarget.value))}
+                />
+                <span aria-hidden="true">{formatAudioTime(recordingDuration)}</span>
+              </div>
+            )}
           </div>
-          {count === 0 && playback.playing && (
+          {phase === 'error' && (
+            <p className={styles.transcriptPlaceholder} role="status">
+              The recording couldn’t play. Try again or read the transcript below.
+            </p>
+          )}
+          {count === 0 && (canPause || recordingStarted) && (
             <p className={styles.transcriptPlaceholder}>
-              Call connecting — the sample conversation will appear here line by line.
+              {recording
+                ? 'The transcript appears as the conversation starts.'
+                : 'Call connecting — the sample conversation will appear here line by line.'}
             </p>
           )}
           <ol
             ref={transcript}
             className={styles.transcript}
             lang={language}
-            aria-label={
-              'Simulated sample call in ' +
-              demoScripts.languageNames[language] +
-              ': ' +
-              scenario.chip
-            }
-            aria-live={playback.playing ? 'polite' : 'off'}
+            aria-label={demoScripts.languageNames[language] + ' transcript of ' + scenario.chip}
+            aria-live={isPlaying ? 'polite' : 'off'}
+            tabIndex={0}
           >
             {turns.slice(0, count).map(({ speaker, text }, index) => (
               <li
                 key={index}
+                aria-current={activeCue && index === count - 1 ? true : undefined}
                 className={[
                   styles.transcriptTurn,
                   speaker === 'agent' ? styles.agentTurn : '',
@@ -193,37 +294,49 @@ export function SampleCall() {
           <header>
             <div>
               <p className={styles.outcomeKicker}>Call outcome</p>
-              <h3>{scenario.outcomeTitle}</h3>
+              <h3>{bookingInProgress ? 'Booking in progress' : scenario.outcomeTitle}</h3>
             </div>
-            <span className={[styles.outcomeBadge, outcomeTones[scenario.tone]].join(' ')}>
-              {scenario.outcomeBadge}
+            <span
+              className={[
+                styles.outcomeBadge,
+                outcomeTones[bookingInProgress ? 'pending' : scenario.tone],
+              ].join(' ')}
+            >
+              {bookingInProgress ? 'In progress' : scenario.outcomeBadge}
             </span>
           </header>
-          <dl>
-            {scenario.rows.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
+          {bookingInProgress ? (
+            <p className={styles.outcomePending}>
+              The appointment details appear when the agent confirms the booking.
+            </p>
+          ) : (
+            <>
+              <dl>
+                {scenario.rows.map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className={styles.outcomeNote}>
+                <span aria-hidden="true">✓</span> {scenario.note}
+              </p>
+              <div className={styles.followUp}>
+                <span className={styles.followUpIcon}>
+                  <LandingIcon name="message" />
+                </span>
+                <div>
+                  <strong>Then, in your clinic</strong>
+                  <span>{scenario.followUp}</span>
+                </div>
               </div>
-            ))}
-          </dl>
-          <p className={styles.outcomeNote}>
-            <span aria-hidden="true">✓</span> {scenario.note}
-          </p>
-          <div className={styles.followUp}>
-            <span className={styles.followUpIcon}>
-              <LandingIcon name="message" />
-            </span>
-            <div>
-              <strong>Then, in your clinic</strong>
-              <span>{scenario.followUp}</span>
-            </div>
-          </div>
+            </>
+          )}
         </aside>
       </div>
       <p className={styles.demoDisclaimer}>
-        A scripted example to show how a call flows. Every live call follows your clinic’s own
-        doctors, schedules and rules.
+        Live calls follow your clinic’s own doctors, schedules and booking rules.
       </p>
     </div>
   );

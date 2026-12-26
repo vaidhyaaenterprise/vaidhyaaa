@@ -133,7 +133,7 @@ describe('AgentToggle', () => {
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('sends one pause request and waits for acknowledgement', async () => {
+  it('pauses and resumes the agent using the same switch', async () => {
     state.fetch.mockResolvedValue(settings(true));
     const change = deferred<ClinicSettingsResponse>();
     state.patch.mockReturnValue(change.promise);
@@ -153,6 +153,13 @@ describe('AgentToggle', () => {
     expect(screen.getByText('Inactive')).toBeInTheDocument();
     expect(toggle).not.toBeChecked();
     expect(toggle).toBeEnabled();
+
+    state.patch.mockResolvedValue(settings(true));
+    fireEvent.click(toggle);
+    expect(state.patch).toHaveBeenCalledTimes(2);
+    expect(state.patch).toHaveBeenLastCalledWith(FIRST, { agent_enabled: true });
+    await screen.findByText('Active');
+    expect(toggle).toBeChecked();
   });
 
   it('requests a number from the Home card and waits for acknowledgement', async () => {

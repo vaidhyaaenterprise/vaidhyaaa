@@ -35,11 +35,6 @@ function DemoTopic() {
           <div className={styles.detailStage}>
             <SampleCall />
           </div>
-          <p className={styles.detailNote}>
-            {
-              'These are simulated scripts, not recordings of live calls. A real call follows your clinic’s own doctors, hours, booking rules and knowledge base.'
-            }
-          </p>
         </div>
       </section>
       <section className={styles.pageSectionSoft} aria-labelledby={'explore-next-heading'}>

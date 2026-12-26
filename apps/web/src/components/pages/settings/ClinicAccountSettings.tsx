@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { RemovalConfirmation } from '@/components/ui/RemovalConfirmation';
 import { deleteClinicAccount } from '@/lib/api/clinic-settings';
-import { clearDevAuthProfile, getAuthSessionVersion } from '@/lib/dev-auth/storage';
+import { getAuthSessionVersion, publishPortalSessionChange } from '@/lib/portal-session';
 
 export function ClinicAccountSettings({ clinicId }: { clinicId: string }) {
   const router = useRouter();
@@ -46,7 +46,7 @@ export function ClinicAccountSettings({ clinicId }: { clinicId: string }) {
       await deleteClinicAccount(clinicId);
       setConfirming(false);
       if (sessionVersion !== getAuthSessionVersion()) return;
-      clearDevAuthProfile();
+      publishPortalSessionChange(null);
       void refresh();
       router.replace('/login');
     } catch (failure) {

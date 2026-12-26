@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createRequestId, REQUEST_ID_HEADER } from '@vaidya/shared';
+import { createRequestId, REQUEST_ID_HEADER, toApiErrorBody } from '@vaidya/shared';
+import { normalizeClientIp, VERCEL_CLIENT_IP_HEADER } from '@vaidya/shared/server/request-source';
 import {
   BROWSER_ERROR_EVENTS,
   safeBrowserErrorName,
@@ -17,9 +18,18 @@ export const maxDuration = 15;
 
 const MAX_BODY_BYTES = 8_192;
 const MAX_BUCKETS = 1_000;
+const MAX_EVENTS_PER_SECOND = 2;
 const MAX_EVENTS_PER_ADDRESS = 20;
 const MAX_EVENTS_PER_INSTANCE = 500;
-const buckets = new Map<string, { startedAt: number; count: number }>();
+const buckets = new Map<
+  string,
+  {
+    minuteStartedAt: number;
+    minuteCount: number;
+    secondStartedAt: number;
+    secondCount: number;
+  }
+>();
 let totalPeriod = 0;
 let totalCount = 0;
 
@@ -37,30 +47,53 @@ function response(status: number, requestId: string) {
   });
 }
 
-function allowEvent(request: Request): boolean {
+function claimEvent(request: Request): number {
   const now = Date.now();
   if (now - totalPeriod >= 60_000) {
     totalPeriod = now;
     totalCount = 0;
-    buckets.clear();
+    for (const [key, bucket] of buckets) {
+      if (now - Math.max(bucket.minuteStartedAt, bucket.secondStartedAt) >= 60_000) {
+        buckets.delete(key);
+      }
+    }
   }
-  if (totalCount >= MAX_EVENTS_PER_INSTANCE) return false;
-  // The address is only an in-memory rate-limit key; it is never logged.
+  const secondsUntil = (end: number) => Math.max(1, Math.ceil((end - now) / 1_000));
+  if (totalCount >= MAX_EVENTS_PER_INSTANCE) return secondsUntil(totalPeriod + 60_000);
+
+  const onVercel = process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL;
   const address =
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim().slice(0, 100) ?? 'unknown';
+    (onVercel &&
+      normalizeClientIp(
+        request.headers.get(VERCEL_CLIENT_IP_HEADER) ?? request.headers.get('x-forwarded-for'),
+      )) ||
+    'unknown';
   const key = createHash('sha256').update(address).digest('hex').slice(0, 24);
   const current = buckets.get(key);
-  if (!current && buckets.size >= MAX_BUCKETS) return false;
-  const bucket = current ?? { startedAt: now, count: 0 };
-  if (now - bucket.startedAt >= 60_000) {
-    bucket.startedAt = now;
-    bucket.count = 0;
+  if (!current && buckets.size >= MAX_BUCKETS) return secondsUntil(totalPeriod + 60_000);
+  const bucket = current ?? {
+    minuteStartedAt: now,
+    minuteCount: 0,
+    secondStartedAt: now,
+    secondCount: 0,
+  };
+  if (now - bucket.minuteStartedAt >= 60_000) {
+    bucket.minuteStartedAt = now;
+    bucket.minuteCount = 0;
   }
-  if (bucket.count >= MAX_EVENTS_PER_ADDRESS) return false;
-  bucket.count += 1;
+  if (now - bucket.secondStartedAt >= 1_000) {
+    bucket.secondStartedAt = now;
+    bucket.secondCount = 0;
+  }
+  if (bucket.minuteCount >= MAX_EVENTS_PER_ADDRESS) {
+    return secondsUntil(bucket.minuteStartedAt + 60_000);
+  }
+  if (bucket.secondCount >= MAX_EVENTS_PER_SECOND) return 1;
+  bucket.minuteCount += 1;
+  bucket.secondCount += 1;
   totalCount += 1;
   buckets.set(key, bucket);
-  return true;
+  return 0;
 }
 
 async function readBoundedJson(request: Request): Promise<unknown> {
@@ -97,7 +130,28 @@ export async function POST(request: Request): Promise<Response> {
     return response(415, requestId);
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES)
     return response(413, requestId);
-  if (!allowEvent(request)) return response(429, requestId);
+  const retryAfter = claimEvent(request);
+  if (retryAfter) {
+    return Response.json(
+      toApiErrorBody(
+        'RATE_LIMITED',
+        `Too many requests. Try again in ${retryAfter} ${retryAfter === 1 ? 'second' : 'seconds'}.`,
+        requestId,
+        {
+          reason: 'ip_rate_limit',
+          retry_after_seconds: retryAfter,
+        },
+      ),
+      {
+        status: 429,
+        headers: {
+          'cache-control': 'no-store',
+          'retry-after': String(retryAfter),
+          [REQUEST_ID_HEADER]: requestId,
+        },
+      },
+    );
+  }
 
   let payload: unknown;
   try {

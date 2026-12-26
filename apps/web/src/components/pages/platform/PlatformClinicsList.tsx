@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentNumberStatus } from '@vaidya/shared';
+import { DEFAULT_CLINIC_TIMEZONE, type AgentNumberStatus } from '@vaidya/shared';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useIsPlatformAdmin } from '@/hooks/useActiveClinicId';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 import {
   activatePlatformClinic,
   assignClinicAgentNumber,
@@ -26,7 +27,7 @@ function mapClinic(row: PlatformClinicRow): Clinic {
     city: '',
     state: '',
     country: 'India',
-    timezone: 'Asia/Kolkata',
+    timezone: row.timezone ?? DEFAULT_CLINIC_TIMEZONE,
     fallbackPhone: '',
     defaultLanguage: 'ta_tanglish',
     plan: 'pilot',
@@ -324,7 +325,11 @@ export function PlatformClinicsList() {
                       <>
                         Deleted{' '}
                         <time dateTime={clinic.deletedAt}>
-                          {new Date(clinic.deletedAt).toLocaleDateString()}
+                          {formatClinicDateTime(clinic.deletedAt, clinic.timezone, {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
                         </time>
                       </>
                     ) : (

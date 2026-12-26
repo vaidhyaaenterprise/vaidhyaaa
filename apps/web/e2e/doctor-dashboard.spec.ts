@@ -1,3 +1,4 @@
+import { getPortalCookie, setPortalCookie } from './portal-session.fixture';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 test.use({ timezoneId: 'America/Los_Angeles' });
@@ -125,12 +126,15 @@ async function mockDashboardApi(context: BrowserContext) {
     const url = new URL(request.url());
     const path = url.pathname;
     const method = request.method();
+    const session = await getPortalCookie(request);
+    let updatedCookie: string | undefined;
     requests.push({ path, date: url.searchParams.get('date') });
     let data: unknown;
     if (path.endsWith('/auth/login') && method === 'POST') {
       expect(request.postDataJSON().role).toBe('doctor');
-      data = { ...identity, access_token: 'doctor-dashboard-test-token' };
-    } else if (!request.headers().authorization) {
+      updatedCookie = 'doctor-dashboard-test-token';
+      data = { ...identity, session_id: updatedCookie };
+    } else if (!session) {
       await route.fulfill({
         status: 401,
         json: {
@@ -142,7 +146,7 @@ async function mockDashboardApi(context: BrowserContext) {
         },
       });
       return;
-    } else if (path.endsWith('/me')) data = identity;
+    } else if (path.endsWith('/me')) data = { ...identity, session_id: session };
     else if (path.endsWith('/profile'))
       data = {
         clinic: {
@@ -287,6 +291,7 @@ async function mockDashboardApi(context: BrowserContext) {
     }
     await route.fulfill({
       status: 200,
+      ...(updatedCookie === undefined ? {} : { headers: setPortalCookie(updatedCookie) }),
       json: { data, meta: { request_id: 'req_doctor_dashboard_e2e', debug: null } },
     });
   });

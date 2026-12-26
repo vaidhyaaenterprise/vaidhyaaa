@@ -1,100 +1,23 @@
+import { bookingRecording } from './landing-booking-recording';
+
 export const demoScripts = {
   scenarios: [
     {
       id: 'book',
       chip: 'Book an appointment',
-      eyebrow: 'New patient · Cardiology · Tomorrow',
+      eyebrow: 'Harsha Clinic · General consultation',
       outcomeTitle: 'Appointment created',
       outcomeBadge: 'Booked',
       tone: 'booked',
       rows: [
-        ['Patient', 'Anitha'],
-        ['Doctor', 'Dr. Prem · Cardiology'],
-        ['Appointment', 'Tomorrow · 10:30 AM'],
-        ['WhatsApp', 'Patient + doctor + clinic admins'],
+        ['Patient', 'Prem'],
+        ['Doctor', 'Dr. Sachin'],
+        ['Appointment', '26 December 2026 · 10:00 AM'],
+        ['WhatsApp', 'Caller’s number'],
       ],
-      note: 'Completed without front-desk intervention.',
-      followUp: 'Confirmation sent on WhatsApp to the patient, doctor and admins.',
-      scripts: {
-        en: [
-          {
-            speaker: 'patient',
-            text: "Hi, I'm Anitha. I've had chest tightness since last week and need to see Dr. Prem tomorrow.",
-          },
-          {
-            speaker: 'agent',
-            text: "I'm sorry to hear that, Anitha. Dr. Prem has open slots tomorrow from 10:00 AM to 1:00 PM. Which time works for you?",
-          },
-          {
-            speaker: 'patient',
-            text: '10:30, please.',
-          },
-          {
-            speaker: 'agent',
-            text: '10:30 is open. Shall I book Dr. Prem for Anitha, tomorrow at 10:30 AM?',
-          },
-          {
-            speaker: 'patient',
-            text: 'Yes, please.',
-          },
-          {
-            speaker: 'agent',
-            text: "Done — you're booked with Dr. Prem tomorrow at 10:30 AM. I've sent the confirmation and details on WhatsApp.",
-          },
-        ],
-        ta: [
-          {
-            speaker: 'patient',
-            text: 'வணக்கம், நான் அனிதா. கடந்த வாரமா நெஞ்சு இறுக்கமா இருக்கு. நாளை டாக்டர் பிரேமை பார்க்கணும்.',
-          },
-          {
-            speaker: 'agent',
-            text: 'வணக்கம் அனிதா, கவலைப்படாதீங்க. நாளை டாக்டர் பிரேம் காலை 10:00 முதல் மதியம் 1:00 வரை பார்க்கலாம். எந்த நேரம் வசதி?',
-          },
-          {
-            speaker: 'patient',
-            text: '10:30 மணிக்கு போதும்.',
-          },
-          {
-            speaker: 'agent',
-            text: '10:30 நேரம் காலியா இருக்கு. அனிதா, நாளை காலை 10:30 மணிக்கு டாக்டர் பிரேமிடம் அப்பாயின்ட்மென்ட் பதிவு செய்யலாமா?',
-          },
-          {
-            speaker: 'patient',
-            text: 'ஆமா, பதிவு செய்யுங்க.',
-          },
-          {
-            speaker: 'agent',
-            text: 'சரி, நாளை காலை 10:30 மணிக்கு டாக்டர் பிரேமிடம் உங்க அப்பாயின்ட்மென்ட் புக் ஆயிடுச்சு. விவரங்களை WhatsApp-ல அனுப்பிட்டேன்.',
-          },
-        ],
-        hi: [
-          {
-            speaker: 'patient',
-            text: 'नमस्ते, मैं अनिता बोल रही हूँ। पिछले हफ़्ते से सीने में जकड़न है, कल डॉ. प्रेम को दिखाना है।',
-          },
-          {
-            speaker: 'agent',
-            text: 'नमस्ते अनिता, चिंता न कीजिए। कल डॉ. प्रेम सुबह 10:00 से दोपहर 1:00 तक उपलब्ध हैं। आपको कौन-सा समय ठीक रहेगा?',
-          },
-          {
-            speaker: 'patient',
-            text: '10:30 बजे ठीक है।',
-          },
-          {
-            speaker: 'agent',
-            text: '10:30 का समय खाली है। अनिता, कल सुबह 10:30 बजे डॉ. प्रेम के साथ अपॉइंटमेंट बुक कर दूँ?',
-          },
-          {
-            speaker: 'patient',
-            text: 'हाँ, बुक कर दीजिए।',
-          },
-          {
-            speaker: 'agent',
-            text: 'हो गया — कल सुबह 10:30 बजे डॉ. प्रेम के साथ आपका अपॉइंटमेंट बुक है। जानकारी WhatsApp पर भेज दी है।',
-          },
-        ],
-      },
+      note: 'The caller confirmed the patient, doctor, date and time before the booking.',
+      followUp: 'The booking appears in Appointments.',
+      recording: bookingRecording,
     },
     {
       id: 'reschedule',

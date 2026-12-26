@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from './page';
 
 import { loginWithUsernamePassword } from '@/lib/api/auth';
-import { readAccessToken, readDevAuthProfile } from '@/lib/dev-auth/storage';
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -54,7 +53,7 @@ beforeEach(() => {
   mocks.effectiveRole = 'admin';
   window.history.replaceState({}, '', '/login');
   vi.mocked(loginWithUsernamePassword).mockResolvedValue({
-    access_token: 'test-token',
+    session_id: 'test-session',
     user,
     clinics: [admin, doctor],
   });
@@ -116,12 +115,14 @@ describe('role-specific sign-in', () => {
       await waitFor(() =>
         expect(mocks.establishSession).toHaveBeenCalledWith({
           user,
+          session_id: 'test-session',
+          session_clinic: { clinic_id: admin.clinic_id, role },
           clinics: [role === 'doctor' ? doctor : admin],
         }),
       );
       expect(loginWithUsernamePassword).toHaveBeenCalledWith(user.email, 'test-password', role);
-      expect(readDevAuthProfile()).toMatchObject({ role, userId: user.id });
-      expect(readAccessToken()).toBe('test-token');
+      expect(sessionStorage.length).toBe(0);
+      expect(localStorage.length).toBe(0);
       expect(mocks.replace).toHaveBeenCalledWith(role === 'doctor' ? '/doctor' : '/');
     },
   );
@@ -162,7 +163,7 @@ describe('role-specific sign-in', () => {
 
   it('does not establish an admin session if doctor login returns only admin access', async () => {
     vi.mocked(loginWithUsernamePassword).mockResolvedValue({
-      access_token: 'admin-token',
+      session_id: 'admin-session',
       user,
       clinics: [admin],
     });
@@ -175,6 +176,6 @@ describe('role-specific sign-in', () => {
     );
     expect(mocks.establishSession).not.toHaveBeenCalled();
     expect(mocks.replace).not.toHaveBeenCalled();
-    expect(readAccessToken()).toBeNull();
+    expect(sessionStorage.length).toBe(0);
   });
 });

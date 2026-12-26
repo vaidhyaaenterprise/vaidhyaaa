@@ -78,7 +78,7 @@ export const callInboxItemSchema = z
     source_type: callInboxSourceSchema.optional(),
     source_id: uuidSchema.optional(),
     occurred_at: timestamptzSchema.optional(),
-    // IST clock for presentation; unlike occurred_at, this has no UTC offset.
+    // Clinic wall clock for presentation, with no UTC offset.
     occurred_at_local: z.string().optional(),
     outcome: callInboxOutcomeSchema.nullable(),
     action_needed: z

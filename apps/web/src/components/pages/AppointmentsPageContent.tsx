@@ -50,6 +50,7 @@ import {
 } from '@/lib/appointment-filters';
 import { fetchDoctorServices, fetchDoctors, fetchServices } from '@/lib/api/clinic-clinical';
 import { fetchClinicSettings } from '@/lib/api/clinic-settings';
+import { formatAppointmentDate } from '@/lib/clinic-time';
 import { getClinicDate } from '@/lib/home-dashboard';
 import { buildManualAppointmentPayload, DEFAULT_BOOKING_RULES } from '@/lib/manual-appointment';
 import { buildPatientHistoryHref } from '@/lib/patient-history-navigation';
@@ -521,7 +522,7 @@ export function AppointmentsPageContent() {
   const visibleNoShows = clinicDate
     ? filterByDate(filterRecentAppointments(noShowAppointments, clinicDate), selectedDate)
     : [];
-  const selectedDateLabel = selectedDate ? selectedDate.split('-').reverse().join('/') : '';
+  const selectedDateLabel = formatAppointmentDate(selectedDate);
   // Pending requests still belong to their current appointment, not an unapproved proposed slot.
   const appointmentDates = new Map(
     [

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { replaceClinicHoursSchema } from '@vaidya/shared';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -8,7 +9,7 @@ import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { fetchClinicHours, replaceClinicHours } from '@/lib/api/clinic-clinical';
 import { ApiRequestError } from '@/lib/api/client';
 import { conflictsFromApiError } from '@/lib/api/conflict-helpers';
-import { dayLabel, dayNumber } from '@/lib/clinic-scheduling';
+import { dayLabel, getNewWorkingHoursTimes, toWorkingHoursWindows } from '@/lib/clinic-scheduling';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
 import { notifyClinicSetupUpdated } from './clinicSetupEvents';
@@ -47,6 +48,13 @@ export function ClinicHours() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const { beginLoad, cancelLoad, isActive } = useAbortableLoad(clinicId ?? '');
+  const windows = toWorkingHoursWindows(tempHours);
+  const draft = isEditing
+    ? replaceClinicHoursSchema.safeParse({
+        windows: windows.filter((window) => window.start_time && window.end_time),
+      })
+    : null;
+  const editorError = error ?? (draft?.success === false ? draft.error.issues[0]?.message : null);
 
   const loadHours = useCallback(async () => {
     const request = beginLoad();
@@ -113,19 +121,16 @@ export function ClinicHours() {
       return;
     }
 
-    const windows = tempHours
-      .filter((slot) => slot.active)
-      .map((slot) => ({
-        day_of_week: dayNumber(slot.day),
-        start_time: slot.startTime,
-        end_time: slot.endTime,
-        active: true,
-      }));
+    const parsed = replaceClinicHoursSchema.safeParse({ windows });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Check the clinic working hours.');
+      return;
+    }
 
     setSaving(true);
     setError(null);
     try {
-      const savedRows = await replaceClinicHours(clinicId, windows);
+      const savedRows = await replaceClinicHours(clinicId, parsed.data.windows);
       if (!isActive()) {
         return;
       }
@@ -157,16 +162,13 @@ export function ClinicHours() {
   };
 
   const addTimeSlot = (day: string) => {
-    const newSlot: TimeSlot = {
-      id: Date.now().toString(),
-      day,
-      startTime: '09:00',
-      endTime: '13:00',
-      active: true,
-    };
+    const id = crypto.randomUUID();
     setConflicts([]);
     setError(null);
-    setTempHours([...tempHours, newSlot]);
+    setTempHours((hours) => [
+      ...hours,
+      { id, day, ...getNewWorkingHoursTimes(day, hours), active: true },
+    ]);
   };
 
   const removeTimeSlot = (id: string) => {
@@ -263,9 +265,12 @@ export function ClinicHours() {
         </div>
       ) : (
         <div className="space-y-4">
-          {error && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
-              {error}
+          {editorError && (
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
+            >
+              {editorError}
             </p>
           )}
           <ScheduleConflictPanel

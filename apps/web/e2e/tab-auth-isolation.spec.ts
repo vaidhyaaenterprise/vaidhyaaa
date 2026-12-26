@@ -1,8 +1,8 @@
+import { getPortalCookie, setPortalCookie, storageHasAuth } from './portal-session.fixture';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000301';
 const DOCTOR_ID = '00000000-0000-4000-8000-000000000401';
-const PROFILE_KEY = 'vaidya_dev_auth';
 const TOKEN_KEY = 'vaidya_access_token';
 
 function account(role: 'doctor' | 'clinic_admin') {
@@ -29,23 +29,28 @@ async function mockApi(context: BrowserContext) {
   await context.route('**/api/backend/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    const token = request.headers().authorization;
+    const token = await getPortalCookie(request);
+    let updatedCookie: string | undefined;
     let data: unknown;
     if (path.endsWith('/auth/login')) {
       const role = request.postDataJSON().role as 'doctor' | 'clinic_admin';
-      data = { ...account(role), access_token: `${role}-token` };
+      updatedCookie = `${role}-token`;
+      data = { ...account(role), session_id: updatedCookie };
     } else {
       protectedRequests.push({ page: request.frame().page(), token });
       if (!token) {
         await route.fulfill({
           status: 401,
-          json: { error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } },
+          json: { error: { code: 'UNAUTHORIZED', message: 'Sign in required.', request_id: 'req_tab_auth' } },
         });
         return;
       }
       if (path.endsWith('/me'))
-        data = account(token === 'Bearer doctor-token' ? 'doctor' : 'clinic_admin');
-      else if (path.endsWith('/profile'))
+        data = { ...account(token === 'doctor-token' ? 'doctor' : 'clinic_admin'), session_id: token };
+      else if (path.endsWith('/auth/logout')) {
+        updatedCookie = '';
+        data = { ok: true };
+      } else if (path.endsWith('/profile'))
         data = {
           clinic: {
             name: 'Tab Session Clinic',
@@ -99,6 +104,7 @@ async function mockApi(context: BrowserContext) {
     }
     await route.fulfill({
       status: 200,
+      ...(updatedCookie === undefined ? {} : { headers: setPortalCookie(updatedCookie) }),
       json: { data, meta: { request_id: 'req_tab_e2e', debug: null } },
     });
   });
@@ -119,12 +125,6 @@ async function signIn(page: Page, role: 'doctor' | 'clinic_admin') {
   else await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 }
 
-async function savedRole(page: Page) {
-  return page.evaluate(
-    (key) => JSON.parse(sessionStorage.getItem(key) ?? 'null')?.role ?? null,
-    PROFILE_KEY,
-  );
-}
 
 test('a manually opened clinic-admin deep link inherits the verified browser session', async ({
   context,
@@ -141,13 +141,13 @@ test('a manually opened clinic-admin deep link inherits the verified browser ses
   await expect(
     deepLinkTab.getByRole('heading', { name: 'Knowledge base', exact: true }),
   ).toBeVisible();
-  expect(await savedRole(page)).toBe('clinic_admin');
-  expect(await savedRole(deepLinkTab)).toBe('clinic_admin');
+  expect(await storageHasAuth(page)).toBe(false);
+  expect(await storageHasAuth(deepLinkTab)).toBe(false);
   expect(requests.filter((request) => request.page === deepLinkTab).length).toBeGreaterThan(0);
   expect(
     requests
       .filter((request) => request.page === deepLinkTab)
-      .every((request) => request.token === 'Bearer clinic_admin-token'),
+      .every((request) => request.token === 'clinic_admin-token'),
   ).toBe(true);
   await deepLinkTab.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(deepLinkTab).toHaveURL(/\/login(?:\?|$)/);
@@ -171,16 +171,16 @@ test('a new doctor tab restores the shared session while the original tab is fro
   try {
     await copiedTab.goto('/');
     await expect(copiedTab.getByText('Doctor Portal', { exact: true })).toBeVisible();
-    expect(await savedRole(copiedTab)).toBe('doctor');
+    expect(await storageHasAuth(copiedTab)).toBe(false);
     expect(requests.filter((request) => request.page === copiedTab).length).toBeGreaterThan(0);
     expect(
       requests
         .filter((request) => request.page === copiedTab)
-        .every((request) => request.token === 'Bearer doctor-token'),
+        .every((request) => request.token === 'doctor-token'),
     ).toBe(true);
   } finally {
     await sourceCdp.send('Page.setWebLifecycleState', { state: 'active' });
   }
   await expect(page.getByText('Doctor Portal', { exact: true })).toBeVisible();
-  expect(await savedRole(page)).toBe('doctor');
+  expect(await storageHasAuth(page)).toBe(false);
 });

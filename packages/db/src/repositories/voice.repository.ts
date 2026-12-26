@@ -1,4 +1,5 @@
-import { and, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { DEFAULT_CLINIC_TIMEZONE } from '@vaidya/shared';
 
 import type { Database } from '../client';
 import { clinicNotDeleted } from './clinic-deletion';
@@ -12,6 +13,42 @@ import {
 } from '../schema';
 
 export type CallRow = typeof calls.$inferSelect;
+
+// Callers can supply an instant or an offset-free timestamp on the clinic clock.
+type CallTimestamp = Date | string | null | undefined;
+type CallWrite = Omit<
+  typeof calls.$inferInsert,
+  'startedAt' | 'endedAt' | 'startedAtLocal' | 'endedAtLocal'
+> & {
+  startedAt?: CallTimestamp;
+  endedAt?: CallTimestamp;
+};
+
+function callTimestamp(value: CallTimestamp, timezone: SQL) {
+  if (value == null) return { instant: value, local: value };
+  if (typeof value === 'string') {
+    return { instant: sql`(${value}::timestamp AT TIME ZONE ${timezone})`, local: value };
+  }
+  return {
+    instant: value,
+    local: sql`(${value.toISOString()}::timestamptz AT TIME ZONE ${timezone})`,
+  };
+}
+
+function callTimestampFields(clinicId: string, values: Pick<CallWrite, 'startedAt' | 'endedAt'>) {
+  const timezone = sql`coalesce(
+    (select ${clinics.timezone} from ${clinics} where ${clinics.id} = ${clinicId}),
+    ${DEFAULT_CLINIC_TIMEZONE}
+  )`;
+  const start = callTimestamp(values.startedAt, timezone);
+  const end = callTimestamp(values.endedAt, timezone);
+  return {
+    startedAt: start.instant,
+    startedAtLocal: start.local,
+    endedAt: end.instant,
+    endedAtLocal: end.local,
+  };
+}
 
 export class VoiceRepository {
   constructor(private readonly db: Database) {}
@@ -108,14 +145,17 @@ export class VoiceRepository {
       .limit(1);
   }
 
-  createCall(values: typeof calls.$inferInsert) {
-    return this.db.insert(calls).values(values).returning();
+  createCall(values: CallWrite) {
+    return this.db
+      .insert(calls)
+      .values({ ...values, ...callTimestampFields(values.clinicId, values) })
+      .returning();
   }
 
-  updateCall(clinicId: string, callId: string, values: Partial<typeof calls.$inferInsert>) {
+  updateCall(clinicId: string, callId: string, values: Partial<CallWrite>) {
     return this.db
       .update(calls)
-      .set({ ...values, updatedAt: new Date() })
+      .set({ ...values, ...callTimestampFields(clinicId, values), updatedAt: new Date() })
       .where(and(eq(calls.clinicId, clinicId), eq(calls.id, callId)))
       .returning();
   }

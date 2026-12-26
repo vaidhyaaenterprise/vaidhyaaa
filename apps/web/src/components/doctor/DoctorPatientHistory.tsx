@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EDITABLE_APPOINTMENT_STATUSES } from '@vaidya/shared';
 
 import { useAuth } from '@/components/auth/AuthProvider';
+import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import {
@@ -13,6 +14,7 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
 import { updateAppointmentStatus, type EditableAppointmentStatus } from '@/lib/api/appointments';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 import { formatDoctorName } from '@/lib/doctor-name';
 import type { PatientHistoryLookup } from '@/lib/patient-history-navigation';
 
@@ -44,13 +46,8 @@ type HistoryFilter = {
   date: string;
 };
 
-function formatDateTime(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-
-  return parsed.toLocaleString('en-IN', {
+function formatDateTime(row: PatientHistoryItemApiRow, timezone: string): string {
+  return formatClinicDateTime(row.at_local ?? row.at, timezone, {
     year: 'numeric',
     month: 'short',
     day: '2-digit',
@@ -68,13 +65,13 @@ function hasClinicalDetails(row: PatientHistoryItemApiRow): boolean {
   return Boolean(row.examination_notes?.trim() || row.diagnosis?.trim() || row.advice?.trim());
 }
 
-function latestVisitedAt(history: PatientHistoryItemApiRow[]): string | null {
+function latestVisitedAt(history: PatientHistoryItemApiRow[], timezone: string): string | null {
   const latestVisit = history.find(
     (row) =>
       row.status === 'visited' ||
       (row.kind === 'visit' && !row.appointment_request_id && !row.status),
   );
-  return latestVisit ? formatDateTime(latestVisit.at) : null;
+  return latestVisit ? formatDateTime(latestVisit, timezone) : null;
 }
 
 export function DoctorPatientHistory({
@@ -83,6 +80,7 @@ export function DoctorPatientHistory({
   initialLookup?: PatientHistoryLookup | undefined;
 } = {}) {
   const { effectiveRole, clinicRole } = useAuth();
+  const clinicTimezone = useClinicTimezone();
   const clinicId = useActiveClinicId();
   const currentDoctorId =
     effectiveRole === 'doctor' && clinicRole?.role === 'doctor' && clinicRole.active
@@ -432,7 +430,7 @@ export function DoctorPatientHistory({
       {!loading && !error && patients.length > 0 ? (
         <div className="grid gap-3">
           {patients.map((patient) => {
-            const latestVisit = latestVisitedAt(patient.history);
+            const latestVisit = latestVisitedAt(patient.history, clinicTimezone);
 
             return (
               <button
@@ -562,7 +560,7 @@ export function DoctorPatientHistory({
                       {selectedPatient.history.map((row) => (
                         <tr key={`${row.kind}-${row.id}`} className="group even:bg-slate-50">
                           <td className="px-2 py-2 text-sm text-slate-700">
-                            {formatDateTime(row.at)}
+                            {formatDateTime(row, clinicTimezone)}
                           </td>
                           <td className="whitespace-nowrap px-2 py-2 text-sm text-slate-700">
                             {selectedPatient.phone ?? 'No phone'}
@@ -599,7 +597,7 @@ export function DoctorPatientHistory({
                               </div>
                             ) : (
                               <span className="text-xs font-semibold text-slate-400">
-                                Captured after visit
+                                No examination recorded
                               </span>
                             )}
                           </td>
@@ -608,7 +606,7 @@ export function DoctorPatientHistory({
                               <div className="min-w-[160px] space-y-2">
                                 <select
                                   autoFocus
-                                  aria-label={`Appointment status for ${formatDateTime(row.at)}`}
+                                  aria-label={`Appointment status for ${formatDateTime(row, clinicTimezone)}`}
                                   value={draftStatus}
                                   disabled={savingStatus}
                                   onChange={(event) =>
@@ -649,7 +647,7 @@ export function DoctorPatientHistory({
                                 {canEditStatus(row) ? (
                                   <button
                                     type="button"
-                                    aria-label={`Edit appointment status for ${formatDateTime(row.at)}`}
+                                    aria-label={`Edit appointment status for ${formatDateTime(row, clinicTimezone)}`}
                                     title="Edit appointment status"
                                     disabled={savingStatus}
                                     onClick={() => startStatusEdit(row)}

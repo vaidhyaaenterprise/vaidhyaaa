@@ -1,3 +1,4 @@
+import { getPortalCookie, seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000501';
@@ -59,19 +60,7 @@ async function mockAdminAnalyticsApi(page: Page) {
   const analyticsRequests: AnalyticsRequest[] = [];
   const unexpected: string[] = [];
 
-  await page.addInitScript(
-    ({ clinicId, adminId }) => {
-      window.localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'admin-analytics-test-token',
-          profile: { userId: adminId, clinicId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, adminId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -79,7 +68,7 @@ async function mockAdminAnalyticsApi(page: Page) {
     const path = url.pathname.replace('/api/backend', '');
     let data: unknown;
 
-    if (!request.headers().authorization) {
+    if (!(await getPortalCookie(request))) {
       await route.fulfill({
         status: 401,
         contentType: 'application/json',
@@ -96,6 +85,7 @@ async function mockAdminAnalyticsApi(page: Page) {
 
     if (path === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Clinic Analytics Admin',

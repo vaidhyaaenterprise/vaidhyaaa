@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 import {
   formatKnowledgeCategoryName,
   getKnowledgeCategoryDisplayName,
@@ -14,20 +16,8 @@ interface ApprovedQAProps {
   onDisable: (id: string) => void;
 }
 
-function formatUpdatedDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(date);
-}
-
 export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQAProps) {
+  const clinicTimezone = useClinicTimezone();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<KnowledgeEntry>>({});
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -169,7 +159,15 @@ export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQ
                       {getKnowledgeCategoryDisplayName(entry, categories)}
                     </span>
                     <span>•</span>
-                    <span>Updated {formatUpdatedDate(entry.updatedAt)}</span>
+                    <span>
+                      Updated{' '}
+                      {formatClinicDateTime(
+                        entry.updatedAt,
+                        clinicTimezone,
+                        { day: '2-digit', month: '2-digit', year: 'numeric' },
+                        'en-GB',
+                      )}
+                    </span>
                   </div>
                   {Array.isArray(entry.alternativePhrases) &&
                     entry.alternativePhrases.length > 0 && (

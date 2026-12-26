@@ -10,7 +10,7 @@ import {
   type DoctorServiceApiRow,
   type ServiceApiRow,
 } from '@/lib/api/clinic-clinical';
-import { clearDevAuthProfile } from '@/lib/dev-auth/storage';
+import { publishPortalSessionChange } from '@/lib/portal-session';
 import { revokePortalSession } from '@/lib/api/auth';
 import { ClinicSwitcher } from '@/components/layout/ClinicSwitcher';
 import { DoctorLayout, useDoctorNav } from './DoctorLayout';
@@ -67,8 +67,8 @@ vi.mock('@/lib/api/clinic-clinical', () => ({
   fetchDoctorServices: vi.fn(),
   fetchServices: vi.fn(),
 }));
-vi.mock('@/lib/dev-auth/storage', () => ({
-  clearDevAuthProfile: vi.fn(),
+vi.mock('@/lib/portal-session', () => ({
+  publishPortalSessionChange: vi.fn(),
   getAuthSessionVersion: () => authStorage.version,
 }));
 vi.mock('@/lib/api/auth', () => ({
@@ -278,8 +278,8 @@ describe('doctor portal sidebar and navigation', () => {
       }),
     ).not.toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole('button', { name: /Logout/ }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
-    expect(clearDevAuthProfile).toHaveBeenCalledOnce();
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/login?next=%2Fdoctor'));
+    expect(publishPortalSessionChange).toHaveBeenCalledOnce();
     expect(revokePortalSession).toHaveBeenCalledWith(expect.any(AbortSignal));
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -312,8 +312,8 @@ describe('doctor portal sidebar and navigation', () => {
     expect(revokePortalSession).toHaveBeenCalledOnce();
     authStorage.version += 1;
     await act(async () => finishRevocation());
-    expect(clearDevAuthProfile).not.toHaveBeenCalled();
-    expect(push).not.toHaveBeenCalledWith('/login');
+    expect(publishPortalSessionChange).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('does not show a previous doctor qualification after the active membership changes', async () => {

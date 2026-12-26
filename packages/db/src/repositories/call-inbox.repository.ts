@@ -11,6 +11,7 @@ import {
   calls,
   callTranscripts,
   clinicSettings,
+  clinics,
   conversationMessages,
   conversationSessions,
   emergencyIncidents,
@@ -96,6 +97,7 @@ export class CallInboxRepository {
       .select({
         id: calls.id,
         clinicId: calls.clinicId,
+        clinicTimezone: clinics.timezone,
         sessionId: calls.sessionId,
         callerPhone: calls.callerPhone,
         patientId: calls.patientId,
@@ -103,6 +105,7 @@ export class CallInboxRepository {
         provider: calls.provider,
         providerCallId: calls.providerCallId,
         startedAt: calls.startedAt,
+        startedAtLocal: calls.startedAtLocal,
         endedAt: calls.endedAt,
         durationSeconds: calls.durationSeconds,
         outcome: calls.outcome,
@@ -120,6 +123,7 @@ export class CallInboxRepository {
         updatedAt: calls.updatedAt,
       })
       .from(calls)
+      .innerJoin(clinics, eq(clinics.id, calls.clinicId))
       .leftJoin(
         patients,
         and(eq(patients.clinicId, calls.clinicId), eq(patients.id, calls.patientId)),

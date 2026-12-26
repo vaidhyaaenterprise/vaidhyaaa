@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { revokePortalSession } from '@/lib/api/auth';
-import { clearDevAuthProfile } from '@/lib/dev-auth/storage';
+import { publishPortalSessionChange } from '@/lib/portal-session';
 import { DevAuthSwitcher } from './DevAuthSwitcher';
 
 const { push, refresh, session } = vi.hoisted(() => ({
@@ -14,8 +14,8 @@ const { push, refresh, session } = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('@/components/auth/AuthProvider', () => ({ useAuth: () => ({ refresh }) }));
 vi.mock('@/lib/api/auth', () => ({ revokePortalSession: vi.fn() }));
-vi.mock('@/lib/dev-auth/storage', () => ({
-  clearDevAuthProfile: vi.fn(),
+vi.mock('@/lib/portal-session', () => ({
+  publishPortalSessionChange: vi.fn(),
   getAuthSessionVersion: () => session.version,
 }));
 
@@ -42,19 +42,17 @@ describe('DevAuthSwitcher sign-out safety', () => {
     );
     render(<DevAuthSwitcher />);
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    expect(revokePortalSession).toHaveBeenCalledWith(
-      expect.any(AbortSignal),
-    );
-    expect(clearDevAuthProfile).not.toHaveBeenCalled();
+    expect(revokePortalSession).toHaveBeenCalledWith(expect.any(AbortSignal));
+    expect(publishPortalSessionChange).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
     await act(async () => finishRevocation());
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
-    expect(clearDevAuthProfile).toHaveBeenCalledOnce();
+    expect(publishPortalSessionChange).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
     expect(vi.mocked(revokePortalSession).mock.invocationCallOrder[0]!).toBeLessThan(
-      vi.mocked(clearDevAuthProfile).mock.invocationCallOrder[0]!,
+      vi.mocked(publishPortalSessionChange).mock.invocationCallOrder[0]!,
     );
-    expect(vi.mocked(clearDevAuthProfile).mock.invocationCallOrder[0]!).toBeLessThan(
+    expect(vi.mocked(publishPortalSessionChange).mock.invocationCallOrder[0]!).toBeLessThan(
       refresh.mock.invocationCallOrder[0]!,
     );
   });
@@ -74,52 +72,28 @@ describe('DevAuthSwitcher sign-out safety', () => {
     session.version = 2;
     view.rerender(<DevAuthSwitcher />);
     await act(async () => finishRevocation());
-    expect(clearDevAuthProfile).not.toHaveBeenCalled();
+    expect(publishPortalSessionChange).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
     // The previous attempt must release its guard so the new account can sign out.
     fireEvent.click(signOut);
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
-    expect(revokePortalSession).toHaveBeenLastCalledWith(
-      expect.any(AbortSignal),
-    );
-    expect(clearDevAuthProfile).toHaveBeenCalledOnce();
+    expect(revokePortalSession).toHaveBeenLastCalledWith(expect.any(AbortSignal));
+    expect(publishPortalSessionChange).toHaveBeenCalledOnce();
   });
 
-  it('still signs out if the revocation request fails', async () => {
-    vi.mocked(revokePortalSession).mockRejectedValueOnce(new Error('revocation unavailable'));
+  it('offers a retry if the browser cannot reach the logout route', async () => {
+    vi.mocked(revokePortalSession).mockRejectedValueOnce(new Error('connection unavailable'));
     render(<DevAuthSwitcher />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not sign out. Please try again.',
+    );
+    expect(push).not.toHaveBeenCalled();
+    expect(publishPortalSessionChange).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
-    expect(clearDevAuthProfile).toHaveBeenCalledOnce();
+    expect(publishPortalSessionChange).toHaveBeenCalledWith(null);
   });
-
-  it('aborts a slow revocation request after 1.5 seconds so logout can complete', async () => {
-    vi.useFakeTimers();
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementationOnce((ms) => {
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(), ms);
-      return controller.signal;
-    });
-    vi.mocked(revokePortalSession).mockImplementationOnce(
-      (signal) =>
-        new Promise((_resolve, reject) => {
-          signal?.addEventListener(
-            'abort',
-            () => reject(new DOMException('Aborted', 'AbortError')),
-            { once: true },
-          );
-        }),
-    );
-    render(<DevAuthSwitcher />);
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    const signal = vi.mocked(revokePortalSession).mock.calls[0]![0];
-    expect(timeout).toHaveBeenCalledWith(1500);
-    expect(signal.aborted).toBe(false);
-    await act(async () => vi.advanceTimersByTimeAsync(1500));
-    expect(signal.aborted).toBe(true);
-    expect(clearDevAuthProfile).toHaveBeenCalledOnce();
-    expect(push).toHaveBeenCalledWith('/login');
-  });
-
 });

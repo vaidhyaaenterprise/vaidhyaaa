@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -9,24 +10,13 @@ async function mockCallInbox(page: Page) {
     if (/\/(?:doctor-activity|activity-log)\/events(?:\?|$)/.test(request.url()))
       activityRequests.push(request.url());
   });
-  await page.addInitScript(
-    ({ clinicId, userId }) => {
-      localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'call-inbox-test-token',
-          profile: { clinicId, userId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, userId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
   await page.route('**/api/backend/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown;
     if (path.endsWith('/me')) {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Clinic Admin',

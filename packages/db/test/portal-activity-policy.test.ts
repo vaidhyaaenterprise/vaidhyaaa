@@ -15,6 +15,9 @@ const scope = {
   actorUserId: '00000000-0000-0000-0000-000000000101',
   doctorId: '00000000-0000-0000-0000-000000000201',
 };
+const migration027Actions = IGNORED_PORTAL_ACTIVITY_ACTIONS.filter(
+  (action) => action !== 'portal_signed_in',
+);
 
 describe('saved-change activity persistence policy', () => {
   it.each(IGNORED_PORTAL_ACTIVITY_ACTIONS)('prevents both repositories recording %s even if a future caller tries', (action) => {
@@ -31,13 +34,15 @@ describe('saved-change activity persistence policy', () => {
     }
   });
 
-  it('excludes old automatically captured navigation before sorting and pagination for both feeds', () => {
+  it('excludes sign-ins and other ignored automatic activity before pagination for both feeds', () => {
     const cutoff = new Date('2026-08-22T00:00:00Z');
     for (const query of [doctor.list(scope, { cutoff }).toSQL(), portal.listClinic(scope, { cutoff }).toSQL()]) {
       expect(query.sql).toContain('not ("portal_activity_logs"."source" =');
       expect(query.sql).toContain('"portal_activity_logs"."action" in');
       expect(query.sql.indexOf('"action" in')).toBeLessThan(query.sql.indexOf('order by'));
       expect(query.params).toEqual(expect.arrayContaining([...IGNORED_PORTAL_ACTIVITY_ACTIONS]));
+      expect(query.params).toContain('portal_signed_in');
+      expect(query.params).not.toContain('portal_signed_out');
       // Filtering only automatic rows preserves the previous manual history.
       expect(query.params).toContain('automatic');
       expect(query.params).not.toContain('manual_activity_added');
@@ -49,7 +54,7 @@ describe('saved-change activity persistence policy', () => {
     const obsoleteDelete = migration.split('-- A retried sign-in request')[0]!;
     expect(obsoleteDelete).toContain("WHERE source = 'automatic'");
     const actions = [...obsoleteDelete.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]).filter((value) => value !== 'automatic');
-    expect(actions).toEqual([...IGNORED_PORTAL_ACTIVITY_ACTIONS]);
+    expect(actions).toEqual(migration027Actions);
     expect(migration).toContain('PARTITION BY clinic_id, actor_user_id, actor_role, action, target_type, target_id');
     expect(migration).toContain('ORDER BY created_at, id');
     expect(migration).toContain('ranked.request_position > 1');
@@ -63,7 +68,7 @@ describe('saved-change activity persistence policy', () => {
     const guard = migration.split('CREATE OR REPLACE FUNCTION public.enforce_portal_activity_saved_changes()')[1]!;
     expect(guard).toContain("NEW.source = 'manual'");
     expect(guard).toContain("NEW.action = 'manual_activity_added'");
-    for (const action of IGNORED_PORTAL_ACTIVITY_ACTIONS) expect(guard).toContain(`'${action}'`);
+    for (const action of migration027Actions) expect(guard).toContain(`'${action}'`);
     expect(guard).toMatch(/THEN\s+RETURN NULL;/);
     expect(guard).toContain('RETURN NEW;');
     expect(guard).toContain('BEFORE INSERT ON public.portal_activity_logs');
@@ -71,30 +76,30 @@ describe('saved-change activity persistence policy', () => {
   });
 });
 
-describe('persistent sign-in request deduplication', () => {
+describe('sign-out activity', () => {
   const values = { ...scope, actorRole: 'doctor' as const, requestId: 'req-auth-retry-1' };
   const target = (params: unknown[]) => params.find((value) => typeof value === 'string' && /^[a-f\d]{64}$/.test(value));
 
-  it('uses a stable scoped request hash and conflict handling for retried successful sign-ins', () => {
-    const first = portal.insertAuthEvent(values).toSQL();
-    const retry = portal.insertAuthEvent(values).toSQL();
+  it('uses a stable scoped request hash for sign-out activity', () => {
+    const first = portal.insertSignOut(values).toSQL();
+    const retry = portal.insertSignOut(values).toSQL();
     expect(first.params).toEqual(retry.params);
     expect(first.sql).toContain('on conflict do nothing');
-    expect(first.params).toContain('portal_signed_in');
+    expect(first.params).toContain('portal_signed_out');
     expect(first.params).toContain('automatic');
-    expect(first.params).toContain('Signed in to the doctor portal.');
+    expect(first.params).toContain('Signed out of the doctor portal.');
     expect(first.params).not.toContain(values.requestId);
     expect(target(first.params)).toEqual(expect.any(String));
   });
 
-  it('keeps different actual sign-ins, clinics, users, doctors and roles distinct', () => {
-    const first = target(portal.insertAuthEvent(values).toSQL().params);
+  it('keeps different sign-outs, clinics, users, doctors and roles distinct', () => {
+    const first = target(portal.insertSignOut(values).toSQL().params);
     for (const input of [
       { ...values, requestId: 'req-auth-new-2' },
       { ...values, clinicId: '00000000-0000-0000-0000-000000000002' },
       { ...values, actorUserId: '00000000-0000-0000-0000-000000000102' },
       { ...values, doctorId: '00000000-0000-0000-0000-000000000202' },
       { clinicId: scope.clinicId, actorUserId: scope.actorUserId, requestId: values.requestId, actorRole: 'clinic_admin' as const },
-    ]) expect(target(portal.insertAuthEvent(input).toSQL().params)).not.toBe(first);
+    ]) expect(target(portal.insertSignOut(input).toSQL().params)).not.toBe(first);
   });
 });

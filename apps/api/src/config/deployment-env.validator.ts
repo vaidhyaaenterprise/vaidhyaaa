@@ -20,4 +20,8 @@ export function assertVercelDeploymentEnv(env: ApiEnv): void {
   }
 
   assertSupabaseTransactionPoolerUrl(env.DATABASE_URL);
+
+  if (!env.PORTAL_LOGIN_PROXY_SECRET) {
+    throw new Error('PORTAL_LOGIN_PROXY_SECRET is required for Vercel API requests.');
+  }
 }

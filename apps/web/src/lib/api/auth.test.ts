@@ -12,7 +12,7 @@ describe('password login API', () => {
     expect(apiPost).toHaveBeenCalledWith(
       '/v1/auth/login',
       { username: 'shared@example.test', password: 'test-password', role: 'doctor' },
-      { retryTransient: true },
+      { retryTransient: true, retryRateLimited: false },
     );
   });
 });

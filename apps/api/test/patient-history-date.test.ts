@@ -120,7 +120,8 @@ describe('patient history appointment-date search', () => {
         clinicServiceId: 'service-1',
         clinicServiceName: 'Consultation',
         reasonForVisit: 'Consultation',
-        appointmentStart: `2026-11-${10 + index}T09:00:00Z`,
+        appointmentStart: `2026-11-${10 + index} 09:00:00`,
+        appointmentStartInstant: new Date(`2026-11-${10 + index}T03:30:00Z`),
         status,
       })),
     );

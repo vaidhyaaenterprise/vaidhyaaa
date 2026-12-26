@@ -7,6 +7,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { fetchAvailableAppointmentSlots } from '@/lib/api/appointments';
 import { isAbortError } from '@/lib/api/client';
+import { formatAppointmentDate } from '@/lib/clinic-time';
 import { EditablePatientName } from './EditablePatientName';
 import type { Appointment } from './types';
 
@@ -295,7 +296,9 @@ export function AppointmentCard({
             <p className="text-lg font-bold text-slate-900">
               {formatTime(appointment.appointmentTime)}
             </p>
-            <p className="text-xs text-slate-500">{appointment.appointmentDate}</p>
+            <time dateTime={appointmentDate} className="block text-xs text-slate-500">
+              {formatAppointmentDate(appointmentDate)}
+            </time>
           </div>
           {getStatusBadge()}
         </div>

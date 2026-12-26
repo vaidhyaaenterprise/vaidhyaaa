@@ -500,6 +500,30 @@ describe('C08 web API to DB connectivity', () => {
     expect(scheduleCount?.count).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['PUT', 'hours'],
+    ['POST', 'hours/preview'],
+    ['PUT', 'doctor-schedules'],
+    ['PUT', `doctors/${SEED.DOCTOR_MURUGAN_ID}/schedules`],
+  ] as const)('rejects duplicate hours on %s %s', async (method, path) => {
+    const response = await app.inject({
+      method,
+      url: `/v1/clinics/${SEED.CLINIC_ID}/${path}`,
+      headers: adminHeaders,
+      payload: {
+        windows: [
+          { day_of_week: 1, start_time: '09:00', end_time: '13:00' },
+          { day_of_week: 1, start_time: '09:00:00', end_time: '13:00:00' },
+        ],
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(apiErrorBodySchema.parse(response.json()).error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: expect.stringContaining('must not overlap'),
+    });
+  });
+
   it('4. holiday create/preview/patch/list endpoints are DB-backed', async () => {
     const today = formatDateInTimezone(new Date(), TIMEZONE);
     const holidayDate = addDays(today, 30, TIMEZONE);

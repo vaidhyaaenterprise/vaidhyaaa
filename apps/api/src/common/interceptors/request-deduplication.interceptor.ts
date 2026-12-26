@@ -8,13 +8,17 @@ import {
 import { Reflector } from '@nestjs/core';
 import { createHmac } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { Observable } from 'rxjs';
+import { of, type Observable } from 'rxjs';
 import { type ApiEnv } from '@vaidya/config';
 import { DatabaseService } from '@vaidya/db';
 import { AppError, type AuthContext } from '@vaidya/shared';
 
 import { API_ENV } from '../../config/api-config.module';
 import { SARVAM_TOOL_HEADER_PARAMETERS } from '../../modules/sarvam-tools/sarvam-tool-headers';
+import {
+  REQUEST_PREFLIGHT,
+  type RequestPreflightHandler,
+} from '../decorators/request-preflight.decorator';
 import { AUTH_CONTEXT_KEY } from '../guards/auth.guard';
 import { INTEGRATION_SURFACE, type IntegrationSurface } from '../guards/integration-token.guard';
 
@@ -38,6 +42,12 @@ export class RequestDeduplicationInterceptor implements NestInterceptor {
   async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<unknown>> {
     const http = context.switchToHttp();
     const request = http.getRequest<FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext }>();
+    const validate = this.reflector.get<RequestPreflightHandler>(
+      REQUEST_PREFLIGHT,
+      context.getHandler(),
+    );
+    const invalidInput = validate?.(request);
+    if (invalidInput) return of(invalidInput);
     const auth = request[AUTH_CONTEXT_KEY];
     const integration = this.reflector.getAllAndOverride<IntegrationSurface>(INTEGRATION_SURFACE, [
       context.getHandler(),

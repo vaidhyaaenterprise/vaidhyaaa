@@ -12,7 +12,7 @@ import { LoadingState } from '@/components/ui/StateViews';
 import { loginWithUsernamePassword } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
 import { getPostLoginPath } from '@/lib/auth-navigation';
-import { writeAuthSession } from '@/lib/dev-auth/storage';
+import { updateBrowserSession } from '@/lib/portal-session';
 import type { EffectiveRole } from '@/lib/navigation';
 
 const ROLE_LABELS = { clinic_admin: 'Clinic Admin', doctor: 'Doctor' } as const;
@@ -55,25 +55,22 @@ export default function LoginPage() {
 
   async function completeLogin(identifier: string, password: string) {
     const result = await loginWithUsernamePassword(identifier, password, selectedRole);
-    const membership = result.clinics.find((row) => row.active && row.role === selectedRole);
+    const membership = result.clinics.find(
+      (row) =>
+        row.active &&
+        row.role === selectedRole &&
+        (!result.session_clinic || row.clinic_id === result.session_clinic.clinic_id),
+    );
     if (!membership) {
       throw new ApiRequestError({
         code: 'FORBIDDEN',
         message: `This login has no active ${ROLE_LABELS[selectedRole].toLowerCase()} access.`,
       });
     }
-    writeAuthSession(result.access_token, {
-      userId: result.user.id,
-      role: membership.role,
-      clinicId: membership.clinic_id,
-      ...(membership.doctor_id ? { doctorId: membership.doctor_id } : {}),
-    });
     establishSession({
-      user: result.user,
+      ...result,
+      session_clinic: { clinic_id: membership.clinic_id, role: membership.role },
       clinics: result.clinics.filter((row) => row.active && row.role === selectedRole),
-      ...(result.session_expires_in_ms === undefined
-        ? {}
-        : { session_expires_in_ms: result.session_expires_in_ms }),
     });
     router.replace(loginDestination(selectedRole === 'doctor' ? 'doctor' : 'admin'));
     router.refresh();
@@ -88,7 +85,7 @@ export default function LoginPage() {
     setPendingLogin(true);
     setLoginError(null);
     try {
-      await completeLogin(roleEmail.trim(), rolePassword);
+      await updateBrowserSession(() => completeLogin(roleEmail.trim(), rolePassword));
     } catch (err) {
       setLoginError(
         err instanceof ApiRequestError

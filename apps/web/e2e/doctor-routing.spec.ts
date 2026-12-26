@@ -1,10 +1,11 @@
+import { getPortalCookie, setPortalCookie, storageHasAuth } from './portal-session.fixture';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000301';
 const DOCTOR_ID = '00000000-0000-4000-8000-000000000401';
 const PROFILE_KEY = 'vaidya_dev_auth';
 const TOKEN_KEY = 'vaidya_access_token';
-const SHARED_KEY = 'vaidya_shared_auth_session_v1';
+const REVISION_KEY = 'vaidhyaa_session_revision';
 const EMPTY_ANALYTICS = {
   stats: {
     confirmed_this_month: 0,
@@ -49,15 +50,21 @@ async function mockApi(context: BrowserContext) {
   await context.route('**/api/backend/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    const token = request.headers().authorization;
+    const token = await getPortalCookie(request);
+    let updatedCookie: string | undefined;
     let data: unknown;
     if (path.endsWith('/auth/login')) {
       const role = request.postDataJSON().role as Role;
       logins.push(role);
-      data = { ...account(role), access_token: `${role}-token` };
+      updatedCookie = `${role}-token`;
+      data = { ...account(role), session_id: updatedCookie };
+    } else if (path.endsWith('/auth/session/migrate') &&
+        await request.headerValue('authorization') === 'Bearer doctor-token' && !token) {
+      updatedCookie = 'doctor-token';
+      data = { ...account('doctor'), session_id: updatedCookie };
     } else {
-      protectedRequests.push({ page: request.frame().page(), token, path });
-      if (!token || !['Bearer doctor-token', 'Bearer clinic_admin-token'].includes(token)) {
+      if (token) protectedRequests.push({ page: request.frame().page(), token, path });
+      if (!token || !['doctor-token', 'clinic_admin-token'].includes(token)) {
         await route.fulfill({
           status: 401,
           json: {
@@ -71,9 +78,11 @@ async function mockApi(context: BrowserContext) {
         return;
       }
       if (path.endsWith('/me'))
-        data = account(token === 'Bearer doctor-token' ? 'doctor' : 'clinic_admin');
-      else if (path.endsWith('/auth/logout') && request.method() === 'POST') data = { ok: true };
-      else if (path.endsWith('/profile'))
+        data = { ...account(token === 'doctor-token' ? 'doctor' : 'clinic_admin'), session_id: token };
+      else if (path.endsWith('/auth/logout') && request.method() === 'POST') {
+        updatedCookie = '';
+        data = { ok: true };
+      } else if (path.endsWith('/profile'))
         data = {
           clinic: {
             name: 'Routing Test Clinic',
@@ -129,6 +138,7 @@ async function mockApi(context: BrowserContext) {
     }
     await route.fulfill({
       status: 200,
+      ...(updatedCookie === undefined ? {} : { headers: setPortalCookie(updatedCookie) }),
       json: { data, meta: { request_id: 'req_doctor_routing_e2e', debug: null } },
     });
   });
@@ -151,12 +161,6 @@ async function expectSection(page: Page, path: string, heading: string) {
   await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
 }
 
-async function savedRole(page: Page) {
-  return page.evaluate(
-    (key) => JSON.parse(sessionStorage.getItem(key) ?? 'null')?.role ?? null,
-    PROFILE_KEY,
-  );
-}
 
 async function snapshotTab(page: Page) {
   return page.evaluate(() =>
@@ -259,7 +263,7 @@ test('doctor login, dashboard, and logout flow', async ({ context, page }) => {
   await expect(page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible();
   expect(api.logins).toEqual(['doctor']);
   expect(api.protectedRequests.filter(({ path, token }) =>
-    path.endsWith('/auth/logout') && token === 'Bearer doctor-token',
+    path.endsWith('/auth/logout') && token === 'doctor-token',
   )).toHaveLength(1);
 });
 
@@ -295,7 +299,7 @@ test('doctor and clinic-admin deep links cannot open the other role portal', asy
   await page.goto('/doctor/patient-history');
   await expectSection(page, '/', 'Home');
   await expect(page.getByText('Doctor Portal', { exact: true })).toHaveCount(0);
-  expect(await savedRole(page)).toBe('clinic_admin');
+  expect(await storageHasAuth(page)).toBe(false);
   expect(api.logins).toEqual(['doctor', 'clinic_admin']);
 });
 
@@ -327,10 +331,10 @@ test('new tabs with and without an opener inherit the verified doctor session wh
     await withoutOpener.goto('/doctor/analytics');
     await expectSection(withoutOpener, '/doctor/analytics', 'Patient Analytics');
     for (const opened of [withOpener, withoutOpener]) {
-      expect(await savedRole(opened)).toBe('doctor');
+      expect(await storageHasAuth(opened)).toBe(false);
       const requests = api.protectedRequests.filter((request) => request.page === opened);
       expect(requests.some((request) => request.path.endsWith('/me'))).toBe(true);
-      expect(requests.every((request) => request.token === 'Bearer doctor-token')).toBe(true);
+      expect(requests.every((request) => request.token === 'doctor-token')).toBe(true);
     }
     expect(api.logins).toEqual(['doctor']);
   } finally {
@@ -367,12 +371,12 @@ test('a duplicated reload document keeps the copied doctor session without a liv
             ?.type,
       ),
     ).toBe('reload');
-    expect(await savedRole(duplicate)).toBe('doctor');
+    expect(await storageHasAuth(duplicate)).toBe(false);
     expect(api.logins).toEqual(['doctor']);
     expect(
       api.protectedRequests
         .filter((request) => request.page === duplicate)
-        .every((request) => request.token === 'Bearer doctor-token'),
+        .every((request) => request.token === 'doctor-token'),
     ).toBe(true);
   } finally {
     await cdp.send('Page.setWebLifecycleState', { state: 'active' });
@@ -388,25 +392,25 @@ test('a stale doctor clone cannot override the current verified clinic-admin ses
   const api = await mockApi(context);
   await page.goto('/login');
   await signIn(page, 'doctor');
-  const oldDoctorEntries = await snapshotTab(page);
+  const oldDoctorEntries = { [TOKEN_KEY]: 'doctor-token' };
   await page
     .locator('aside')
     .getByRole('button', { name: /Logout/ })
     .click();
   await expect(page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible();
   await signIn(page, 'clinic_admin');
-  const currentSharedSession = await page.evaluate((key) => localStorage.getItem(key), SHARED_KEY);
+  const currentSharedSession = await page.evaluate((key) => localStorage.getItem(key), REVISION_KEY);
   const duplicate = await context.newPage();
   await installCopiedTab(duplicate, oldDoctorEntries, true);
   await duplicate.goto('/doctor/settings');
   await expectSection(duplicate, '/', 'Home');
-  expect(await savedRole(duplicate)).toBe('clinic_admin');
-  expect(await duplicate.evaluate((key) => localStorage.getItem(key), SHARED_KEY)).toBe(
+  expect(await storageHasAuth(duplicate)).toBe(false);
+  expect(await duplicate.evaluate((key) => localStorage.getItem(key), REVISION_KEY)).toBe(
     currentSharedSession,
   );
   const cloneRequests = api.protectedRequests.filter((request) => request.page === duplicate);
   expect(cloneRequests.some((request) => request.path.endsWith('/me'))).toBe(true);
-  expect(cloneRequests.every((request) => request.token === 'Bearer clinic_admin-token')).toBe(
+  expect(cloneRequests.every((request) => request.token === 'clinic_admin-token')).toBe(
     true,
   );
   expect(api.logins).toEqual(['doctor', 'clinic_admin']);
@@ -434,10 +438,10 @@ test('a legacy copied token is verified and restored when only the old localStor
   );
   await page.goto('/doctor/settings');
   await expectSection(page, '/doctor/settings', 'Settings');
-  expect(await savedRole(page)).toBe('doctor');
+  expect(await storageHasAuth(page)).toBe(false);
   expect(api.logins).toEqual([]);
-  expect(api.protectedRequests.some((request) => request.path.endsWith('/me'))).toBe(true);
-  expect(api.protectedRequests.every((request) => request.token === 'Bearer doctor-token')).toBe(
+  expect((await context.cookies()).some((cookie) => cookie.httpOnly && cookie.value === 'doctor-token')).toBe(true);
+  expect(api.protectedRequests.every((request) => request.token === 'doctor-token')).toBe(
     true,
   );
 });
@@ -475,7 +479,7 @@ test('a copied pre-logout doctor session cannot revive after shared sign-out', a
   const api = await mockApi(context);
   await page.goto('/login');
   await signIn(page, 'doctor');
-  const oldEntries = await snapshotTab(page);
+  const oldEntries = { [TOKEN_KEY]: 'doctor-token' };
   await page
     .locator('aside')
     .getByRole('button', { name: /Logout/ })
@@ -491,7 +495,7 @@ test('a copied pre-logout doctor session cannot revive after shared sign-out', a
       duplicate.getByRole('heading', { name: 'Welcome back', exact: true }),
     ).toBeVisible();
     expect(await duplicate.evaluate((key) => sessionStorage.getItem(key), TOKEN_KEY)).toBeNull();
-    expect(await savedRole(duplicate)).toBeNull();
+    expect(await storageHasAuth(duplicate)).toBe(false);
     expect(api.protectedRequests.filter((request) => request.page === duplicate)).toEqual([]);
     expect(api.logins).toEqual(['doctor']);
   } finally {

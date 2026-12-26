@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { DEFAULT_CLINIC_TIMEZONE } from '@vaidya/shared';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import {
@@ -138,4 +139,8 @@ export function useClinicProfile(): ClinicProfileContextValue {
     throw new Error('useClinicProfile must be used within ClinicProfileProvider');
   }
   return context;
+}
+
+export function useClinicTimezone(): string {
+  return useContext(ClinicProfileContext)?.profile?.timezone ?? DEFAULT_CLINIC_TIMEZONE;
 }

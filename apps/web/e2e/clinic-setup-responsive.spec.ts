@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -74,19 +75,7 @@ function success(data: unknown) {
 }
 
 async function mockClinicSetupApi(page: Page) {
-  await page.addInitScript(
-    ({ clinicId, adminId }) => {
-      window.localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'clinic-responsive-test-token',
-          profile: { userId: adminId, clinicId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, adminId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -95,6 +84,7 @@ async function mockClinicSetupApi(page: Page) {
 
     if (apiPath === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Responsive Clinic Admin',

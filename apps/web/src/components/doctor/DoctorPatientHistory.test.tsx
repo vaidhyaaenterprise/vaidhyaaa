@@ -119,6 +119,31 @@ const patient: PatientHistoryApiRow = {
 describe('Patient history appointment links', () => {
   const lookup = { phone: '9876543210', appointmentId: appointment.id, clinicId: 'clinic-1' };
 
+  it('shows the clinic appointment and visit clocks in the results and timeline', async () => {
+    mockedSearchPatientHistory.mockResolvedValue([
+      {
+        ...patient,
+        history: [
+          {
+            ...appointment,
+            kind: 'visit',
+            id: 'visit-1',
+            at: '2026-11-11T18:45:00Z',
+            appointment_request_id: appointment.id,
+            status: 'visited',
+          },
+          { ...appointment, at: '2026-11-11T18:40:00Z', at_local: '2026-11-12T00:10:00' },
+        ],
+      },
+    ]);
+    render(<DoctorPatientHistory initialLookup={lookup} />);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('12 Nov 2026, 12:10 am')).toBeInTheDocument();
+    expect(within(dialog).getByText('12 Nov 2026, 12:15 am')).toBeInTheDocument();
+    expect(screen.getByText('Last visited: 12 Nov 2026, 12:15 am')).toBeInTheDocument();
+  });
+
   it('opens the matching appointment patient among family members sharing the linked phone', async () => {
     mockedSearchPatientHistory.mockResolvedValue([
       {
@@ -415,6 +440,16 @@ async function searchAndOpen(history = patient.history) {
 function historyRow(dialog: HTMLElement, text: string) {
   return within(dialog).getByText(text).closest('tr')!;
 }
+
+it.each(['confirmed', 'cancelled', 'no_show', 'pending_confirmation'] as const)(
+  'describes missing examination details neutrally for a %s appointment',
+  async (status) => {
+    const dialog = await searchAndOpen([{ ...appointment, status }]);
+    const row = within(historyRow(dialog, 'First reason'));
+    expect(row.getByText('No examination recorded')).toBeInTheDocument();
+    expect(row.queryByText('Captured after visit')).not.toBeInTheDocument();
+  },
+);
 
 describe('Patient history activity tracking', () => {
   it('does not log clinic-admin searches or opening patient history details', async () => {

@@ -5,6 +5,7 @@ export const apiRequestWindows = pgTable(
   {
     requestKey: text('request_key').primaryKey(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    requestCount: integer('request_count').notNull().default(1),
   },
   (table) => ({ expiryIndex: index('idx_api_request_windows_expiry').on(table.expiresAt) }),
 ).enableRLS();

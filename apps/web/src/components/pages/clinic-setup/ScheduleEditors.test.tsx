@@ -306,18 +306,50 @@ describe('DoctorSchedule', () => {
     expect(replaceDoctorSchedules).not.toHaveBeenCalled();
     expect(await screen.findByRole('status')).toHaveTextContent('saved');
   });
+});
 
-  it('blocks overlapping hours before making a save request', async () => {
-    render(<DoctorSchedule />);
+describe.each([
+  { name: 'ClinicHours', Editor: ClinicHours, save: replaceClinicHours },
+  { name: 'DoctorSchedule', Editor: DoctorSchedule, save: replaceAllDoctorSchedules },
+])('$name slot overlap prevention', ({ Editor, save }) => {
+  it('opens an empty draft for an occupied default, flags overlaps, and saves adjacent hours', async () => {
+    render(<Editor />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    fireEvent.click(dayEditor('Monday').getByRole('button', { name: /add slot/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(
-      await screen.findByText(/Working hours for the same doctor must not overlap/),
-    ).toBeInTheDocument();
-    expect(replaceAllDoctorSchedules).not.toHaveBeenCalled();
-    expect(replaceDoctorSchedules).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    const monday = dayEditor('Monday');
+    fireEvent.change(monday.getByLabelText('End'), { target: { value: '13:00' } });
+    fireEvent.click(monday.getByRole('button', { name: /add slot/i }));
+
+    const [firstStart, secondStart] = monday.getAllByLabelText('Start');
+    const [firstEnd, secondEnd] = monday.getAllByLabelText('End');
+    expect(firstStart).toHaveValue('09:00');
+    expect(firstEnd).toHaveValue('13:00');
+    expect(secondStart).toHaveValue('');
+    expect(secondEnd).toHaveValue('');
+
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(saveButton);
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a start and end time');
+    expect(save).not.toHaveBeenCalled();
+
+    fireEvent.change(secondStart!, { target: { value: '09:00' } });
+    fireEvent.change(secondEnd!, { target: { value: '13:00' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('must not overlap');
+    fireEvent.click(saveButton);
+    expect(save).not.toHaveBeenCalled();
+
+    fireEvent.change(secondStart!, { target: { value: '12:30' } });
+    fireEvent.change(secondEnd!, { target: { value: '16:00' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('must not overlap');
+
+    fireEvent.change(secondStart!, { target: { value: '13:00' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(saveButton);
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(CLINIC_ID, [
+        { day_of_week: 1, start_time: '09:00', end_time: '13:00', active: true },
+        { day_of_week: 1, start_time: '13:00', end_time: '16:00', active: true },
+      ]),
+    );
   });
 });
 

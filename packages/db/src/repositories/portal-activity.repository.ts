@@ -38,22 +38,29 @@ export class PortalActivityRepository {
     }).returning();
   }
 
-  insertAuthEvent(
-    values: PortalAuthActivityInsert,
-    transaction: Database = this.db,
-    action: 'portal_signed_in' | 'portal_signed_out' = 'portal_signed_in',
-  ) {
+  insertSignOut(values: PortalAuthActivityInsert, transaction: Database = this.db) {
     const doctorId = values.actorRole === 'doctor' ? values.doctorId : null;
-    const targetId = createHash('sha256').update(JSON.stringify([
-      values.clinicId, values.actorUserId, values.actorRole, doctorId, values.requestId,
-    ])).digest('hex');
+    const targetId = createHash('sha256')
+      .update(JSON.stringify([
+        values.clinicId, values.actorUserId, values.actorRole, doctorId, values.requestId,
+      ]))
+      .digest('hex');
     const portal = values.actorRole === 'doctor' ? 'doctor' : 'clinic administrator';
-    const verb = action === 'portal_signed_in' ? 'Signed in to' : 'Signed out of';
-    return transaction.insert(portalActivityLogs).values({
-      clinicId: values.clinicId, actorUserId: values.actorUserId, actorRole: values.actorRole, doctorId,
-      source: 'automatic', action, targetType: 'auth_request', targetId,
-      summary: `${verb} the ${portal} portal.`,
-    }).onConflictDoNothing().returning();
+    return transaction
+      .insert(portalActivityLogs)
+      .values({
+        clinicId: values.clinicId,
+        actorUserId: values.actorUserId,
+        actorRole: values.actorRole,
+        doctorId,
+        source: 'automatic',
+        action: 'portal_signed_out',
+        targetType: 'auth_request',
+        targetId,
+        summary: `Signed out of the ${portal} portal.`,
+      })
+      .onConflictDoNothing()
+      .returning();
   }
 
   listClinic(scope: { clinicId: string }, options: PortalActivityListOptions) {

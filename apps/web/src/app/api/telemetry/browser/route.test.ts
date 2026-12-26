@@ -30,6 +30,8 @@ describe('browser error ingestion', () => {
   afterEach(() => {
     log.mockClear();
     logContext.mockClear();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   it('accepts allowlisted metadata and masks identifiers, messages and source paths', async () => {
@@ -91,9 +93,33 @@ describe('browser error ingestion', () => {
 
   it('bounds reports per address even when each event differs', async () => {
     const { POST } = await import('./route');
-    for (let index = 0; index < 20; index += 1)
+    const start = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, 'now');
+    for (let index = 0; index < 20; index += 1) {
+      clock.mockReturnValue(start + 1_000 * Math.floor(index / 2));
       expect((await POST(request(event))).status).toBe(204);
+    }
+    clock.mockReturnValue(start + 10_000);
     expect((await POST(request(event))).status).toBe(429);
     expect(log).toHaveBeenCalledTimes(20);
+  });
+
+  it('allows two reports per second per Vercel IP and returns a retry time', async () => {
+    vi.stubEnv('VERCEL', '1');
+    const start = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const { POST } = await import('./route');
+    const ip = { 'x-vercel-forwarded-for': '192.0.2.10' };
+    expect((await POST(request(event, ip))).status).toBe(204);
+    expect((await POST(request(event, ip))).status).toBe(204);
+    const limited = await POST(request(event, ip));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('1');
+    expect(await limited.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+    expect((await POST(request(event, { 'x-vercel-forwarded-for': '192.0.2.11' }))).status).toBe(
+      204,
+    );
+    clock.mockReturnValue(start + 1_000);
+    expect((await POST(request(event, ip))).status).toBe(204);
   });
 });

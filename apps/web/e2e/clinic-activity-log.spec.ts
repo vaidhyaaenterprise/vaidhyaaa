@@ -1,3 +1,4 @@
+import { getPortalCookie, seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000301';
@@ -29,19 +30,7 @@ async function mockActivityApi(page: Page) {
     actorName: index % 2 ? 'Dr. Asha' : 'Clinic Manager',
     doctorId: index % 2 ? DOCTOR_ID : null,
   }));
-  await page.addInitScript(
-    ({ clinicId, adminId }) => {
-      localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'clinic-activity-test-token',
-          profile: { userId: adminId, clinicId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, adminId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -49,7 +38,7 @@ async function mockActivityApi(page: Page) {
     const path = url.pathname.replace('/api/backend', '');
     const method = request.method();
     let data: unknown;
-    if (!request.headers().authorization) {
+    if (!(await getPortalCookie(request))) {
       await route.fulfill({
         status: 401,
         json: {
@@ -64,6 +53,7 @@ async function mockActivityApi(page: Page) {
     }
     if (path === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Clinic Manager',
@@ -146,12 +136,9 @@ test('clinic admin Activity Log combines actors and immediately filters doctors 
   await expect(page.getByRole('heading', { name: 'Activity Log', exact: true })).toBeVisible();
   await expect(page.getByText('30 entries shown · 30 per page')).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Main navigation', exact: true });
-  const labels = await nav.getByRole('link').allTextContents();
-  expect(labels[labels.indexOf('Settings') + 1]).toBe('Activity Log');
-  await expect(nav.getByRole('link', { name: 'Activity Log', exact: true })).toHaveAttribute(
-    'href',
-    '/activity-log',
-  );
+  const activityLink = nav.getByRole('link', { name: 'Activity Log', exact: true });
+  await expect(activityLink).toHaveAttribute('href', '/activity-log');
+  await expect(activityLink).toHaveAttribute('aria-current', 'page');
   const log = page.getByRole('region', { name: 'Recorded activity' });
   await expect(log.getByRole('article')).toHaveCount(30);
   await expect(log.getByText('Dr. Asha', { exact: false }).first()).toBeVisible();
@@ -230,4 +217,40 @@ test('clinic admin activity filters and read-only entries remain usable on mobil
     fullPage: false,
   });
   expect(api.unexpected).toEqual([]);
+});
+
+test('invalid dates remain visible and prevent requests until corrected', async ({ page }) => {
+  const api = await mockActivityApi(page);
+  await page.goto('/activity-log');
+  await expect(page.getByText('30 entries shown · 30 per page')).toBeVisible();
+
+  const from = page.getByLabel('From', { exact: true });
+  const to = page.getByLabel('To', { exact: true });
+  const dateError = page.getByRole('alert').filter({ hasText: 'Showing the last valid results.' });
+  await from.fill('2026-11-22');
+  await expect(page.getByText('1 entry shown · 30 per page')).toBeVisible();
+  const validRequestCount = api.listRequests.length;
+
+  await to.fill('2026-11-21');
+  await expect(dateError).toContainText('From date must be on or before To date.');
+  await expect(from).toHaveValue('2026-11-22');
+  await expect(to).toHaveValue('2026-11-21');
+  await page.getByLabel('Sort by').selectOption('asc');
+
+  await from.fill('2026-11-23');
+  await expect(dateError).toContainText('cannot be in the future');
+  await expect(from).toHaveValue('2026-11-23');
+  await expect(to).toHaveValue('2026-11-21');
+  expect(api.listRequests).toHaveLength(validRequestCount);
+
+  await from.fill('2026-11-21');
+  await expect(dateError).toHaveCount(0);
+  await expect
+    .poll(() => Object.fromEntries(api.listRequests.at(-1)!.searchParams))
+    .toEqual({
+      from: '2026-11-21',
+      to: '2026-11-21',
+      order: 'asc',
+    });
+  expect(api.listRequests).toHaveLength(validRequestCount + 1);
 });

@@ -7,6 +7,7 @@ import { addDays, dayOfWeekMon1, formatDateInTimezone } from '@vaidya/db';
 import { apiSuccessBodySchema } from '@vaidya/shared';
 
 import { AppModule } from '../../src/app.module';
+import { ApiIpRateLimitGuard } from '../../src/common/guards/api-ip-rate-limit.guard';
 import { RECEPTIONIST_AGENT_LLM_PORT } from '../../src/modules/conversation/receptionist-agent.types';
 import { SlotGenerationService } from '../../src/modules/slots/slot-generation.service';
 import { prepareTestDatabase } from '../db-setup';
@@ -65,6 +66,8 @@ export async function createAgentRegressionApp(fridayDate: string): Promise<{
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
   })
+    .overrideProvider(ApiIpRateLimitGuard)
+    .useValue({ canActivate: () => true })
     .overrideProvider(RECEPTIONIST_AGENT_LLM_PORT)
     .useValue({ chat: llmChat })
     .compile();

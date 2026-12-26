@@ -8,7 +8,8 @@ export async function register() {
 }
 
 export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
-  if (process.env.NEXT_RUNTIME === 'edge') return;
-  const { reportServerRequestError } = await import('./lib/observability/server-instrumentation');
-  await reportServerRequestError(error, request, context);
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { reportServerRequestError } = await import('./lib/observability/server-instrumentation');
+    await reportServerRequestError(error, request, context);
+  }
 };

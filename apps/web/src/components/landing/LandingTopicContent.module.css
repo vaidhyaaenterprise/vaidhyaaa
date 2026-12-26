@@ -449,6 +449,27 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.recordingTimeline {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  color: #c7d9fb;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.recordingTimeline input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: #67e8f9;
+}
+.recordingTimeline input:focus-visible,
+.transcript:focus-visible {
+  outline: 2px solid #67e8f9;
+  outline-offset: 3px;
+}
 .transcriptPlaceholder {
   margin: 16px 0 0;
   padding: 18px 16px;
@@ -491,6 +512,12 @@
   border-radius: 14px 14px 4px 14px;
   background: #254980;
 }
+.transcriptTurn[aria-current='true'] {
+  border-color: #67e8f9;
+}
+.voicePanel[data-recorded='true'] .transcriptTurn {
+  animation: none;
+}
 .transcriptTurn strong {
   display: block;
   margin-bottom: 3px;
@@ -502,6 +529,7 @@
 }
 .transcriptTurn p {
   margin: 0;
+  white-space: pre-line;
 }
 @keyframes demo-turn-in {
   0% {
@@ -544,6 +572,12 @@
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: -0.03em;
+}
+.outcomePending {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
 }
 .outcomeBadge {
   padding: 6px 10px;
@@ -648,8 +682,9 @@
   line-height: 1.45;
 }
 .demoDisclaimer {
-  margin: 12px 0 0;
-  color: var(--muted-2);
+  margin: 0;
+  padding: 0 clamp(14px, 2.4vw, 22px) 14px;
+  color: #b8cbea;
   font-size: 11.5px;
   line-height: 1.5;
 }
@@ -682,7 +717,7 @@
   .languageTab {
     flex: 1;
   }
-  .demoAudioRow {
+  .voicePanel:not([data-recorded='true']) .demoAudioRow {
     align-items: flex-start;
     flex-direction: column;
   }

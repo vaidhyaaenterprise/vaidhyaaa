@@ -7,6 +7,7 @@ import { AppError } from '@vaidya/shared';
 
 import { AppModule } from '../src/app.module';
 import { Public } from '../src/common/decorators/public.decorator';
+import { ApiIpRateLimitGuard } from '../src/common/guards/api-ip-rate-limit.guard';
 
 @Controller('__test__')
 class TestErrorsController {
@@ -33,7 +34,11 @@ class TestSupportModule {}
 export async function createTestApp(): Promise<NestFastifyApplication> {
   const moduleRef: TestingModule = await Test.createTestingModule({
     imports: [AppModule, TestSupportModule],
-  }).compile();
+  })
+    // These fixtures share one injected IP. The rate limit has separate HTTP coverage.
+    .overrideProvider(ApiIpRateLimitGuard)
+    .useValue({ canActivate: () => true })
+    .compile();
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), {
     rawBody: true,

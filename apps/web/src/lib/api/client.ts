@@ -8,12 +8,10 @@ import {
 } from '@vaidya/shared';
 
 import {
-  devAuthHeadersFromProfile,
   getAuthSessionVersion,
-  initializeTabSession,
-  readAccessToken,
-  readDevAuthProfile,
-} from '../dev-auth/storage';
+  getPortalSessionId,
+  SESSION_ID_HEADER,
+} from '../portal-session';
 
 import type { ApiClientError } from './types';
 import { reportBrowserError } from '../observability/browser-errors';
@@ -26,14 +24,8 @@ export function getApiBaseUrl(): string {
 }
 
 function buildAuthHeaders(): Record<string, string> {
-  const token = readAccessToken();
-  const profile = readDevAuthProfile();
-  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-  if (!profile) {
-    return headers;
-  }
-  Object.assign(headers, devAuthHeadersFromProfile(profile));
-  return headers;
+  const sessionId = getPortalSessionId();
+  return sessionId ? { [SESSION_ID_HEADER]: sessionId } : {};
 }
 
 const API_REQUEST_TIMEOUT_MS = 20_000;
@@ -58,6 +50,7 @@ export type ApiRequestPolicy = {
    * and must be explicitly enabled only for mutations that are safe to repeat.
    */
   retryTransient?: boolean;
+  retryRateLimited?: boolean;
 };
 
 function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
@@ -132,11 +125,7 @@ function getRequestKey(path: string, authHeaders: Record<string, string>): strin
     getApiBaseUrl(),
     path,
     String(getAuthSessionVersion()),
-    authHeaders.Authorization ?? '',
-    authHeaders['x-dev-user-id'] ?? '',
-    authHeaders['x-dev-clinic-id'] ?? '',
-    authHeaders['x-dev-user-role'] ?? '',
-    authHeaders['x-dev-doctor-id'] ?? '',
+    authHeaders[SESSION_ID_HEADER] ?? '',
   ].join('|');
 }
 
@@ -312,7 +301,6 @@ export async function apiRequest<T>(
   policy: ApiRequestPolicy = {},
 ): Promise<T> {
   if (options.signal?.aborted) throw createAbortError();
-  await initializeTabSession();
   return apiRequestWithAuth<T>(path, options, policy, buildAuthHeaders());
 }
 
@@ -396,7 +384,9 @@ async function apiRequestWithAuth<T>(
     }
 
     assertCurrentSession();
-    if (TRANSIENT_HTTP_STATUSES.has(response.status) && attempt < maximumAttempts) {
+    const canRetryStatus = TRANSIENT_HTTP_STATUSES.has(response.status) &&
+      (response.status !== 429 || policy.retryRateLimited !== false);
+    if (canRetryStatus && attempt < maximumAttempts) {
       try {
         await response.body?.cancel();
       } catch {
@@ -437,11 +427,6 @@ async function apiRequestWithAuth<T>(
 
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) throw createAbortError();
-  await initializeTabSession();
-  if (signal?.aborted) {
-    return Promise.reject(createAbortError());
-  }
-
   const authHeaders = buildAuthHeaders();
   const key = getRequestKey(path, authHeaders);
   const existing = pendingGetRequests.get(key) as PendingGetRequest<T> | undefined;
@@ -476,7 +461,6 @@ export async function apiPost<T>(
   body?: unknown,
   policy: ApiRequestPolicy = {},
 ): Promise<T> {
-  await initializeTabSession();
   clearPendingGetRequests();
   const init: RequestInit = { method: 'POST' };
   if (body !== undefined) {
@@ -486,7 +470,6 @@ export async function apiPost<T>(
 }
 
 export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
-  await initializeTabSession();
   clearPendingGetRequests();
   const init: RequestInit = { method: 'PUT' };
   if (body !== undefined) {
@@ -496,13 +479,11 @@ export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export async function apiDelete<T>(path: string): Promise<T> {
-  await initializeTabSession();
   clearPendingGetRequests();
   return apiRequestWithAuth<T>(path, { method: 'DELETE' }, {}, buildAuthHeaders());
 }
 
 export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
-  await initializeTabSession();
   clearPendingGetRequests();
   const init: RequestInit = { method: 'PATCH' };
   if (body !== undefined) {

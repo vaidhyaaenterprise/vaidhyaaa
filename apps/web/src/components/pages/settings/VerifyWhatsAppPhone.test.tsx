@@ -73,6 +73,49 @@ describe('VerifyWhatsAppPhone', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent('10 minutes');
   });
 
+  it.each(['87787584612345', '987654321', '9876x543211'])(
+    'rejects invalid input %s before requesting a code',
+    (number) => {
+      render(<VerifyWhatsAppPhone phone={ORIGINAL} onVerified={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Update number' }));
+      const input = screen.getByRole('textbox', { name: 'WhatsApp number' });
+      fireEvent.change(input, { target: { value: number } });
+
+      expect(input).toHaveValue(number);
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveAccessibleDescription(/with 10 digits/);
+      expect(screen.getByRole('button', { name: 'Send verification code' })).toBeDisabled();
+      submit();
+      expect(requestCode).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['9876543211', '+91 98765-43211'])(
+    'verifies and saves after correcting the number to %s',
+    async (number) => {
+      const onVerified = vi.fn();
+      render(<VerifyWhatsAppPhone phone={ORIGINAL} onVerified={onVerified} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Update number' }));
+      const input = screen.getByRole('textbox', { name: 'WhatsApp number' });
+      fireEvent.change(input, { target: { value: '87787584612345' } });
+      fireEvent.change(input, { target: { value: number } });
+
+      expect(input).not.toHaveAttribute('aria-invalid');
+      const send = screen.getByRole('button', { name: 'Send verification code' });
+      expect(send).toBeEnabled();
+      fireEvent.click(send);
+      const code = await screen.findByRole('textbox', { name: 'Verification code' });
+      expect(requestCode).toHaveBeenCalledOnce();
+      expect(requestCode).toHaveBeenCalledWith(number);
+      fireEvent.change(code, { target: { value: '123456' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
+      expect(
+        await screen.findByText('Your WhatsApp number was verified and saved.'),
+      ).toBeInTheDocument();
+      expect(onVerified).toHaveBeenCalledWith(REPLACEMENT);
+    },
+  );
+
   it('cancels editing and restores the saved number without making a request', () => {
     const onVerified = vi.fn();
     render(<VerifyWhatsAppPhone phone={ORIGINAL} onVerified={onVerified} />);

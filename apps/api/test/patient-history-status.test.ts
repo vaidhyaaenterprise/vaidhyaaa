@@ -16,6 +16,19 @@ function setup(status: string) {
     diagnosis: 'Preserved diagnosis',
     advice: 'Preserved advice',
     visitedAt: new Date('2026-11-12T04:00:00Z'),
+    visitedAtLocal: '2026-11-12 09:30:00',
+  };
+  const appointment = {
+    id: 'appointment-1',
+    patientId: 'patient-1',
+    doctorId: 'doctor-1',
+    doctorName: 'Doctor',
+    clinicServiceId: 'service-1',
+    clinicServiceName: 'Consultation',
+    reasonForVisit: 'Booking reason',
+    appointmentStart: '2026-11-12 09:00:00',
+    appointmentStartInstant: new Date('2026-11-12T03:30:00Z'),
+    status,
   };
   const markPastConfirmedNoShows = vi.fn().mockResolvedValue(1);
   const clinicalSetup = {
@@ -32,25 +45,13 @@ function setup(status: string) {
     listVisitsForPatientHistory: vi
       .fn()
       .mockResolvedValue([visit, { ...visit, id: 'unlinked', appointmentRequestId: null }]),
-    listAppointmentsForPatientHistory: vi.fn().mockResolvedValue([
-      {
-        id: 'appointment-1',
-        patientId: 'patient-1',
-        doctorId: 'doctor-1',
-        doctorName: 'Doctor',
-        clinicServiceId: 'service-1',
-        clinicServiceName: 'Consultation',
-        reasonForVisit: 'Booking reason',
-        appointmentStart: '2026-11-12T03:30:00Z',
-        status,
-      },
-    ]),
+    listAppointmentsForPatientHistory: vi.fn().mockResolvedValue([appointment]),
   };
   const service = Object.create(DoctorHistoryService.prototype) as DoctorHistoryService;
   Object.defineProperty(service, 'repos', {
     value: { clinicalSetup, appointmentLifecycle: { markPastConfirmedNoShows } },
   });
-  return { service, visit, clinicalSetup, markPastConfirmedNoShows };
+  return { service, appointment, visit, clinicalSetup, markPastConfirmedNoShows };
 }
 
 describe('patient history status projection', () => {
@@ -64,6 +65,8 @@ describe('patient history status projection', () => {
         id: 'appointment-1',
         status,
         reason_for_visit: 'Booking reason',
+        at: '2026-11-12T03:30:00.000Z',
+        at_local: '2026-11-12T09:00:00',
       });
       expect(history.find((row) => row.id === 'visit-1')).toMatchObject({
         status,
@@ -72,6 +75,7 @@ describe('patient history status projection', () => {
         diagnosis: 'Preserved diagnosis',
         advice: 'Preserved advice',
         at: h.visit.visitedAt.toISOString(),
+        at_local: '2026-11-12T09:30:00',
       });
       const unlinked = history.find((row) => row.id === 'unlinked');
       expect(unlinked?.appointment_request_id).toBeNull();
@@ -82,6 +86,30 @@ describe('patient history status projection', () => {
       );
     },
   );
+
+  it('sorts a visit and appointment by instant when both fall after midnight in the clinic', async () => {
+    const h = setup('visited');
+    h.clinicalSetup.listAppointmentsForPatientHistory.mockResolvedValue([
+      {
+        ...h.appointment,
+        appointmentStart: '2026-11-12 00:10:00',
+        appointmentStartInstant: new Date('2026-11-11T18:40:00Z'),
+      },
+    ]);
+    h.clinicalSetup.listVisitsForPatientHistory.mockResolvedValue([
+      {
+        ...h.visit,
+        visitedAt: new Date('2026-11-11T18:45:00Z'),
+        visitedAtLocal: '2026-11-12 00:15:00',
+      },
+    ]);
+
+    const result = await h.service.searchPatientHistory('clinic-1', { name: 'Patient' });
+    expect(result.patients[0]?.history).toMatchObject([
+      { kind: 'visit', at: '2026-11-11T18:45:00.000Z', at_local: '2026-11-12T00:15:00' },
+      { kind: 'appointment', at: '2026-11-11T18:40:00.000Z', at_local: '2026-11-12T00:10:00' },
+    ]);
+  });
   it('uses the joined appointment status when a legacy visit links an appointment outside the patient-id list', async () => {
     const h = setup('confirmed');
     h.clinicalSetup.listAppointmentsForPatientHistory.mockResolvedValue([]);

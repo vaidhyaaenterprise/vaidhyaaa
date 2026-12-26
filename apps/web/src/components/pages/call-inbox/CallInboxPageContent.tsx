@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeCallInboxOutcome } from '@vaidya/shared';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
+import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
 import { WorkspaceEmptyState } from '@/components/clinic/WorkspaceEmptyState';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -11,6 +12,7 @@ import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 
 import type { Call, CallFilters, CallOutcome } from './types';
 import { CallDetailsPanel } from './CallDetailsPanel';
@@ -39,6 +41,7 @@ function outcomesMatch(left: readonly CallOutcome[], right: readonly CallOutcome
 
 export function CallInboxPageContent() {
   const { effectiveRole } = useAuth();
+  const clinicTimezone = useClinicTimezone();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
 
@@ -97,7 +100,6 @@ export function CallInboxPageContent() {
           id: row.id,
           callTime:
             row.occurred_at_local ?? row.occurred_at ?? row.started_at ?? new Date().toISOString(),
-          callTimeIsLocal: Boolean(row.occurred_at_local),
           callerPhone: row.patient_phone ?? 'Unknown',
           duration: row.duration_seconds ?? 0,
           summary,
@@ -368,41 +370,33 @@ export function CallInboxPageContent() {
     }
   };
 
-  const formatTime = (call: Call) => {
-    // Local display values already contain the intended IST clock. UTC here
-    // preserves those components rather than applying a browser timezone.
-    const date = new Date(call.callTimeIsLocal ? `${call.callTime}Z` : call.callTime);
-    return date.toLocaleTimeString('en-IN', {
+  const formatTime = (call: Call) =>
+    formatClinicDateTime(call.callTime, clinicTimezone, {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
-      timeZone: call.callTimeIsLocal ? 'UTC' : 'Asia/Kolkata',
     });
-  };
 
-  const formatDate = (call: Call) => {
-    const date = new Date(call.callTimeIsLocal ? `${call.callTime}Z` : call.callTime);
-    return date.toLocaleDateString('en-IN', {
+  const formatDate = (call: Call) =>
+    formatClinicDateTime(call.callTime, clinicTimezone, {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
-      timeZone: call.callTimeIsLocal ? 'UTC' : 'Asia/Kolkata',
     });
-  };
 
   const formatAppointmentDateTime = (value: string) => {
-    const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(value);
-    if (!match) return value;
-
-    const [, year, month, day, hour, minute] = match;
-    const monthLabel = new Intl.DateTimeFormat('en-IN', {
+    const date = formatClinicDateTime(value, clinicTimezone, {
+      day: '2-digit',
       month: 'short',
-      timeZone: 'UTC',
-    }).format(new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))));
-    const numericHour = Number(hour);
-    const suffix = numericHour >= 12 ? 'PM' : 'AM';
-    const displayHour = numericHour % 12 || 12;
-    return `${day} ${monthLabel} ${year} at ${displayHour}:${minute} ${suffix}`;
+      year: 'numeric',
+    });
+    if (date === value) return value;
+    const time = formatClinicDateTime(value, clinicTimezone, {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+    return `${date} at ${time.toUpperCase()}`;
   };
 
   const filteredCalls = calls.filter((call) => matchesFilters(call, filters));
@@ -537,7 +531,9 @@ export function CallInboxPageContent() {
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h2 className="mb-1 text-lg font-bold text-slate-900">Call list</h2>
-          <p className="mb-4 text-sm text-slate-500">Calls from the last 30 days.</p>
+          <p className="mb-4 text-sm text-slate-500">
+            Calls from the last 30 days. Times use {clinicTimezone}.
+          </p>
 
           {filteredCalls.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-6 py-10 text-center">

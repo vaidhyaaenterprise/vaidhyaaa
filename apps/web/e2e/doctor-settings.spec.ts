@@ -1,3 +1,4 @@
+import { getPortalCookie, setPortalCookie } from './portal-session.fixture';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000301';
@@ -57,6 +58,8 @@ async function mockDoctorApi(context: BrowserContext) {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const method = request.method();
+    const session = await getPortalCookie(request);
+    let updatedCookie: string | undefined;
     const body = ['POST', 'PUT', 'PATCH'].includes(method)
       ? (request.postDataJSON() as Record<string, unknown>)
       : {};
@@ -66,19 +69,21 @@ async function mockDoctorApi(context: BrowserContext) {
     let data: unknown;
     if (path.endsWith('/auth/login')) {
       expect(body.role).toBe('doctor');
-      data = { ...identity, access_token: 'doctor-settings-test-token' };
-    } else if (!request.headers().authorization) {
+      updatedCookie = 'doctor-settings-test-token';
+      data = { ...identity, session_id: updatedCookie };
+    } else if (!session) {
       await route.fulfill({
         status: 401,
-        json: { error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } },
+        json: { error: { code: 'UNAUTHORIZED', message: 'Sign in required.', request_id: 'req_settings_auth' } },
       });
       return;
     } else if (path.endsWith('/auth/logout') && method === 'POST') {
-      logouts.push(request.headers().authorization!);
+      logouts.push(session);
+      updatedCookie = '';
       data = { ok: true };
     } else if (path.endsWith('/notification-preferences') && method === 'GET') {
       data = { major_updates_opt_in: false, whatsapp_phone: null, whatsapp_phone_verified: false };
-    } else if (path.endsWith('/me')) data = identity;
+    } else if (path.endsWith('/me')) data = { ...identity, session_id: session };
     else if (path.endsWith('/profile') && method === 'GET') {
       data = {
         clinic: {
@@ -229,6 +234,7 @@ async function mockDoctorApi(context: BrowserContext) {
     }
     await route.fulfill({
       status: 200,
+      ...(updatedCookie === undefined ? {} : { headers: setPortalCookie(updatedCookie) }),
       json: { data, meta: { request_id: 'req_doctor_settings_e2e', debug: null } },
     });
   });
@@ -286,7 +292,7 @@ test('desktop doctor sidebar shows real qualification, read-only full address, S
   await logout.click();
   await expect(page).toHaveURL(/\/login(?:\?|$)/);
   expect(new URL(page.url()).searchParams.get('next')).toBe('/doctor/settings');
-  expect(logouts).toEqual(['Bearer doctor-settings-test-token']);
+  expect(logouts).toEqual(['doctor-settings-test-token']);
   expect(writes).toEqual([]);
   expect(unexpected).toEqual([]);
 });

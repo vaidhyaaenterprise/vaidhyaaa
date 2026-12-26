@@ -93,6 +93,7 @@ export const apiEnvSchema = z
       .transform((value) => value === 'true' || value === '1'),
     AUTH_MODE: authModeSchema.default('dev'),
     JWT_SECRET: z.string().min(1, 'JWT_SECRET is required'),
+    PORTAL_LOGIN_PROXY_SECRET: z.string().trim().min(32).optional(),
     INTEGRATION_API_TOKEN: z
       .string()
       .regex(
@@ -243,6 +244,9 @@ export const apiEnvSchema = z
       .regex(/^[^\r\n]+$/)
       .optional(),
     EVOLUTION_INSTANCE: z.string().optional(),
+    EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_URL: z.string().optional(),
+    EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_KEY: z.string().optional(),
+    EVOLUTION_PHONE_VERIFICATION_FALLBACK_INSTANCE: z.string().optional(),
     EVOLUTION_TIMEOUT_MS: z.coerce.number().int().positive().max(30000).default(10000),
     WHATSAPP_DEFAULT_COUNTRY_CODE: z.string().default('91'),
     SMTP_HOST: z.string().optional(),
@@ -263,6 +267,21 @@ export const apiEnvSchema = z
             path: [field],
             message: `${field} is required when EVOLUTION_ENABLED=true.`,
           });
+      }
+      const fallbackFields = [
+        'EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_URL',
+        'EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_KEY',
+        'EVOLUTION_PHONE_VERIFICATION_FALLBACK_INSTANCE',
+      ] as const;
+      if (fallbackFields.some((field) => env[field]?.trim())) {
+        for (const field of fallbackFields) {
+          if (!env[field]?.trim())
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [field],
+              message: `${field} is required when a WhatsApp phone verification fallback is configured.`,
+            });
+        }
       }
       if (env.EVOLUTION_API_URL) {
         try {

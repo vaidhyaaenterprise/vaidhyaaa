@@ -1,11 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DEFAULT_CLINIC_TIMEZONE } from '@vaidya/shared';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useIsPlatformAdmin } from '@/hooks/useActiveClinicId';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { fetchPlatformNotifications } from '@/lib/api/clinic-clinical';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 import {
   cancelPlatformNotification,
   retryPlatformNotification,
@@ -93,8 +95,7 @@ const EVENT_TYPE_OPTIONS = [
 ];
 
 function formatTimestamp(ts: string) {
-  const d = new Date(ts);
-  return d.toLocaleDateString('en-IN', {
+  return formatClinicDateTime(ts, DEFAULT_CLINIC_TIMEZONE, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',

@@ -1,11 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DEFAULT_CLINIC_TIMEZONE } from '@vaidya/shared';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useIsPlatformAdmin } from '@/hooks/useActiveClinicId';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { fetchPlatformJobHealth } from '@/lib/api/clinic-clinical';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 
 import type { JobHealth, JobRunLog } from './types';
 
@@ -336,7 +338,14 @@ export function JobHealthDashboard() {
                     {log.jobName}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-700">
-                    {new Date(log.startedAt).toLocaleString('en-IN')}
+                    {formatClinicDateTime(log.startedAt, DEFAULT_CLINIC_TIMEZONE, {
+                      day: 'numeric',
+                      month: 'numeric',
+                      year: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-700">
                     {formatElapsed(log.startedAt, log.finishedAt)}

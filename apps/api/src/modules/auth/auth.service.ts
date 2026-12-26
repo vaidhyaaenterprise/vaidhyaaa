@@ -84,7 +84,6 @@ type AccessTokenPayload = {
 export class AuthService {
   private readonly repos: Repositories;
   private readonly unknownResetCooldowns = new Map<string, number>();
-  private readonly activityLogger = new Logger('AuthActivity');
   private readonly emailLogger = new Logger('AuthEmail');
 
   constructor(
@@ -260,16 +259,14 @@ export class AuthService {
 
       const attribution = { clinicId: auth.clinicId, actorUserId: auth.userId, requestId };
       if (auth.clinicRole === 'doctor' && auth.doctorId) {
-        await this.repos.portalActivity.insertAuthEvent(
+        await this.repos.portalActivity.insertSignOut(
           { ...attribution, actorRole: 'doctor', doctorId: auth.doctorId },
           tx,
-          'portal_signed_out',
         );
       } else if (auth.clinicRole === 'clinic_admin') {
-        await this.repos.portalActivity.insertAuthEvent(
+        await this.repos.portalActivity.insertSignOut(
           { ...attribution, actorRole: 'clinic_admin' },
           tx,
-          'portal_signed_out',
         );
       }
     });
@@ -401,7 +398,7 @@ export class AuthService {
 
   async verifyOtp(
     input: VerifyOtpInput,
-    activityRequestId?: string,
+    requestId?: string,
   ): Promise<MeResponse & { access_token: string }> {
     const [challenge] = await this.repos.auth.findActiveOtpChallenge(input.challenge_id);
 
@@ -445,7 +442,7 @@ export class AuthService {
         ? { clinicId: auth.clinicId, clinicRole: auth.clinicRole }
         : undefined;
     const accessToken = await this.createAccessToken(user.id, scope, consumed.session_version);
-    await this.recordSuccessfulSignIn(auth, activityRequestId);
+    this.logSuccessfulSignIn(user.id, requestId);
     return {
       access_token: accessToken,
       ...me,
@@ -468,7 +465,7 @@ export class AuthService {
     username: string,
     password: string,
     requestedRole?: ClinicRole,
-    activityRequestId?: string,
+    requestId?: string,
   ) {
     const normalized = username.trim().toLowerCase();
     const invalidCredentialsMessage = requestedRole
@@ -494,7 +491,6 @@ export class AuthService {
     const platformRole = user.platformRole as PlatformRole | null;
     let clinics: MeResponse['clinics'] = [];
     let loginScope: LoginScope | undefined;
-    let activityAuth: AuthContext | undefined;
 
     if (requestedRole && (platformRole === 'platform_admin' || platformRole === 'support')) {
       throw new AppError('FORBIDDEN', 'This account cannot sign in with the selected clinic role.');
@@ -520,13 +516,6 @@ export class AuthService {
       }
 
       loginScope = { clinicId: membership.clinicId, clinicRole };
-      activityAuth = {
-        userId: user.id,
-        ...loginScope,
-        ...(clinicRole === 'doctor' && membership.doctorId
-          ? { doctorId: membership.doctorId }
-          : {}),
-      };
 
       clinics = memberships.map((row) => ({
         clinic_id: row.clinicId,
@@ -539,7 +528,7 @@ export class AuthService {
     await this.repos.auth.touchUserLastLogin(user.id);
     await this.repos.auth.clearPasswordAttempts(user.id);
     const accessToken = await this.createAccessToken(user.id, loginScope, user.sessionVersion);
-    if (activityAuth) await this.recordSuccessfulSignIn(activityAuth, activityRequestId);
+    if (loginScope) this.logSuccessfulSignIn(user.id, requestId);
 
     return {
       access_token: accessToken,
@@ -800,35 +789,12 @@ export class AuthService {
   }
 
   /** Called only after a new password/OTP sign-in succeeds, never for token restoration. */
-  private async recordSuccessfulSignIn(auth: AuthContext, requestId?: string): Promise<void> {
+  private logSuccessfulSignIn(userId: string, requestId?: string): void {
     getApiLogger().info('Portal sign-in succeeded', {
       event: 'authentication_succeeded',
-      user_id: auth.userId,
+      user_id: userId,
       ...(requestId ? { request_id: requestId } : {}),
     });
-    if (!auth.clinicId) return;
-    const attribution = {
-      clinicId: auth.clinicId,
-      actorUserId: auth.userId,
-      requestId: requestId || randomUUID(),
-    };
-    try {
-      if (auth.clinicRole === 'doctor' && auth.doctorId) {
-        await this.repos.portalActivity.insertAuthEvent({
-          ...attribution,
-          actorRole: 'doctor',
-          doctorId: auth.doctorId,
-        });
-      } else if (auth.clinicRole === 'clinic_admin') {
-        await this.repos.portalActivity.insertAuthEvent({
-          ...attribution,
-          actorRole: 'clinic_admin',
-        });
-      }
-    } catch {
-      // A telemetry outage must not change valid credential verification or leak credentials.
-      this.activityLogger.warn('A successful portal sign-in could not be recorded.');
-    }
   }
 
   async createAccessToken(userId: string, scope?: LoginScope, sessionVersion = 0): Promise<string> {

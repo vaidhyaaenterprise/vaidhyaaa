@@ -1,6 +1,6 @@
 import { Body, Controller, Inject, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import { AppError, type AuthContext } from '@vaidya/shared';
+import { AppError, PHONE_VERIFICATION_VALIDATION_MESSAGE, type AuthContext } from '@vaidya/shared';
 import { z } from 'zod';
 import { AUTH_CONTEXT_KEY, getAuthContext } from '../../common/guards/auth.guard';
 import { PhoneVerificationService } from './phone-verification.service';
@@ -22,7 +22,7 @@ export class PhoneVerificationController {
   ) {
     const parsed = requestSchema.safeParse(body);
     if (!parsed.success)
-      throw new AppError('VALIDATION_ERROR', 'Enter a valid WhatsApp phone number.');
+      throw new AppError('VALIDATION_ERROR', PHONE_VERIFICATION_VALIDATION_MESSAGE);
     return this.phones.request(getAuthContext(request), parsed.data.phone);
   }
   @Post('verify')

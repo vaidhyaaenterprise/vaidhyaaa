@@ -5,9 +5,9 @@ import type { MeResponse } from '@/lib/api/types';
 import { usePortalSessionActivity } from './usePortalSessionActivity';
 
 vi.mock('@/lib/api/auth', () => ({ recordPortalSessionActivity: vi.fn() }));
-vi.mock('@/lib/dev-auth/storage', () => ({
+vi.mock('@/lib/portal-session', () => ({
   getAuthSessionVersion: () => 1,
-  readAccessToken: () => 'portal-token',
+  getPortalSessionId: () => 'portal-session',
 }));
 
 const timeoutMs = 48 * 60 * 60 * 1000;
@@ -20,7 +20,7 @@ const session: MeResponse = {
 describe('portal inactivity deadline', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.mocked(recordPortalSessionActivity).mockImplementation(async (_token, idleForMs) => ({
+    vi.mocked(recordPortalSessionActivity).mockImplementation(async (idleForMs) => ({
       session_expires_in_ms: timeoutMs - idleForMs,
     }));
   });
@@ -58,11 +58,11 @@ describe('portal inactivity deadline', () => {
     const userInput = { isTrusted: true } as Event;
 
     onKeyDown(userInput);
-    expect(recordPortalSessionActivity).toHaveBeenCalledWith('portal-token', 0);
+    expect(recordPortalSessionActivity).toHaveBeenCalledWith(0);
     await vi.advanceTimersByTimeAsync(10_000);
     onKeyDown(userInput);
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(recordPortalSessionActivity).toHaveBeenLastCalledWith('portal-token', 20_000);
+    expect(recordPortalSessionActivity).toHaveBeenLastCalledWith(20_000);
 
     await vi.advanceTimersByTimeAsync(timeoutMs - 20_001);
     expect(refresh).not.toHaveBeenCalled();

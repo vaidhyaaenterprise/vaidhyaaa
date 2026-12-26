@@ -26,6 +26,13 @@ function environment(overrides: Record<string, string | undefined> = {}) {
   });
 }
 const otp = { recipient: '9876543210', templateKey: 'whatsapp.otp', payload: { otp: '123456' } };
+const phoneVerification = { ...otp, payload: { ...otp.payload, purpose: 'phone verification' } };
+const phoneVerificationFallback = {
+  EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_URL: 'https://fallback.example.test/',
+  EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_KEY: 'fallback-key',
+  EVOLUTION_PHONE_VERIFICATION_FALLBACK_INSTANCE: 'fallback instance',
+  EVOLUTION_TIMEOUT_MS: '1000',
+};
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   ConfigurableMockMessagingProvider.reset();
@@ -195,6 +202,147 @@ describe('Evolution WhatsApp provider', () => {
       provider.sendWhatsApp({ ...otp, templateKey: 'whatsapp.marketing' }),
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('Evolution phone verification delivery', () => {
+  it.each([
+    {
+      status: 400,
+      payload: {
+        response: {
+          message: [{ exists: false, number: '919876543210', jid: '919876543210@s.whatsapp.net' }],
+        },
+      },
+    },
+    { status: 422, payload: { message: 'Invalid phone number' } },
+  ])(
+    'identifies a rejected recipient from HTTP $status without disclosing it',
+    async ({ status, payload }) => {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload), { status }));
+      const provider = new EvolutionMessagingProvider(environment(phoneVerificationFallback));
+      await expect(provider.sendWhatsApp(phoneVerification)).rejects.toMatchObject({
+        reason: 'recipient_invalid',
+        httpStatus: status,
+        deliveryUncertain: false,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(vi.mocked(Logger.prototype.error).mock.calls)).not.toContain(
+        '919876543210',
+      );
+    },
+  );
+
+  it('keeps a generic bad request classified as a provider failure', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ response: { message: 'text is required' } }), { status: 400 }),
+    );
+    const provider = new EvolutionMessagingProvider(environment(phoneVerificationFallback));
+    await expect(provider.sendWhatsApp(phoneVerification)).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      reason: 'request_rejected',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries once with the same recipient and verification code on explicit short throttling', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 429,
+        headers: { 'retry-after': '0' },
+      }),
+    );
+    const provider = new EvolutionMessagingProvider(environment(phoneVerificationFallback));
+    await expect(provider.sendWhatsApp(phoneVerification)).resolves.toEqual({
+      providerMessageId: 'MESSAGE_ID',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]).toEqual(fetchMock.mock.calls[0]);
+  });
+
+  it('sends through the distinct fallback once after primary retry is rejected', async () => {
+    for (let count = 0; count < 2; count++) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, { status: 429, headers: { 'retry-after': '0' } }),
+      );
+    }
+    const provider = new EvolutionMessagingProvider(environment(phoneVerificationFallback));
+    await expect(provider.sendWhatsApp(phoneVerification)).resolves.toEqual({
+      providerMessageId: 'MESSAGE_ID',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      'https://fallback.example.test/message/sendText/fallback%20instance',
+      expect.objectContaining({
+        body: (fetchMock.mock.calls[0]![1] as RequestInit).body,
+        headers: expect.objectContaining({ apikey: 'fallback-key' }),
+      }),
+    );
+  });
+
+  it('skips another primary attempt when the provider requests a longer delay', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { 'retry-after': '120' } }),
+    );
+    const provider = new EvolutionMessagingProvider(environment(phoneVerificationFallback));
+    await expect(provider.sendWhatsApp(phoneVerification)).resolves.toHaveProperty(
+      'providerMessageId',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]![0]).toMatch(/^https:\/\/fallback\.example\.test\//);
+  });
+
+  it('never retries or falls back after an uncertain upstream or connection failure', async () => {
+    const provider = new EvolutionMessagingProvider(environment(phoneVerificationFallback));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(provider.sendWhatsApp(phoneVerification)).rejects.toMatchObject({
+      reason: 'provider_unavailable',
+      deliveryUncertain: true,
+    });
+    fetchMock.mockRejectedValueOnce(
+      new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }),
+    );
+    await expect(provider.sendWhatsApp(phoneVerification)).rejects.toMatchObject({
+      reason: 'network_error',
+      deliveryUncertain: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows retry after a connection was refused before sending', async () => {
+    fetchMock.mockRejectedValueOnce(
+      new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }),
+    );
+    const provider = new EvolutionMessagingProvider(environment({ EVOLUTION_TIMEOUT_MS: '2000' }));
+    await expect(provider.sendWhatsApp(phoneVerification)).resolves.toHaveProperty(
+      'providerMessageId',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a fallback with the same sendText endpoint at runtime', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    const provider = new EvolutionMessagingProvider({
+      ...environment(phoneVerificationFallback),
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_URL: 'https://evolution.example.test/base',
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_INSTANCE: 'clinic / west',
+    });
+    await expect(provider.sendWhatsApp(phoneVerification)).rejects.toMatchObject({
+      reason: 'instance_unavailable',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the single send path for login and password reset codes', async () => {
+    const provider = new EvolutionMessagingProvider(environment(phoneVerificationFallback));
+    for (const purpose of ['portal login', 'password reset']) {
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      await expect(
+        provider.sendWhatsApp({ ...otp, payload: { ...otp.payload, purpose } }),
+      ).rejects.toMatchObject({ reason: 'rate_limited' });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

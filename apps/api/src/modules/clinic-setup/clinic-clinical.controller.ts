@@ -282,7 +282,10 @@ export class ClinicClinicalController {
   async replaceHours(@Param('clinicId') clinicId: string, @Body() body: unknown) {
     const parsed = replaceClinicHoursSchema.safeParse(body);
     if (!parsed.success) {
-      throw new AppError('VALIDATION_ERROR', 'Invalid clinic hours payload.');
+      throw new AppError(
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Invalid clinic hours payload.',
+      );
     }
     const hours = await this.clinicalService.replaceClinicHours(clinicId, parsed.data);
     return { hours };
@@ -293,7 +296,10 @@ export class ClinicClinicalController {
   async previewHours(@Param('clinicId') clinicId: string, @Body() body: unknown) {
     const parsed = replaceClinicHoursSchema.safeParse(body);
     if (!parsed.success) {
-      throw new AppError('VALIDATION_ERROR', 'Invalid clinic hours preview payload.');
+      throw new AppError(
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Invalid clinic hours preview payload.',
+      );
     }
     const preview = await this.clinicalService.previewClinicHoursReplace(clinicId, parsed.data);
     return { preview };

@@ -9,6 +9,7 @@ import {
 } from '@vaidya/db';
 import {
   CALL_INBOX_VISIBLE_DAYS,
+  DEFAULT_CLINIC_TIMEZONE,
   normalizeCallInboxOutcome,
   type CallInboxOutcome,
   type CallInboxSource,
@@ -132,15 +133,19 @@ export class CallInboxService {
     for (const call of calls) {
       if (!call.summary?.trim()) continue;
       const outcome = normalizeCallInboxOutcome(call.outcome);
-      // Some supplied IST clock times were stored in timestamp columns without
-      // their offset. Keep the supplied clock for display, and use receipt time
-      // for filtering when that stored start is later than receipt.
-      const hasLocalClockStart = Boolean(call.startedAt && call.startedAt > call.createdAt);
       const occurredAt =
         call.startedAt && call.startedAt <= call.createdAt ? call.startedAt : call.createdAt;
-      const occurredAtLocal = hasLocalClockStart
-        ? call.startedAt!.toISOString().slice(0, 19)
-        : formatClinicLocalTimestamp(occurredAt, 'Asia/Kolkata').replace(' ', 'T');
+      // Older summaries could store the supplied local clock as UTC. Keep the
+      // legacy display fallback when such a start is later than receipt.
+      const legacyLocalStart =
+        call.startedAt && call.startedAt > call.createdAt
+          ? call.startedAt.toISOString().slice(0, 19)
+          : null;
+      const occurredAtLocal = (
+        call.startedAtLocal ??
+        legacyLocalStart ??
+        formatClinicLocalTimestamp(occurredAt, call.clinicTimezone ?? DEFAULT_CLINIC_TIMEZONE)
+      ).replace(' ', 'T');
       items.push({
         id: call.id,
         clinic_id: call.clinicId,

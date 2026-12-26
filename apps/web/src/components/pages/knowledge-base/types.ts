@@ -9,6 +9,7 @@ export interface KnowledgeEntry {
   category: string;
   alternativePhrases: string[];
   status: KnowledgeStatus;
+  embeddingStatus?: string;
   uiStatus?: ManualTemplateUiStatus;
   language: Language;
   source: 'manual' | 'upload';

@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { recordPortalSessionActivity } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
 import type { MeResponse } from '@/lib/api/types';
-import { getAuthSessionVersion, readAccessToken } from '@/lib/dev-auth/storage';
+import { getAuthSessionVersion, getPortalSessionId } from '@/lib/portal-session';
 
 const ACTIVITY_INTERVAL_MS = 30_000;
 const MAX_ACTIVITY_DELAY_MS = 60_000;
@@ -14,8 +14,8 @@ export function usePortalSessionActivity(session: MeResponse | null, refresh: ()
   useEffect(() => {
     const remainingMs = session?.session_expires_in_ms;
     if (remainingMs === undefined) return;
-    const token = readAccessToken();
-    if (!token) return;
+    const sessionId = getPortalSessionId();
+    if (!sessionId) return;
 
     const version = getAuthSessionVersion();
     let disposed = false;
@@ -27,7 +27,7 @@ export function usePortalSessionActivity(session: MeResponse | null, refresh: ()
     let reportTimer: number | undefined;
 
     const isCurrent = () =>
-      !disposed && readAccessToken() === token && getAuthSessionVersion() === version;
+      !disposed && getPortalSessionId() === sessionId && getAuthSessionVersion() === version;
 
     const revalidate = () => {
       if (validating || !isCurrent()) return;
@@ -57,7 +57,7 @@ export function usePortalSessionActivity(session: MeResponse | null, refresh: ()
       if (idleForMs > MAX_ACTIVITY_DELAY_MS) return;
 
       nextReportAt = now + ACTIVITY_INTERVAL_MS;
-      void recordPortalSessionActivity(token, idleForMs)
+      void recordPortalSessionActivity(idleForMs)
         .then((result) => {
           if (isCurrent()) setExpiry(result.session_expires_in_ms);
         })

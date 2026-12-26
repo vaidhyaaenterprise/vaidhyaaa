@@ -21,13 +21,16 @@ import {
   resolveAppointmentActionRequestSchema,
   updateAppointmentPatientNameSchema,
   updateAppointmentStatusSchema,
+  uuidSchema,
   type AuthContext,
 } from '@vaidya/shared';
 
 import { ClinicScoped } from '../../common/decorators/clinic-scoped.decorator';
+import { RequestPreflight } from '../../common/decorators/request-preflight.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AUTH_CONTEXT_KEY, getAuthContext } from '../../common/guards/auth.guard';
 import { DoctorOwnershipGuard } from '../../common/guards/doctor-ownership.guard';
+import { SLOT_DATE_ERROR, slotDateSchema } from '../slots/slot-input';
 
 import { AppointmentAdminService } from './appointment-admin.service';
 import { AppointmentLifecycleService } from './appointment-lifecycle.service';
@@ -40,6 +43,35 @@ const clinicAnalyticsQuerySchema = z
     to: z.string().optional(),
   })
   .strict();
+
+const availableSlotQuerySchema = z.object({
+  date: slotDateSchema,
+  doctor_id: uuidSchema,
+  clinic_service_id: uuidSchema,
+});
+
+function parseAvailableSlotQuery(query: unknown) {
+  const parsed = availableSlotQuerySchema.safeParse(query);
+  if (parsed.success) return parsed.data;
+  const field = parsed.error.issues[0]?.path[0];
+  switch (field) {
+    case 'date':
+      throw new AppError('VALIDATION_ERROR', SLOT_DATE_ERROR, { field, reason: 'invalid_date' });
+    case 'doctor_id':
+    case 'clinic_service_id':
+      throw new AppError('VALIDATION_ERROR', `${field} must be a valid UUID.`, { field });
+    default:
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'doctor_id, clinic_service_id, and date are required query params.',
+      );
+  }
+}
+
+function validateAvailableSlotQuery(request: FastifyRequest) {
+  parseAvailableSlotQuery(request.query);
+  return null;
+}
 
 @Controller('clinics/:clinicId/appointments')
 @ClinicScoped()
@@ -139,24 +171,17 @@ export class AppointmentsController {
 
   @Get('available-slots')
   @Roles('clinic_admin', 'doctor')
+  @RequestPreflight(validateAvailableSlotQuery)
   async listAvailableSlots(
     @Param('clinicId') clinicId: string,
-    @Query('doctor_id') doctorId: string | undefined,
-    @Query('clinic_service_id') clinicServiceId: string | undefined,
-    @Query('date') date: string | undefined,
+    @Query() query: unknown,
     @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
   ) {
-    if (!doctorId || !clinicServiceId || !date) {
-      throw new AppError(
-        'VALIDATION_ERROR',
-        'doctor_id, clinic_service_id, and date are required query params.',
-      );
-    }
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      throw new AppError('VALIDATION_ERROR', 'date must be in YYYY-MM-DD format.');
-    }
-
+    const {
+      date,
+      doctor_id: doctorId,
+      clinic_service_id: clinicServiceId,
+    } = parseAvailableSlotQuery(query);
     const auth = getAuthContext(request);
     if (auth.clinicRole === 'doctor' && auth.doctorId && auth.doctorId !== doctorId) {
       throw new AppError('FORBIDDEN', 'Doctors may only fetch slots for themselves.');

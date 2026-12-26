@@ -6,6 +6,7 @@ import { type ApiEnv } from '@vaidya/config';
 
 import { AdaptersModule } from './common/adapters/adapters.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { ApiIpRateLimitGuard } from './common/guards/api-ip-rate-limit.guard';
 import { AuthGuard } from './common/guards/auth.guard';
 import { RbacGuard } from './common/guards/rbac.guard';
 import { ClinicAccountGuard } from './common/guards/clinic-account.guard';
@@ -70,6 +71,8 @@ import { VoiceModule } from './modules/voice/voice.module';
       useFactory: (logger: AppLogger) => new AllExceptionsFilter(logger),
       inject: [AppLogger],
     },
+    ApiIpRateLimitGuard,
+    { provide: APP_GUARD, useExisting: ApiIpRateLimitGuard },
     {
       provide: APP_GUARD,
       useFactory: (reflector: Reflector, env: ApiEnv, authService: AuthService) =>

@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
 import type { SubscriptionPlan, PlatformSubscriptionChange, SubscriptionStatus } from './types';
 import { useIsPlatformAdmin } from '@/hooks/useActiveClinicId';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 
 const SUBSCRIPTION_STATUSES: { value: SubscriptionStatus; label: string }[] = [
   { value: 'active', label: 'Active' },
@@ -30,6 +32,7 @@ export function PlatformSubscriptionManager({
   onPlanChange,
 }: PlatformSubscriptionManagerProps) {
   const isPlatformAdmin = useIsPlatformAdmin();
+  const clinicTimezone = useClinicTimezone();
 
   const [isEditing, setIsEditing] = useState(false);
   const [planKey, setPlanKey] = useState(subscription.planKey);
@@ -119,7 +122,11 @@ export function PlatformSubscriptionManager({
               <div className="flex items-center justify-between rounded-lg border border-slate-100 px-3.5 py-2.5">
                 <span className="text-sm font-semibold text-slate-600">Trial end</span>
                 <span className="text-sm font-bold text-slate-900">
-                  {new Date(subscription.trialEnd).toLocaleDateString()}
+                  {formatClinicDateTime(subscription.trialEnd, clinicTimezone, {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
                 </span>
               </div>
             )}

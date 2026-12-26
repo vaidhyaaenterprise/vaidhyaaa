@@ -118,7 +118,7 @@ vi.mock('@/components/pages/appointments/PendingAppointments', () => ({
       {appointments.map((appointment) => (
         <div key={appointment.id}>
           <p>{appointment.patientName}</p>
-          <p>{appointment.appointmentDate}</p>
+          <time dateTime={appointment.appointmentDate}>{appointment.appointmentDate}</time>
           <button
             type="button"
             onClick={() => void onEditPatientName(appointment.id, 'Updated Patient Name')}
@@ -146,7 +146,9 @@ vi.mock('@/components/pages/appointments/VisitedPatients', () => ({
 }));
 
 vi.mock('@/components/pages/appointments/RescheduleCancelRequests', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/components/pages/appointments/RescheduleCancelRequests')>()),
+  ...(await importOriginal<
+    typeof import('@/components/pages/appointments/RescheduleCancelRequests')
+  >()),
   RescheduleCancelRequests: ({
     activities,
     requests,
@@ -419,7 +421,7 @@ describe('AppointmentsPageContent', () => {
       expect(within(confirmed).queryByText('Latha')).not.toBeInTheDocument();
       await act(async () => decision.resolve({ action_request: { status: 'rejected' } }));
       await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
-      expect(within(confirmed).getByText('2026-12-07')).toBeInTheDocument();
+      expect(confirmed.querySelector('time[datetime="2026-12-07"]')).toBeInTheDocument();
       expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
         CLINIC_ID,
         pendingReschedule.id,
@@ -448,8 +450,8 @@ describe('AppointmentsPageContent', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Approve Latha' }));
       const confirmed = bookingSection(status);
       await waitFor(() => expect(within(confirmed).getByText('Latha')).toBeInTheDocument());
-      expect(within(confirmed).getByText('2026-12-08')).toBeInTheDocument();
-      expect(within(confirmed).queryByText('2026-12-07')).not.toBeInTheDocument();
+      expect(confirmed.querySelector('time[datetime="2026-12-08"]')).toBeInTheDocument();
+      expect(confirmed.querySelector('time[datetime="2026-12-07"]')).not.toBeInTheDocument();
       expect(vi.mocked(resolveAppointmentActionRequest)).toHaveBeenCalledWith(
         CLINIC_ID,
         pendingReschedule.id,
@@ -733,6 +735,25 @@ describe('AppointmentsPageContent', () => {
     expect(within(pending).getByText('Future pending patient')).toBeInTheDocument();
     expect(within(pending).queryByText('Past pending patient')).not.toBeInTheDocument();
     expect(within(missed).getByText('Past pending patient')).toBeInTheDocument();
+  });
+
+  it('displays the same date on the filter summary and the confirmed appointment card', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-25T08:00:00Z'));
+    mockedFetchAppointments.mockResolvedValue([
+      appointmentRow('confirmed', 'Confirmed patient', '2026-12-26', 'confirmed'),
+    ]);
+    render(<AppointmentsPageContent />);
+
+    expect(await screen.findByText('Confirmed patient')).toBeInTheDocument();
+    const date = screen.getByLabelText('Filter appointments by date');
+    fireEvent.change(date, { target: { value: '2026-12-26' } });
+    expect(date).toHaveValue('2026-12-26');
+    expect(screen.getByText('Showing appointments for: 26/12/2026')).toBeInTheDocument();
+    expect(within(bookingSection('confirmed')).getByText('26/12/2026')).toHaveAttribute(
+      'datetime',
+      '2026-12-26',
+    );
   });
 
   it('clears the date filter with All dates and restores current and future appointments', async () => {

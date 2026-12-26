@@ -18,6 +18,7 @@ type HistoryTimelineItem = {
   kind: 'visit' | 'appointment';
   id: string;
   at: string;
+  at_local: string;
   doctor_id: string;
   doctor_name: string;
   clinic_service_id: string;
@@ -160,6 +161,7 @@ export class DoctorHistoryService {
         kind: 'visit',
         id: visit.id,
         at: visit.visitedAt.toISOString(),
+        at_local: visit.visitedAtLocal.replace(' ', 'T'),
         doctor_id: visit.doctorId,
         doctor_name: visit.doctorName,
         clinic_service_id: visit.clinicServiceId,
@@ -186,7 +188,8 @@ export class DoctorHistoryService {
       const row: HistoryTimelineItem = {
         kind: 'appointment',
         id: appointment.id,
-        at: new Date(appointment.appointmentStart).toISOString(),
+        at: appointment.appointmentStartInstant.toISOString(),
+        at_local: appointment.appointmentStart.replace(' ', 'T'),
         doctor_id: appointment.doctorId,
         doctor_name: appointment.doctorName,
         clinic_service_id: appointment.clinicServiceId,

@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, Inject, Req } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, Inject, Req, SetMetadata } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -6,6 +6,7 @@ import { AppError, REQUEST_ID_HEADER } from '@vaidya/shared';
 import { REQUEST_ID_CONTEXT_KEY } from '../../common/constants';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { PASSWORD_LOGIN_LIMIT } from '../../common/guards/api-ip-rate-limit.guard';
 import { getAuthContext } from '../../common/guards/auth.guard';
 import {
   forgotPasswordSchema,
@@ -61,6 +62,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @SetMetadata(PASSWORD_LOGIN_LIMIT, true)
   async loginWithUsernamePassword(@Body() body: unknown, @Req() request?: FastifyRequest) {
     const parsed = loginWithUsernamePasswordSchema.safeParse(body);
     if (!parsed.success) {

@@ -176,15 +176,24 @@ export class DatabaseService {
     return { ...clinic, deletedAt: now };
   }
 
-  async claimApiRequest(requestKey: string, windowMs = 1_000): Promise<boolean> {
+  async claimApiRequest(requestKey: string, windowMs = 1_000, maxRequests = 1): Promise<boolean> {
     // The unique key serializes claims across instances. A rejected claim
     // leaves the existing window's expiry in place.
     const [result] = await this.db.execute<{ accepted: boolean }>(drizzleSql`
       WITH claimed AS (
         INSERT INTO ${apiRequestWindows} (request_key, expires_at)
         VALUES (${requestKey}, statement_timestamp() + ${windowMs} * interval '1 millisecond')
-        ON CONFLICT (request_key) DO UPDATE SET expires_at = excluded.expires_at
+        ON CONFLICT (request_key) DO UPDATE SET
+          expires_at = CASE
+            WHEN ${apiRequestWindows.expiresAt} <= statement_timestamp() THEN excluded.expires_at
+            ELSE ${apiRequestWindows.expiresAt}
+          END,
+          request_count = CASE
+            WHEN ${apiRequestWindows.expiresAt} <= statement_timestamp() THEN 1
+            ELSE ${apiRequestWindows.requestCount} + 1
+          END
         WHERE ${apiRequestWindows.expiresAt} <= statement_timestamp()
+          OR ${apiRequestWindows.requestCount} < ${maxRequests}
         RETURNING 1
       ), expired AS (
         DELETE FROM ${apiRequestWindows}
@@ -201,6 +210,16 @@ export class DatabaseService {
       SELECT EXISTS (SELECT 1 FROM claimed) AS accepted
     `);
     return result?.accepted === true;
+  }
+
+  async getApiRequestRetryAfterSeconds(requestKey: string): Promise<number> {
+    const [result] = await this.db.execute<{ retry_after_seconds: number }>(drizzleSql`
+      SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (expires_at - statement_timestamp()))))::integer
+        AS retry_after_seconds
+      FROM ${apiRequestWindows}
+      WHERE request_key = ${requestKey}
+    `);
+    return result?.retry_after_seconds ?? 1;
   }
 
   async getClinicScopedRecordOrThrow<T extends Record<string, unknown>>(

@@ -146,11 +146,19 @@ describe('CallInboxPageContent', () => {
     },
     {
       description: 'the supplied IST date after midnight',
-      local: '2026-12-03T01:15:00',
+      local: '2026-12-03 01:15:00',
       occurredAt: '2026-12-02T19:49:00Z',
       startedAt: '2026-12-03T01:15:00Z',
       dateLabel: '3 Dec 2026',
       timeLabel: '01:15 am',
+    },
+    {
+      description: 'a call just after midnight in the clinic when the instant is on the previous day',
+      local: undefined,
+      occurredAt: '2026-12-02T18:40:00Z',
+      startedAt: '2026-12-02T18:40:00Z',
+      dateLabel: '3 Dec 2026',
+      timeLabel: '12:10 am',
     },
     {
       description: 'UTC timestamps from an older API in IST',
@@ -189,6 +197,7 @@ describe('CallInboxPageContent', () => {
     const callButton = await screen.findByRole('button', {
       name: `View call details for Patient 1, ${testCase.dateLabel} at ${testCase.timeLabel}`,
     });
+    expect(screen.getByText(/Times use Asia\/Kolkata/)).toBeInTheDocument();
     expect(within(callButton).getByText(testCase.dateLabel)).toBeInTheDocument();
     expect(within(callButton).getByText(testCase.timeLabel)).toBeInTheDocument();
     fireEvent.click(callButton);

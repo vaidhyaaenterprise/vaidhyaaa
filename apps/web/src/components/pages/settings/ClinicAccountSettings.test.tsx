@@ -3,18 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ClinicAccountSettings } from './ClinicAccountSettings';
 
-const { deleteClinicAccount, refresh, replace, clearDevAuthProfile } = vi.hoisted(() => ({
+const { deleteClinicAccount, refresh, replace, publishPortalSessionChange } = vi.hoisted(() => ({
   deleteClinicAccount: vi.fn(),
   refresh: vi.fn().mockResolvedValue(undefined),
   replace: vi.fn(),
-  clearDevAuthProfile: vi.fn(),
+  publishPortalSessionChange: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }));
 vi.mock('@/components/auth/AuthProvider', () => ({ useAuth: () => ({ refresh }) }));
 vi.mock('@/lib/api/clinic-settings', () => ({ deleteClinicAccount }));
-vi.mock('@/lib/dev-auth/storage', () => ({
-  clearDevAuthProfile,
+vi.mock('@/lib/portal-session', () => ({
+  publishPortalSessionChange,
   getAuthSessionVersion: () => 1,
 }));
 
@@ -51,7 +51,7 @@ describe('Clinic account settings', () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
     expect(deleteClinicAccount).toHaveBeenCalledOnce();
     expect(deleteClinicAccount).toHaveBeenCalledWith(clinicId);
-    expect(clearDevAuthProfile).toHaveBeenCalledOnce();
+    expect(publishPortalSessionChange).toHaveBeenCalledOnce();
   });
 
   it('shows a pause failure and keeps the admin in Settings', async () => {
@@ -67,7 +67,7 @@ describe('Clinic account settings', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(
       'pause could not be confirmed',
     );
-    expect(clearDevAuthProfile).not.toHaveBeenCalled();
+    expect(publishPortalSessionChange).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { type ApiEnv } from '@vaidya/config';
 import {
@@ -20,6 +21,7 @@ export type EvolutionFailureReason =
   | 'rate_limited'
   | 'provider_unavailable'
   | 'request_rejected'
+  | 'recipient_invalid'
   | 'timeout'
   | 'network_error'
   | 'invalid_response';
@@ -41,11 +43,101 @@ const MESSAGES: Record<FailureReason, string> = {
   rate_limited: 'WhatsApp sending is temporarily limited.',
   provider_unavailable: 'The WhatsApp provider is temporarily unavailable.',
   request_rejected: 'The WhatsApp provider rejected the message.',
+  recipient_invalid: 'The WhatsApp provider rejected the recipient phone number.',
   timeout: 'WhatsApp delivery could not be confirmed because the provider timed out.',
   network_error:
     'WhatsApp delivery could not be confirmed because the provider could not be reached.',
   invalid_response: 'The WhatsApp provider did not confirm message acceptance.',
 };
+const PHONE_VERIFICATION_RETRY_DELAY_MS = 200;
+const PHONE_VERIFICATION_MAX_RETRY_DELAY_MS = 1000;
+const PRE_SEND_CONNECTION_FAILURES = new Set([
+  'ECONNREFUSED',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+const PRE_ACCEPTANCE_FALLBACK_STATUSES = new Set([401, 403, 404, 429]);
+type EvolutionSender = { endpoint: string; apiKey: string };
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function retryAfterMs(header: string | null): number | null {
+  if (header === null) return PHONE_VERIFICATION_RETRY_DELAY_MS;
+  const milliseconds = /^\d+$/.test(header)
+    ? Number(header) * 1000
+    : Math.max(0, Date.parse(header) - Date.now());
+  return milliseconds <= PHONE_VERIFICATION_MAX_RETRY_DELAY_MS ? milliseconds : null;
+}
+
+function failedToConnect(error: unknown): boolean {
+  const { code } = asRecord(asRecord(error).cause);
+  return typeof code === 'string' && PRE_SEND_CONNECTION_FAILURES.has(code);
+}
+
+async function retryPhoneVerification(
+  request: () => Promise<Response>,
+  signal: AbortSignal,
+  deadline: number,
+): Promise<Response> {
+  const canRetry = (wait: number) => !signal.aborted && performance.now() + wait < deadline;
+  let response: Response;
+  try {
+    response = await request();
+  } catch (error) {
+    if (!failedToConnect(error) || !canRetry(PHONE_VERIFICATION_RETRY_DELAY_MS)) throw error;
+    await delay(PHONE_VERIFICATION_RETRY_DELAY_MS, undefined, { signal });
+    return request();
+  }
+
+  // Evolution has no idempotency key for sendText. Retry only when the first
+  // request could not connect or was explicitly rate-limited before acceptance.
+  if (response.status !== 429) return response;
+  const wait = retryAfterMs(response.headers.get('retry-after'));
+  if (wait === null || !canRetry(wait)) return response;
+  await response.body?.cancel().catch(() => undefined);
+  await delay(wait, undefined, { signal });
+  return request();
+}
+
+async function fetchPhoneVerification(
+  primary: () => Promise<Response>,
+  fallback: (() => Promise<Response>) | undefined,
+  signal: AbortSignal,
+  deadline: number,
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await retryPhoneVerification(primary, signal, deadline);
+  } catch (error) {
+    if (!fallback || signal.aborted || !failedToConnect(error)) throw error;
+    return fallback();
+  }
+  if (!fallback || signal.aborted || !PRE_ACCEPTANCE_FALLBACK_STATUSES.has(response.status))
+    return response;
+
+  await response.body?.cancel().catch(() => undefined);
+  return fallback();
+}
+
+async function rejectedRecipient(response: Response, number: string): Promise<boolean> {
+  const payload = asRecord(await response.json().catch(() => null));
+  const message = asRecord(payload.response).message ?? payload.message;
+  const errors = Array.isArray(message) ? message : [message];
+  return errors.some((error: unknown) => {
+    const item = asRecord(error);
+    if (item.exists === false && item.number === number) return true;
+    return (
+      typeof error === 'string' &&
+      /^(?:invalid (?:(?:phone|whatsapp) )?number|number (?:is )?not registered on whatsapp)\.?$/i.test(
+        error.trim(),
+      )
+    );
+  });
+}
 
 export class EvolutionDeliveryError extends AppError {
   readonly deliveryUncertain: boolean;
@@ -91,34 +183,46 @@ export class EvolutionMessagingProvider implements MessagingProvider {
   private readonly logger = new Logger(EvolutionMessagingProvider.name);
   constructor(@Inject(API_ENV) private readonly env: ApiEnv) {}
 
-  private endpoint(): string {
-    if (
-      !this.env.EVOLUTION_API_URL?.trim() ||
-      !this.env.EVOLUTION_API_KEY?.trim() ||
-      !this.env.EVOLUTION_INSTANCE?.trim()
-    )
+  private sender(apiUrl?: string, apiKey?: string, instanceName?: string): EvolutionSender {
+    if (!apiUrl?.trim() || !apiKey?.trim() || !instanceName?.trim())
       throw new EvolutionFailure('configuration_missing');
     try {
-      const url = new URL(this.env.EVOLUTION_API_URL);
+      const url = new URL(apiUrl);
       if (url.protocol === 'http:' && this.env.APP_ENV !== 'local') {
         throw new EvolutionFailure('insecure_transport');
       }
-      const instance = this.env.EVOLUTION_INSTANCE.trim();
+      const instance = instanceName.trim();
       if (
         !['http:', 'https:'].includes(url.protocol) ||
         url.username ||
         url.password ||
         url.search ||
         url.hash ||
-        /[\r\n]/.test(this.env.EVOLUTION_API_KEY) ||
+        /[\r\n]/.test(apiKey) ||
         /\p{Cc}/u.test(instance) ||
         ['.', '..'].includes(instance)
       )
         throw new Error('Invalid configuration');
-      return `${url.href.replace(/\/+$/, '')}/message/sendText/${encodeURIComponent(instance)}`;
+      const endpoint = `${url.href.replace(/\/+$/, '')}/message/sendText/${encodeURIComponent(instance)}`;
+      return { endpoint, apiKey };
     } catch (error) {
       if (error instanceof EvolutionFailure) throw error;
       throw new EvolutionFailure('configuration_missing');
+    }
+  }
+
+  private fallbackSender(primary: EvolutionSender): EvolutionSender | undefined {
+    const {
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_URL: url,
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_KEY: key,
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_INSTANCE: instance,
+    } = this.env;
+    if (!url || !key || !instance) return;
+    try {
+      const fallback = this.sender(url, key, instance);
+      if (fallback.endpoint !== primary.endpoint) return fallback;
+    } catch (error) {
+      if (!(error instanceof EvolutionFailure)) throw error;
     }
   }
 
@@ -127,7 +231,11 @@ export class EvolutionMessagingProvider implements MessagingProvider {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (!this.env.EVOLUTION_ENABLED) throw new EvolutionFailure('provider_disabled');
-      const endpoint = this.endpoint();
+      const primary = this.sender(
+        this.env.EVOLUTION_API_URL,
+        this.env.EVOLUTION_API_KEY,
+        this.env.EVOLUTION_INSTANCE,
+      );
       const number = normalizeWhatsAppRecipient(
         input.recipient,
         this.env.WHATSAPP_DEFAULT_COUNTRY_CODE,
@@ -139,6 +247,7 @@ export class EvolutionMessagingProvider implements MessagingProvider {
         Number.isFinite(configuredTimeout) && configuredTimeout > 0
           ? Math.min(configuredTimeout, 30000)
           : 10000;
+      const deadline = performance.now() + timeoutMs;
       const timeout = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           controller.abort();
@@ -146,31 +255,41 @@ export class EvolutionMessagingProvider implements MessagingProvider {
         }, timeoutMs);
       });
       const send = async () => {
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          redirect: 'error',
-          headers: {
-            accept: 'application/json',
-            'content-type': 'application/json',
-            apikey: this.env.EVOLUTION_API_KEY!,
-          },
-          body: JSON.stringify({ number, text }),
-          signal: controller.signal,
-        });
+        const request = ({ endpoint, apiKey }: EvolutionSender) =>
+          fetch(endpoint, {
+            method: 'POST',
+            redirect: 'error',
+            headers: {
+              accept: 'application/json',
+              'content-type': 'application/json',
+              apikey: apiKey,
+            },
+            body: JSON.stringify({ number, text }),
+            signal: controller.signal,
+          });
+        const phoneVerification =
+          input.templateKey === 'whatsapp.otp' && input.payload.purpose === 'phone verification';
+        const fallback = phoneVerification ? this.fallbackSender(primary) : undefined;
+        const response = await (phoneVerification
+          ? fetchPhoneVerification(
+              () => request(primary),
+              fallback && (() => request(fallback)),
+              controller.signal,
+              deadline,
+            )
+          : request(primary));
         if (!response.ok) {
-          await response.body?.cancel().catch(() => undefined);
+          if (phoneVerification && (response.status === 400 || response.status === 422)) {
+            if (await rejectedRecipient(response, number))
+              throw new EvolutionFailure('recipient_invalid', response.status);
+          } else {
+            await response.body?.cancel().catch(() => undefined);
+          }
           throw httpFailure(response.status);
         }
         const payload: unknown = await response.json().catch(() => null);
-        const record =
-          payload && typeof payload === 'object' && !Array.isArray(payload)
-            ? (payload as Record<string, unknown>)
-            : {};
-        const key =
-          record.key && typeof record.key === 'object'
-            ? (record.key as Record<string, unknown>)
-            : {};
-        const id = key.id;
+        const record = asRecord(payload);
+        const id = asRecord(record.key).id;
         if (
           typeof id !== 'string' ||
           !id.trim() ||

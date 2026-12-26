@@ -1,6 +1,7 @@
 'use client';
 
 import { APPOINTMENT_ACTIVITY_RETENTION_DAYS } from '@/lib/appointment-filters';
+import { formatAppointmentDate } from '@/lib/clinic-time';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -25,11 +26,6 @@ function formatTime(time: string) {
   const hour = Number.parseInt(hours ?? '0', 10);
   const suffix = hour >= 12 ? 'PM' : 'AM';
   return `${hour % 12 || 12}:${minutes ?? '00'} ${suffix}`;
-}
-
-function formatDate(date: string) {
-  const [year, month, day] = date.split('-');
-  return year && month && day ? `${day}/${month}/${year}` : date;
 }
 
 export function MissedAppointments({
@@ -115,7 +111,7 @@ export function MissedAppointments({
                 <p className="mt-0.5 text-xs text-slate-600">
                   {formatDoctorName(appointment.doctorName)} ·{' '}
                   {formatTime(appointment.appointmentTime)} ·{' '}
-                  {formatDate(appointment.appointmentDate)}
+                  {formatAppointmentDate(appointment.appointmentDate)}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {appointment.serviceName}

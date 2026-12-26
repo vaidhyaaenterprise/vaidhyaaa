@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -12,24 +13,7 @@ function success(data: unknown) {
 }
 
 async function mockDoctorPortalApi(page: Page) {
-  await page.addInitScript(
-    ({ clinicId, doctorId, userId }) => {
-      window.localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'doctor-analytics-test-token',
-          profile: {
-            userId,
-            clinicId,
-            doctorId,
-            role: 'doctor',
-          },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, doctorId: DOCTOR_ID, userId: DOCTOR_USER_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const apiPath = new URL(route.request().url()).pathname.replace('/api/backend', '');
@@ -37,6 +21,7 @@ async function mockDoctorPortalApi(page: Page) {
 
     if (apiPath === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: DOCTOR_USER_ID,
           name: 'Dr. Responsive Test',

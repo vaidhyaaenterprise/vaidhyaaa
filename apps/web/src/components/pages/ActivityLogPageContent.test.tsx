@@ -74,6 +74,10 @@ describe('clinic admin Activity Log', () => {
   it('shows clinic admins and doctors together with actor names and retained doctor options', async () => {
     render(<ActivityLogPageContent />);
     expect(await screen.findByText('Updated clinic information.')).toBeInTheDocument();
+    expect(screen.getByText('22 Nov 2026, 2:30 pm')).toHaveAttribute(
+      'datetime',
+      '2026-11-22T09:00:00.000Z',
+    );
     expect(screen.getByText('Updated Wednesday working hours.')).toBeInTheDocument();
     expect(screen.getByText('Clinic Manager')).toBeInTheDocument();
     expect(
@@ -159,6 +163,57 @@ describe('clinic admin Activity Log', () => {
         expect.any(AbortSignal),
       ),
     );
+  });
+
+  it('preserves invalid dates and pauses requests until the whole range is valid', async () => {
+    const latest = page({ todayDate: '2026-12-25', nextCursor: 'next-page' });
+    let resolveFromOnly!: (value: ClinicActivityPage) => void;
+    const fetchActivity = vi.mocked(fetchClinicActivity);
+    fetchActivity
+      .mockResolvedValue(latest)
+      .mockResolvedValueOnce(latest)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFromOnly = resolve;
+        }),
+      );
+    render(<ActivityLogPageContent />);
+    await screen.findByText('Updated clinic information.');
+
+    const from = screen.getByLabelText('From');
+    const to = screen.getByLabelText('To');
+    fireEvent.change(from, { target: { value: '2026-12-25' } });
+    expect(fetchActivity).toHaveBeenCalledTimes(2);
+    const fromOnlySignal = fetchActivity.mock.calls[1]![2]!;
+
+    fireEvent.change(to, { target: { value: '2026-12-24' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('From date must be on or before To date.');
+    expect(from).toHaveValue('2026-12-25');
+    expect(to).toHaveValue('2026-12-24');
+    expect(fromOnlySignal.aborted).toBe(true);
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'asc' } });
+    fireEvent.change(screen.getByLabelText('Activity by'), { target: { value: 'clinic_admin' } });
+    expect(fetchActivity).toHaveBeenCalledTimes(2);
+    await act(async () => resolveFromOnly({ ...latest, entries: [] }));
+    expect(screen.getByText('Updated clinic information.')).toBeInTheDocument();
+
+    fireEvent.change(from, { target: { value: '2026-12-26' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('cannot be in the future');
+    expect(from).toHaveValue('2026-12-26');
+    expect(to).toHaveValue('2026-12-24');
+    expect(fetchActivity).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(from, { target: { value: '2026-12-24' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        { from: '2026-12-24', to: '2026-12-24', order: 'asc', actor_role: 'clinic_admin' },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(fetchActivity).toHaveBeenCalledTimes(3);
   });
 
   it('blocks doctor credentials from reading the combined clinic log', () => {

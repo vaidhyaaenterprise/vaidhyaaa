@@ -104,7 +104,7 @@ export type CallInboxApiRow = {
   patient_name: string | null;
   patient_id: string | null;
   occurred_at: string;
-  /** IST wall-clock value for display, without a timezone suffix. */
+  /** Clinic wall-clock value for display, without a timezone suffix. */
   occurred_at_local?: string;
   started_at: string | null;
   ended_at: string | null;
@@ -140,6 +140,7 @@ export type PatientHistoryItemApiRow = {
   kind: 'visit' | 'appointment';
   id: string;
   at: string;
+  at_local?: string;
   doctor_id: string;
   doctor_name: string;
   clinic_service_id: string;

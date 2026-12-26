@@ -394,6 +394,9 @@ describe('availability during background updates', () => {
   it('reports missing earlier rules rather than using a future rule as a default', async () => {
     const service = Object.create(SlotService.prototype) as SlotService;
     dependency(service, 'repos', {
+      clinicalSetup: {
+        findDoctorServiceMappingByDoctorAndService: vi.fn().mockResolvedValue([{ id: 'mapping-1' }]),
+      },
       slots: {
         listAvailableOpenSlots: vi.fn().mockResolvedValue([]),
         findEffectiveBookingRuleForDate: vi.fn().mockResolvedValue([]),
@@ -414,6 +417,9 @@ describe('availability during background updates', () => {
     async (state) => {
       const service = Object.create(SlotService.prototype) as SlotService;
       dependency(service, 'repos', {
+        clinicalSetup: {
+          findDoctorServiceMappingByDoctorAndService: vi.fn().mockResolvedValue([{ id: 'mapping-1' }]),
+        },
         slots: { listAvailableOpenSlots: vi.fn().mockResolvedValue([]) },
       });
       dependency(service, 'reconciliation', { status: vi.fn().mockResolvedValue({ state }) });

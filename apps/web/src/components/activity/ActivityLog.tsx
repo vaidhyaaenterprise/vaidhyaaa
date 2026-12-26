@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { formatDoctorName } from '@/lib/doctor-name';
 import { formatActivitySummary } from '@/lib/activity-display';
+import { formatClinicDateTime } from '@/lib/clinic-time';
 import { fetchDoctorActivity, type DoctorActivityPage } from '@/lib/api/doctor-activity';
 import {
   fetchClinicActivity,
@@ -24,7 +25,7 @@ type ActivityPage = Omit<DoctorActivityPage, 'entries'> & {
 type LoadState =
   | { status: 'loading' }
   | { status: 'error' }
-  | { status: 'ready'; identity: string; page: ActivityPage };
+  | { status: 'ready'; identity: string; filters: Filters; page: ActivityPage };
 
 const DEFAULT_FILTERS: Filters = { from: '', to: '', order: 'desc', actor: 'all' };
 const INPUT_CLASS =
@@ -49,14 +50,37 @@ function queryFor(filters: Filters, adminMode: boolean, cursor?: string): Clinic
   };
 }
 
-function activityDate(value: string, timezone: string, includeTime = false) {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: timezone,
+function validateDates({ from, to }: Filters, { earliestDate, todayDate }: ActivityPage) {
+  const futureFrom = from > todayDate;
+  const futureTo = to > todayDate;
+  if (futureFrom || futureTo) {
+    return {
+      from: futureFrom,
+      to: futureTo,
+      message: 'Activity log dates cannot be in the future. Choose today or an earlier date.',
+    };
+  }
+  const expiredFrom = Boolean(from && from < earliestDate);
+  const expiredTo = Boolean(to && to < earliestDate);
+  if (expiredFrom || expiredTo) {
+    return {
+      from: expiredFrom,
+      to: expiredTo,
+      message: 'Choose dates within the last three months, up to today.',
+    };
+  }
+  if (from && to && from > to) {
+    return { from: true, to: true, message: 'From date must be on or before To date.' };
+  }
+  return null;
+}
+
+function activityDate(value: string, timezone: string) {
+  return formatClinicDateTime(value, timezone, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    ...(includeTime ? { hour: 'numeric', minute: '2-digit' } : {}),
-  }).format(new Date(value));
+  });
 }
 
 export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
@@ -71,14 +95,24 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
   const identity = JSON.stringify([mode, me?.user.id, clinicId, doctorId]);
   const currentIdentity = useRef(identity);
   currentIdentity.current = identity;
-  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const [filterError, setFilterError] = useState('');
+  const [filterState, setFilterState] = useState({ identity, draft: DEFAULT_FILTERS });
   const [reloadKey, setReloadKey] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [moreState, setMoreState] = useState<'idle' | 'loading' | 'error'>('idle');
   const generation = useRef(0);
   const moreController = useRef<AbortController | null>(null);
+  const filterErrorId = useId();
+  const draftFilters = filterState.identity === identity ? filterState.draft : DEFAULT_FILTERS;
+  const readyState =
+    loadState.status === 'ready' && loadState.identity === identity ? loadState : null;
+  const page = readyState?.page;
+  const dateError = page ? validateDates(draftFilters, page) : null;
+  const filterError = dateError?.message;
+  const appliedFilters = readyState?.filters ?? DEFAULT_FILTERS;
+  const hasDateFilter = Boolean(appliedFilters.from || appliedFilters.to);
+  const hasFilters = hasDateFilter || (adminMode && appliedFilters.actor !== 'all');
+  const canLoadMore = !filterError && !refreshing && appliedFilters === draftFilters;
 
   useEffect(() => {
     return () => {
@@ -87,8 +121,9 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
   }, []);
 
   useEffect(() => {
-    setFilters(DEFAULT_FILTERS);
-    setFilterError('');
+    setFilterState((current) =>
+      current.identity === identity ? current : { identity, draft: DEFAULT_FILTERS },
+    );
   }, [identity]);
 
   useEffect(() => {
@@ -101,6 +136,10 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
       setLoadState({ status: 'error' });
       return;
     }
+    if (filterError) {
+      setRefreshing(false);
+      return;
+    }
     const controller = new AbortController();
     setLoadState((previous) =>
       previous.status === 'ready' && previous.identity === identity
@@ -109,10 +148,10 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
     );
     setRefreshing(true);
     const fetchActivity = adminMode ? fetchClinicActivity : fetchDoctorActivity;
-    void fetchActivity(clinicId, queryFor(filters, adminMode), controller.signal)
+    void fetchActivity(clinicId, queryFor(draftFilters, adminMode), controller.signal)
       .then((page) => {
         if (!controller.signal.aborted && generation.current === requestGeneration) {
-          setLoadState({ status: 'ready', identity, page });
+          setLoadState({ status: 'ready', identity, filters: draftFilters, page });
           setRefreshing(false);
         }
       })
@@ -123,41 +162,17 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
         }
       });
     return () => controller.abort();
-  }, [clinicId, authorized, adminMode, identity, filters, reloadKey]);
+  }, [clinicId, authorized, adminMode, identity, draftFilters, filterError, reloadKey]);
 
-  const page =
-    loadState.status === 'ready' && loadState.identity === identity ? loadState.page : null;
-  const hasDateFilter = Boolean(filters.from || filters.to);
-  const hasFilters = hasDateFilter || (adminMode && filters.actor !== 'all');
-
-  function applyFilters(nextFilters: Filters) {
-    if (!page) return;
-    if (
-      (nextFilters.from && nextFilters.from < page.earliestDate) ||
-      (nextFilters.to && nextFilters.to < page.earliestDate) ||
-      nextFilters.from > page.todayDate ||
-      nextFilters.to > page.todayDate
-    ) {
-      setFilterError('Choose dates within the last three months, up to today.');
-      return;
-    }
-    if (nextFilters.from && nextFilters.to && nextFilters.from > nextFilters.to) {
-      setFilterError('From date must be on or before To date.');
-      return;
-    }
-    setFilterError('');
-    setFilters((current) =>
-      current.from === nextFilters.from &&
-      current.to === nextFilters.to &&
-      current.order === nextFilters.order &&
-      current.actor === nextFilters.actor
-        ? current
-        : nextFilters,
-    );
+  function editFilters(changes: Partial<Filters>) {
+    setFilterState((current) => ({
+      identity,
+      draft: { ...(current.identity === identity ? current.draft : DEFAULT_FILTERS), ...changes },
+    }));
   }
 
   async function loadMore() {
-    if (!clinicId || !page?.nextCursor || moreState === 'loading') return;
+    if (!canLoadMore || !clinicId || !page?.nextCursor || moreState === 'loading') return;
     const controller = new AbortController();
     moreController.current?.abort();
     moreController.current = controller;
@@ -167,7 +182,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
       const fetchActivity = adminMode ? fetchClinicActivity : fetchDoctorActivity;
       const next = await fetchActivity(
         clinicId,
-        queryFor(filters, adminMode, page.nextCursor),
+        queryFor(appliedFilters, adminMode, page.nextCursor),
         controller.signal,
       );
       if (
@@ -208,8 +223,8 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
           <h1 className="text-[26px] font-black tracking-tight text-slate-900">Activity Log</h1>
           <p className="mt-1 text-sm text-slate-500">
             {adminMode
-              ? 'Clinic admin and doctor sign-ins, sign-outs, and saved changes from the last three months.'
-              : 'Your sign-ins, sign-outs, and saved changes from the last three months.'}{' '}
+              ? 'Clinic admin and doctor sign-outs and saved changes from the last three months.'
+              : 'Your sign-outs and saved changes from the last three months.'}{' '}
             Recorded entries are read-only.
           </p>
         </div>
@@ -234,9 +249,9 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                   Activity by
                   <select
-                    value={filters.actor}
+                    value={draftFilters.actor}
                     disabled={!page}
-                    onChange={(event) => applyFilters({ ...filters, actor: event.target.value })}
+                    onChange={(event) => editFilters({ actor: event.target.value })}
                     className={`${INPUT_CLASS} normal-case`}
                   >
                     <option value="all">All activity</option>
@@ -253,11 +268,13 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 From
                 <input
                   type="date"
-                  value={filters.from}
+                  value={draftFilters.from}
                   min={page?.earliestDate}
-                  max={filters.to || page?.todayDate}
+                  max={page?.todayDate}
                   disabled={!page}
-                  onChange={(event) => applyFilters({ ...filters, from: event.target.value })}
+                  aria-invalid={dateError?.from || undefined}
+                  aria-describedby={dateError?.from ? filterErrorId : undefined}
+                  onChange={(event) => editFilters({ from: event.target.value })}
                   className={INPUT_CLASS}
                 />
               </label>
@@ -265,24 +282,23 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 To
                 <input
                   type="date"
-                  value={filters.to}
-                  min={filters.from || page?.earliestDate}
+                  value={draftFilters.to}
+                  min={page?.earliestDate}
                   max={page?.todayDate}
                   disabled={!page}
-                  onChange={(event) => applyFilters({ ...filters, to: event.target.value })}
+                  aria-invalid={dateError?.to || undefined}
+                  aria-describedby={dateError?.to ? filterErrorId : undefined}
+                  onChange={(event) => editFilters({ to: event.target.value })}
                   className={INPUT_CLASS}
                 />
               </label>
               <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Sort by
                 <select
-                  value={filters.order}
+                  value={draftFilters.order}
                   disabled={!page}
                   onChange={(event) =>
-                    applyFilters({
-                      ...filters,
-                      order: event.target.value as Filters['order'],
-                    })
+                    editFilters({ order: event.target.value as Filters['order'] })
                   }
                   className={INPUT_CLASS}
                 >
@@ -295,8 +311,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                   type="button"
                   className={SECONDARY_BUTTON}
                   onClick={() => {
-                    setFilters(DEFAULT_FILTERS);
-                    setFilterError('');
+                    setFilterState({ identity, draft: DEFAULT_FILTERS });
                     if (loadState.status === 'error') setReloadKey((value) => value + 1);
                   }}
                 >
@@ -305,16 +320,17 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
               </div>
             </div>
             {filterError ? (
-              <p role="alert" className="mt-3 text-sm text-red-700">
-                {filterError}
+              <p id={filterErrorId} role="alert" className="mt-3 text-sm text-red-700">
+                {filterError} Showing the last valid results.
               </p>
             ) : null}
             <p className="mt-3 text-xs text-slate-500">
               Filters update the activity list automatically. Select the same From and To date to
-              see one day. Logs older than three months are automatically deleted.
+              see one day. Choose dates within the last three months, up to today. Older logs are
+              automatically deleted.
               {page ? ` Dates and times use ${page.timezone}.` : ''}
             </p>
-            {page && refreshing ? (
+            {page && !filterError && refreshing ? (
               <p role="status" className="mt-2 text-xs font-semibold text-brand-700">
                 Updating activity…
               </p>
@@ -347,7 +363,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 <h2 className="text-base font-extrabold text-slate-900">
                   {hasFilters
                     ? 'Filtered activity'
-                    : filters.order === 'desc'
+                    : appliedFilters.order === 'desc'
                       ? 'Latest activity'
                       : 'Activity'}
                 </h2>
@@ -369,8 +385,8 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                     hasFilters
                       ? 'Choose another date range or activity filter within the last three months.'
                       : adminMode
-                        ? 'Sign-ins, sign-outs, and saved changes by clinic admins and doctors will appear here.'
-                        : 'Your sign-ins, sign-outs, and saved changes will appear here.'
+                        ? 'Sign-outs and saved changes by clinic admins and doctors will appear here.'
+                        : 'Your sign-outs and saved changes will appear here.'
                   }
                 />
               ) : (
@@ -409,7 +425,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                             </p>
                           </div>
                           <time dateTime={entry.occurredAt} className="text-xs text-slate-500">
-                            {activityDate(entry.occurredAt, page.timezone, true)}
+                            {formatClinicDateTime(entry.occurredAt, page.timezone)}
                           </time>
                         </article>
                       </li>
@@ -426,7 +442,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                 <div className="flex justify-center pt-2">
                   <button
                     type="button"
-                    disabled={moreState === 'loading'}
+                    disabled={!canLoadMore || moreState === 'loading'}
                     className={SECONDARY_BUTTON}
                     onClick={() => void loadMore()}
                   >

@@ -25,6 +25,7 @@ import {
   ADAPTER_TOKENS,
   AppError,
   BOOKING_HORIZON_DAYS,
+  CLINIC_LOCAL_TIMESTAMP_PATTERN,
   extractActivePreferredDate,
   uuidSchema,
   type ServiceRouterAdapter,
@@ -46,12 +47,14 @@ import {
 } from '../structured-info/structured-info-field-extractor';
 import { SlotHoldService } from '../slots/slot-hold.service';
 import { SlotService } from '../slots/slot.service';
+import { slotDateSchema } from '../slots/slot-input';
 import {
   nearestAvailableRows,
   slotStartTime24h,
   summarizeAvailability,
 } from '../slots/availability-summary';
 import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
+import { RequestPreflight } from '../../common/decorators/request-preflight.decorator';
 import { SkipApiEnvelope } from '../../common/decorators/skip-api-envelope.decorator';
 import { patientLookupPhoneVariants, verifiedCallerPhoneVariants } from '../../common/verified-caller';
 import { publicService, resolveSarvamRouting, type RoutingService } from './sarvam-routing';
@@ -63,9 +66,16 @@ import {
 } from './sarvam-availability';
 import { normalizePatientLookupName } from './sarvam-patient-lookup';
 import {
+  resolveSarvamSlotDate,
+  validateSarvamBookingDate,
+  validateSarvamSlotQuery,
+} from './sarvam-slot-input';
+import {
+  parseToolInput as parseBody,
+  readParam,
+  readString,
   SARVAM_INTERACTION_ID_HEADER,
   SARVAM_INTERACTION_ID_PATTERN,
-  type SarvamToolHeaderParameter,
 } from './sarvam-tool-headers';
 
 const CLINIC_INFO_TOPICS = [
@@ -81,49 +91,9 @@ const CLINIC_INFO_TOPICS = [
 
 type ClinicInfoTopic = (typeof CLINIC_INFO_TOPICS)[number];
 
-function parseBody(body: unknown): Record<string, unknown> {
-  if (typeof body === 'string') {
-    try {
-      return JSON.parse(body);
-    } catch {
-      return {};
-    }
-  }
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    const obj = body as Record<string, unknown>;
-    if ('(raw)' in obj) {
-      const raw = obj['(raw)'];
-      return typeof raw === 'string'
-        ? parseBody(raw)
-        : typeof raw === 'object' && raw !== null
-          ? (raw as Record<string, unknown>)
-          : {};
-    }
-    return obj;
-  }
-  return {};
-}
-
-function readString(value: unknown): string | null {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-}
-
 function readSarvamInteractionId(value: unknown): string | null {
   const id = readString(value);
   return id && SARVAM_INTERACTION_ID_PATTERN.test(id) ? id : null;
-}
-
-function readParam(
-  b: Record<string, unknown>,
-  req: FastifyRequest,
-  name: SarvamToolHeaderParameter,
-): string | null {
-  return (
-    readString(b[name]) ??
-    readString(req.headers[name]) ??
-    readString(req.headers[name.replace(/_/g, '-')]) ??
-    null
-  );
 }
 
 function readFollowupFlag(b: Record<string, unknown>, req: FastifyRequest): boolean | null {
@@ -158,9 +128,19 @@ function normalizeTimeTo24h(value: string | null): string | null {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
-function parseOptionalTimestamp(value: unknown): Date | undefined {
-  if (typeof value === 'string' && value.trim()) {
-    const parsed = new Date(value);
+function parseOptionalTimestamp(value: unknown): Date | string | undefined {
+  if (typeof value === 'string') {
+    const timestamp = value.trim();
+    if (CLINIC_LOCAL_TIMESTAMP_PATTERN.test(timestamp)) {
+      // Validate the calendar components without interpreting the value in the server timezone.
+      const calendar = new Date(`${timestamp.replace(' ', 'T')}Z`);
+      return !Number.isNaN(calendar.getTime()) &&
+        !timestamp.startsWith('0000-') &&
+        calendar.toISOString().slice(0, 10) === timestamp.slice(0, 10)
+        ? timestamp
+        : undefined;
+    }
+    const parsed = new Date(timestamp);
     if (!Number.isNaN(parsed.getTime())) return parsed;
   }
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
@@ -613,6 +593,7 @@ export class SarvamToolsController {
   }
 
   @Get('check-slots')
+  @RequestPreflight(validateSarvamSlotQuery)
   async checkSlots(@Query() query: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(query);
     const clinicId = await this.readClinicId(b, req);
@@ -653,17 +634,7 @@ export class SarvamToolsController {
     if (mode === 'overview' && (timePreference || afterTime || beforeTime || exactTime)) {
       return { success: false, error: 'overview_requires_no_time_filters' };
     }
-    const resolveDate = (value: string | null) => {
-      if (!value) return null;
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
-        ? value
-        : extractActivePreferredDate(value, referenceDate);
-      if (!date) return null;
-      const parsed = new Date(`${date}T00:00:00Z`);
-      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date
-        ? date
-        : null;
-    };
+    const resolveDate = (value: string | null) => resolveSarvamSlotDate(value, referenceDate);
     const preferredDate = resolveDate(dateInput);
     if (mode === 'search' && !dateInput) return { success: false, error: 'date_required' };
     if (dateInput && !preferredDate) return { success: false, error: 'invalid_date' };
@@ -796,6 +767,7 @@ export class SarvamToolsController {
   }
 
   @Post('create-appointment')
+  @RequestPreflight(validateSarvamBookingDate)
   async createAppointment(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
     const clinicId = await this.readClinicId(b, req);
@@ -820,6 +792,7 @@ export class SarvamToolsController {
     if (!slotId && !timeInput) missing.push('slot_id_or_time');
     if (missing.length > 0)
       return { error: 'missing_fields', missing, missingFieldsText: missing.join(', ') };
+    if (!slotDateSchema.safeParse(date).success) return { error: 'invalid_date' };
 
     const target = await this.resolveDoctorAndService(
       clinicId,
@@ -918,6 +891,7 @@ export class SarvamToolsController {
   }
 
   @Post('create-appointment-fast')
+  @RequestPreflight(validateSarvamBookingDate)
   async createAppointmentFast(@Body() body: unknown, @Req() req: FastifyRequest) {
     const b = parseBody(body);
     const clinicId = await this.readClinicId(b, req);
@@ -945,6 +919,7 @@ export class SarvamToolsController {
     if (!slotId && !timeInput) missing.push('slot_id_or_time');
     if (missing.length > 0)
       return { error: 'missing_fields', missing, missingFieldsText: missing.join(', ') };
+    if (!slotDateSchema.safeParse(date).success) return { error: 'invalid_date' };
 
     const target = await this.resolveDoctorAndService(
       clinicId,

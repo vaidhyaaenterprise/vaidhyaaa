@@ -136,12 +136,25 @@ describe('DoctorActivityLog', () => {
     await screen.findByText('Marked an appointment as visited.');
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-08-20' } });
     expect(screen.getByRole('alert')).toHaveTextContent('within the last three months');
+    expect(screen.getByLabelText('From')).toHaveValue('2026-08-20');
     expect(fetchDoctorActivity).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-21' } });
     await waitFor(() => expect(fetchDoctorActivity).toHaveBeenCalledTimes(2));
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-20' } });
     expect(screen.getByRole('alert')).toHaveTextContent('From date must be on or before To date.');
+    expect(screen.getByLabelText('To')).toHaveValue('2026-11-20');
     expect(fetchDoctorActivity).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByLabelText('From')).toHaveValue('');
+    expect(screen.getByLabelText('To')).toHaveValue('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchDoctorActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        { order: 'desc' },
+        expect.any(AbortSignal),
+      ),
+    );
   });
 
   it('aborts a stale filter request and keeps the newest selection visible', async () => {

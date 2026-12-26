@@ -78,7 +78,7 @@ function normalizeClinicLocalTimestamp(value: string): string {
 function formatImplementFromLabel(value: string): string {
   const normalized = normalizeClinicLocalTimestamp(value);
   const [datePart, timePart = '00:00:00'] = normalized.split(' ');
-  const timestamp = `${datePart}T${timePart.slice(0, 8)}`;
+  const timestamp = `${datePart}T${timePart.slice(0, 8)}Z`;
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) {
     return normalized.slice(0, 16);
@@ -87,6 +87,7 @@ function formatImplementFromLabel(value: string): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'UTC',
   })} ${timePart.slice(0, 5)}`;
 }
 

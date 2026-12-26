@@ -20,8 +20,9 @@ import {
   fetchServices,
   type DoctorApiRow,
 } from '@/lib/api/clinic-clinical';
-import { clearDevAuthProfile, getAuthSessionVersion } from '@/lib/dev-auth/storage';
+import { getAuthSessionVersion, publishPortalSessionChange } from '@/lib/portal-session';
 import { revokePortalSession } from '@/lib/api/auth';
+import { getSignInPath } from '@/lib/auth-navigation';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import {
@@ -61,6 +62,7 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
   const clinicId = clinicRole?.clinic_id ?? null;
   const doctorId = clinicRole?.active && clinicRole.role === 'doctor' ? clinicRole.doctor_id : null;
   const loggingOut = useRef(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [doctorProfile, setDoctorProfile] = useState<{
     clinicId: string;
     doctorId: string;
@@ -146,13 +148,18 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
   async function handleLogout() {
     if (loggingOut.current) return;
     loggingOut.current = true;
+    setLogoutError(null);
     const sessionVersion = getAuthSessionVersion();
     try {
-      await revokePortalSession(AbortSignal.timeout(1500)).catch(() => undefined);
+      await revokePortalSession(AbortSignal.timeout(20_000));
       if (getAuthSessionVersion() !== sessionVersion) return;
-      clearDevAuthProfile();
+      publishPortalSessionChange(null);
       await refresh();
-      router.push('/login');
+      router.push(getSignInPath(pathname));
+    } catch {
+      if (getAuthSessionVersion() === sessionVersion) {
+        setLogoutError('Could not sign out. Please try again.');
+      }
     } finally {
       loggingOut.current = false;
     }
@@ -240,6 +247,11 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
             >
               <span>⇥</span> Logout
             </button>
+            {logoutError ? (
+              <p role="alert" className="mt-2 text-sm text-red-400">
+                {logoutError}
+              </p>
+            ) : null}
           </div>
         </aside>
 
@@ -276,6 +288,11 @@ export function DoctorLayout({ children }: { children: ReactNode }) {
                 Logout
               </button>
             </nav>
+            {logoutError ? (
+              <p role="alert" className="mt-2 text-sm text-red-700">
+                {logoutError}
+              </p>
+            ) : null}
           </div>
           {children}
         </main>

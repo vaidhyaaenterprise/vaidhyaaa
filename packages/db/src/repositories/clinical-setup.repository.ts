@@ -140,8 +140,10 @@ export class ClinicalSetupRepository {
         diagnosis: patientVisits.diagnosis,
         advice: patientVisits.advice,
         visitedAt: patientVisits.visitedAt,
+        visitedAtLocal: sql<string>`(${patientVisits.visitedAt} AT TIME ZONE ${clinics.timezone})`,
       })
       .from(patientVisits)
+      .innerJoin(clinics, eq(clinics.id, patientVisits.clinicId))
       .leftJoin(
         appointmentRequests,
         and(
@@ -184,11 +186,16 @@ export class ClinicalSetupRepository {
         clinicServiceId: appointmentRequests.clinicServiceId,
         clinicServiceName: clinicServices.serviceName,
         appointmentStart: appointmentRequests.appointmentStart,
+        appointmentStartInstant:
+          sql`(${appointmentRequests.appointmentStart} AT TIME ZONE ${clinics.timezone})`.mapWith(
+            patientVisits.visitedAt,
+          ),
         appointmentEnd: appointmentRequests.appointmentEnd,
         reasonForVisit: appointmentRequests.reasonForVisit,
         status: appointmentRequests.status,
       })
       .from(appointmentRequests)
+      .innerJoin(clinics, eq(clinics.id, appointmentRequests.clinicId))
       .innerJoin(
         doctors,
         and(
