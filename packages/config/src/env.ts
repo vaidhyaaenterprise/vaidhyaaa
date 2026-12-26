@@ -191,6 +191,8 @@ export const apiEnvSchema = z
     sarvam_app_id: z.string().optional(),
     sarvam_app_version: z.string().optional(),
     sarvam_connection_id: z.string().optional(),
+    SARVAM_WEBHOOK_SIGNING_SECRET: z.string().min(1).max(512).optional(),
+    SARVAM_WEBHOOK_ID: z.string().min(1).max(256).optional(),
     SARVAM_AUTH_MODE: z.enum(['subscription', 'bearer', 'api_key', 'auto']).default('auto'),
     STT_PROVIDER: providerSchema.default('mock'),
     TTS_PROVIDER: providerSchema.default('mock'),
@@ -334,6 +336,14 @@ export const apiEnvSchema = z
         code: z.ZodIssueCode.custom,
         path: ['INTEGRATION_API_TOKEN'],
         message: 'INTEGRATION_API_TOKEN is required when a previous token is configured.',
+      });
+    }
+
+    if (env.SARVAM_WEBHOOK_ID && !env.SARVAM_WEBHOOK_SIGNING_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['SARVAM_WEBHOOK_SIGNING_SECRET'],
+        message: 'SARVAM_WEBHOOK_SIGNING_SECRET is required when SARVAM_WEBHOOK_ID is set.',
       });
     }
 

@@ -1,4 +1,5 @@
-import { boolean, date, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { isNotNull } from 'drizzle-orm';
+import { boolean, date, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export const appointmentSlots = pgTable(
   'appointment_slots',
@@ -106,6 +107,7 @@ export const calls = pgTable(
     patientId: uuid('patient_id'),
     provider: text('provider'),
     providerCallId: text('provider_call_id'),
+    sarvamInteractionId: text('sarvam_interaction_id'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     durationSeconds: integer('duration_seconds'),
@@ -123,5 +125,8 @@ export const calls = pgTable(
   },
   (table) => ({
     clinicCallIdUnique: unique().on(table.clinicId, table.id),
+    sarvamInteractionUnique: uniqueIndex('idx_calls_clinic_sarvam_interaction')
+      .on(table.clinicId, table.sarvamInteractionId)
+      .where(isNotNull(table.sarvamInteractionId)),
   }),
 );

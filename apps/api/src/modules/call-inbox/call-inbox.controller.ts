@@ -1,6 +1,6 @@
-import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
+import { Controller, Get, Header, Inject, Param, Query } from '@nestjs/common';
 
-import { AppError, CALL_INBOX_OUTCOMES, type CallInboxOutcome } from '@vaidya/shared';
+import { AppError, CALL_INBOX_OUTCOMES, uuidSchema, type CallInboxOutcome } from '@vaidya/shared';
 
 import { ClinicAdmin } from '../../common/decorators/platform-admin.decorator';
 import { ClinicScoped } from '../../common/decorators/clinic-scoped.decorator';
@@ -35,6 +35,16 @@ function parseOutcomes(value: string | string[] | undefined): CallInboxOutcome[]
 @ClinicScoped()
 export class CallInboxController {
   constructor(@Inject(CallInboxService) private readonly callInbox: CallInboxService) {}
+
+  @Get(':callId/transcript')
+  @ClinicAdmin()
+  @Header('Cache-Control', 'private, no-store')
+  async transcript(@Param('clinicId') clinicId: string, @Param('callId') callId: string) {
+    if (!uuidSchema.safeParse(callId).success) {
+      throw new AppError('VALIDATION_ERROR', 'Call ID must be a valid UUID.');
+    }
+    return this.callInbox.transcript(clinicId, callId);
+  }
 
   @Get()
   @ClinicAdmin()

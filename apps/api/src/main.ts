@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({ logger: false }),
-    { logger: bootstrapLogger, abortOnError: false },
+    { logger: bootstrapLogger, abortOnError: false, rawBody: true },
   );
 
   const logger = app.get(AppLogger);

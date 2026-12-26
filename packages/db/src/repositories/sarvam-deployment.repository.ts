@@ -1,6 +1,6 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../client';
-import type { clinicAgentDeployments } from '../schema/tables/clinic-agent-deployments';
+import { clinicAgentDeployments, clinics, clinicSettings } from '../schema';
 
 export type SarvamDeploymentRow = typeof clinicAgentDeployments.$inferSelect;
 export type SarvamDeploymentOperation = 'create' | 'pause' | 'resume';
@@ -42,6 +42,28 @@ export class SarvamDeploymentRepository {
       SELECT ${selection} FROM clinic_agent_deployments WHERE clinic_id = ${clinicId}::uuid LIMIT 1
     `),
     );
+  }
+
+  async findClinicForDeployment(orgId: string, workspaceId: string, deploymentId: string) {
+    const [clinic] = await this.db
+      .select({
+        id: clinicAgentDeployments.clinicId,
+        transcriptRetentionDays: clinicSettings.transcriptRetentionDays,
+      })
+      .from(clinicAgentDeployments)
+      .innerJoin(clinics, eq(clinics.id, clinicAgentDeployments.clinicId))
+      .leftJoin(clinicSettings, eq(clinicSettings.clinicId, clinics.id))
+      .where(
+        and(
+          eq(clinicAgentDeployments.orgId, orgId),
+          eq(clinicAgentDeployments.workspaceId, workspaceId),
+          eq(clinicAgentDeployments.deploymentId, deploymentId),
+          eq(clinics.active, true),
+          isNull(clinics.deletedAt),
+        ),
+      )
+      .limit(1);
+    return clinic;
   }
 
   async claim(input: SarvamDeploymentClaim): Promise<SarvamDeploymentRow | null> {

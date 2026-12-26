@@ -62,7 +62,11 @@ import {
   type DoctorAvailability,
 } from './sarvam-availability';
 import { normalizePatientLookupName } from './sarvam-patient-lookup';
-import { SARVAM_INTERACTION_ID_HEADER, type SarvamToolHeaderParameter } from './sarvam-tool-headers';
+import {
+  SARVAM_INTERACTION_ID_HEADER,
+  SARVAM_INTERACTION_ID_PATTERN,
+  type SarvamToolHeaderParameter,
+} from './sarvam-tool-headers';
 
 const CLINIC_INFO_TOPICS = [
   'services',
@@ -106,7 +110,7 @@ function readString(value: unknown): string | null {
 
 function readSarvamInteractionId(value: unknown): string | null {
   const id = readString(value);
-  return id && /^[\w-][\w./:-]{0,199}$/.test(id) ? id : null;
+  return id && SARVAM_INTERACTION_ID_PATTERN.test(id) ? id : null;
 }
 
 function readParam(
@@ -1221,7 +1225,10 @@ export class SarvamToolsController {
     if (!clinicId) return { error: 'clinic_id_required' };
 
     const callId = readParam(b, req, 'call_id');
-    const sessionId = readParam(b, req, 'session_id');
+    const suppliedSessionId = readParam(b, req, 'session_id');
+    const suppliedInteractionId = readParam(b, req, 'interaction_id');
+    const explicitInteractionId = readSarvamInteractionId(suppliedInteractionId);
+    if (suppliedInteractionId && !explicitInteractionId) return { error: 'invalid_interaction_id' };
     const suppliedCallerPhone = readParam(b, req, 'caller_phone');
     const patientName = readParam(b, req, 'patient_name');
     const provider = readParam(b, req, 'provider');
@@ -1235,69 +1242,121 @@ export class SarvamToolsController {
     const endedAt = parseOptionalTimestamp(b.ended_at);
     const durationSeconds = parseOptionalInt(b.duration_seconds);
 
-    const [existing] = callId
-      ? await this.repos.voice.findCallById(clinicId, callId)
-      : provider && providerCallId
-        ? await this.repos.voice.findCallByProviderCallId(clinicId, provider, providerCallId)
-        : sessionId
-          ? await this.repos.voice.findCallBySessionId(clinicId, sessionId)
-          : [];
-
-    if (recordingStorageKey && (!existing || !isManagedCallRecordingKey(recordingStorageKey, clinicId, existing.id))) {
-      return { error: 'invalid_recording_storage_key' };
-    }
-
-    const callSessionId = existing?.sessionId ?? sessionId;
-    const [session] =
-      callSessionId && uuidSchema.safeParse(callSessionId).success
-        ? await this.repos.conversationSessions.findById(clinicId, callSessionId)
+    const [suppliedSession] =
+      suppliedSessionId && uuidSchema.safeParse(suppliedSessionId).success
+        ? await this.repos.conversationSessions.findById(clinicId, suppliedSessionId)
         : [];
-    const sessionCallerPhone =
-      session?.channel === 'voice_call' ? session.verifiedCallerPhone?.trim() : null;
-    const callerPhone =
-      sessionCallerPhone ||
-      existing?.callerPhone ||
-      (suppliedCallerPhone && patientLookupPhoneVariants(suppliedCallerPhone)
-        ? suppliedCallerPhone
-        : null);
-
-    if (existing) {
-      const [updated] = await this.repos.voice.updateCall(clinicId, existing.id, {
-        clinicId,
-        ...(sessionId ? { sessionId } : {}),
-        ...(callerPhone ? { callerPhone } : {}),
-        ...(patientName ? { patientName } : {}),
-        ...(provider ? { provider } : {}),
-        ...(providerCallId ? { providerCallId } : {}),
-        ...(outcome ? { outcome } : {}),
-        ...(summary ? { summary } : {}),
-        ...(recordingUrl ? { recordingUrl } : {}),
-        ...(recordingStorageKey ? { recordingStorageKey } : {}),
-        ...(startedAt ? { startedAt } : {}),
-        ...(endedAt ? { endedAt } : {}),
-        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
-      });
-      if (!updated) return { error: 'call_update_failed' };
-      return { success: true, error: '', action: 'updated', callId: updated.id };
+    const sessionInteractionId = suppliedSession?.sarvamInteractionId;
+    if (
+      explicitInteractionId &&
+      sessionInteractionId &&
+      explicitInteractionId !== sessionInteractionId
+    ) {
+      return { error: 'interaction_session_mismatch' };
     }
+    const interactionId = explicitInteractionId ?? sessionInteractionId ?? null;
 
-    const insert = {
-      clinicId,
-      sessionId,
-      callerPhone,
-      patientName,
-      provider,
-      providerCallId,
-      outcome,
-      summary,
-      recordingUrl,
-      startedAt,
-      endedAt,
-      durationSeconds,
+    const save = async (repos: Repositories) => {
+      const [boundSession] =
+        interactionId && sessionInteractionId !== interactionId
+          ? await repos.conversationSessions.findBySarvamInteractionId(clinicId, interactionId)
+          : [];
+      if (boundSession && suppliedSessionId && boundSession.id !== suppliedSessionId) {
+        return { error: 'interaction_session_mismatch' };
+      }
+      const sessionId = boundSession?.id ?? suppliedSessionId;
+      const [linked] = interactionId
+        ? await repos.voice.findSarvamCall(clinicId, interactionId, sessionId)
+        : [];
+      if (linked && callId && linked.id !== callId) return { error: 'interaction_call_mismatch' };
+
+      const [existing] = linked
+        ? [linked]
+        : callId
+          ? await repos.voice.findCallById(clinicId, callId)
+          : provider && providerCallId
+            ? await repos.voice.findCallByProviderCallId(clinicId, provider, providerCallId)
+            : sessionId
+              ? await repos.voice.findCallBySessionId(clinicId, sessionId)
+              : [];
+      if (
+        interactionId &&
+        existing?.sarvamInteractionId &&
+        existing.sarvamInteractionId !== interactionId
+      ) {
+        return { error: 'interaction_call_mismatch' };
+      }
+      if (interactionId && existing?.sessionId && sessionId && existing.sessionId !== sessionId) {
+        return { error: 'interaction_session_mismatch' };
+      }
+      if (
+        recordingStorageKey &&
+        (!existing || !isManagedCallRecordingKey(recordingStorageKey, clinicId, existing.id))
+      ) {
+        return { error: 'invalid_recording_storage_key' };
+      }
+
+      const callSessionId = existing?.sessionId ?? sessionId;
+      const relatedSession = boundSession ?? suppliedSession;
+      const [session] =
+        callSessionId === relatedSession?.id
+          ? [relatedSession]
+          : callSessionId && uuidSchema.safeParse(callSessionId).success
+            ? await repos.conversationSessions.findById(clinicId, callSessionId)
+            : [];
+      const sessionCallerPhone =
+        session?.channel === 'voice_call' ? session.verifiedCallerPhone?.trim() : null;
+      const callerPhone =
+        sessionCallerPhone ||
+        existing?.callerPhone ||
+        (suppliedCallerPhone && patientLookupPhoneVariants(suppliedCallerPhone)
+          ? suppliedCallerPhone
+          : null);
+
+      if (existing) {
+        const [updated] = await repos.voice.updateCall(clinicId, existing.id, {
+          clinicId,
+          ...(sessionId ? { sessionId } : {}),
+          ...(interactionId ? { sarvamInteractionId: interactionId } : {}),
+          ...(callerPhone ? { callerPhone } : {}),
+          ...(patientName ? { patientName } : {}),
+          ...(provider ? { provider } : {}),
+          ...(providerCallId ? { providerCallId } : {}),
+          ...(outcome ? { outcome } : {}),
+          ...(summary ? { summary } : {}),
+          ...(recordingUrl ? { recordingUrl } : {}),
+          ...(recordingStorageKey ? { recordingStorageKey } : {}),
+          ...(startedAt ? { startedAt } : {}),
+          ...(endedAt ? { endedAt } : {}),
+          ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+        });
+        if (!updated) return { error: 'call_update_failed' };
+        return { success: true, error: '', action: 'updated', callId: updated.id };
+      }
+
+      const [created] = await repos.voice.createCall({
+        clinicId,
+        sessionId,
+        ...(interactionId ? { sarvamInteractionId: interactionId } : {}),
+        callerPhone,
+        patientName,
+        provider,
+        providerCallId,
+        outcome,
+        summary,
+        recordingUrl,
+        startedAt,
+        endedAt,
+        durationSeconds,
+      });
+      if (!created) return { error: 'call_create_failed' };
+      return { success: true, error: '', action: 'created', callId: created.id };
     };
-    const [created] = await this.repos.voice.createCall(insert);
-    if (!created) return { error: 'call_create_failed' };
-    return { success: true, error: '', action: 'created', callId: created.id };
+    return interactionId
+      ? this.repos.voice.withSarvamInteraction(clinicId, interactionId, (tx) =>
+          save(createRepositories(tx)),
+        )
+      : save(this.repos);
   }
 
   @Get('patient-names')

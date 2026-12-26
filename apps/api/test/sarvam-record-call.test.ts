@@ -9,6 +9,14 @@ const CALL_ID = '00000000-0000-0000-0000-000000000002';
 const NOW = new Date('2026-12-03T10:00:00Z');
 afterEach(() => vi.useRealTimers());
 
+function controllerWithVoice(voice: object) {
+  const controller = Object.create(SarvamToolsController.prototype) as SarvamToolsController;
+  Object.defineProperty(controller, 'repos', {
+    value: { voice, clinics: { findClinicById: vi.fn().mockResolvedValue([{ deletedAt: null }]) } },
+  });
+  return controller;
+}
+
 describe('Sarvam record-call to inbox', () => {
   it('accepts only keys scoped to the existing call', async () => {
     const key = `recordings/${CLINIC_ID}/${CALL_ID}/audio.mp3`;
@@ -18,8 +26,7 @@ describe('Sarvam record-call to inbox', () => {
       updateCall: vi.fn().mockResolvedValue([{ id: CALL_ID }]),
       createCall: vi.fn(),
     };
-    const controller = Object.create(SarvamToolsController.prototype) as SarvamToolsController;
-    Object.defineProperty(controller, 'repos', { value: { voice } });
+    const controller = controllerWithVoice(voice);
     const request = { headers: {} } as FastifyRequest;
     const body = { clinic_id: CLINIC_ID, call_id: CALL_ID, summary: 'Call summary' };
 
@@ -37,8 +44,7 @@ describe('Sarvam record-call to inbox', () => {
       findCallById: vi.fn().mockResolvedValue([{ id: CALL_ID }]),
       updateCall: vi.fn().mockResolvedValue([{ id: CALL_ID }]),
     };
-    const controller = Object.create(SarvamToolsController.prototype) as SarvamToolsController;
-    Object.defineProperty(controller, 'repos', { value: { voice } });
+    const controller = controllerWithVoice(voice);
     const request = { headers: {} } as FastifyRequest;
     const body = { clinic_id: CLINIC_ID, call_id: CALL_ID, summary: 'Updated call summary' };
 
@@ -98,8 +104,7 @@ describe('Sarvam record-call to inbox', () => {
       saved.push(row);
       return [row];
     });
-    const controller = Object.create(SarvamToolsController.prototype) as SarvamToolsController;
-    Object.defineProperty(controller, 'repos', { value: { voice: { createCall } } });
+    const controller = controllerWithVoice({ createCall });
     const summary = 'The caller discussed a visit and asked about appointment availability.';
     await expect(
       controller.recordCall(

@@ -35,7 +35,9 @@ export async function createTestApp(): Promise<NestFastifyApplication> {
     imports: [AppModule, TestSupportModule],
   }).compile();
 
-  const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+  const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), {
+    rawBody: true,
+  });
   app.setGlobalPrefix('v1', {
     exclude: [{ path: 'internal/(.*)', method: RequestMethod.ALL }],
   });

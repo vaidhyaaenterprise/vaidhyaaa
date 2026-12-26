@@ -296,6 +296,7 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
       doctors: { findDoctorById: vi.fn().mockResolvedValue([{ name: 'Dr. Asha' }]) },
       conversationSessions: {
         ...callerSessionRepository(),
+        create: vi.fn().mockImplementation(async (row) => [row]),
         getOrCreateSarvamCall,
         findBySarvamInteractionId,
       },

@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import { clinicNotDeleted } from './clinic-deletion';
@@ -68,6 +68,46 @@ export class VoiceRepository {
       .limit(1);
   }
 
+  withSarvamInteraction<T>(
+    clinicId: string,
+    interactionId: string,
+    work: (tx: Database) => Promise<T>,
+  ) {
+    return this.db.transaction(async (tx) => {
+      // The summary and the transcript can arrive concurrently on different instances.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sarvam-call:${clinicId}:${interactionId}`}, 0))`,
+      );
+      return work(tx);
+    });
+  }
+
+  findSarvamCall(clinicId: string, interactionId: string, sessionId: string | null = null) {
+    const exact = eq(calls.sarvamInteractionId, interactionId);
+    const legacy = and(
+      isNull(calls.sarvamInteractionId),
+      or(
+        sessionId ? eq(calls.sessionId, sessionId) : undefined,
+        and(
+          eq(calls.provider, 'sarvam'),
+          eq(calls.providerCallId, interactionId),
+          sessionId ? or(isNull(calls.sessionId), eq(calls.sessionId, sessionId)) : undefined,
+        ),
+      ),
+    );
+    return this.db
+      .select()
+      .from(calls)
+      .where(and(eq(calls.clinicId, clinicId), or(exact, legacy)))
+      .orderBy(
+        sql`case when ${exact} then 0 else 1 end`,
+        sql`nullif(btrim(${calls.summary}), '') is null`,
+        desc(calls.updatedAt),
+        desc(calls.id),
+      )
+      .limit(1);
+  }
+
   createCall(values: typeof calls.$inferInsert) {
     return this.db.insert(calls).values(values).returning();
   }
@@ -82,6 +122,29 @@ export class VoiceRepository {
 
   insertCallTranscript(values: typeof callTranscripts.$inferInsert) {
     return this.db.insert(callTranscripts).values(values).returning();
+  }
+
+  async hasSarvamTranscript(clinicId: string, callId: string) {
+    const [turn] = await this.db
+      .select({ id: callTranscripts.id })
+      .from(callTranscripts)
+      .where(
+        and(
+          eq(callTranscripts.clinicId, clinicId),
+          eq(callTranscripts.callId, callId),
+          isNotNull(callTranscripts.turnIndex),
+        ),
+      )
+      .limit(1);
+    return Boolean(turn);
+  }
+
+  async insertSarvamTranscript(turns: Array<typeof callTranscripts.$inferInsert>) {
+    // Keep batched inserts below PostgreSQL's query parameter limit.
+    const batchSize = 500;
+    for (let index = 0; index < turns.length; index += batchSize) {
+      await this.db.insert(callTranscripts).values(turns.slice(index, index + batchSize));
+    }
   }
 
   listClinicHours(clinicId: string) {
