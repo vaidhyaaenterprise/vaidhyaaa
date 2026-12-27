@@ -19,13 +19,14 @@ function assertRuntimeDatabaseTarget(connectionString: string): void {
   }
 }
 
-export function createDatabaseConnection(connectionString: string): DatabaseConnection {
+export function createDatabaseConnection(
+  connectionString: string,
+  maxConnections = 1,
+): DatabaseConnection {
   assertRuntimeDatabaseTarget(connectionString);
   const client = postgres(connectionString, {
-    // Serverless runtimes can keep several warm instances alive at once. Limiting
-    // each instance to one connection prevents those instances from exhausting
-    // the upstream database pool.
-    max: 1,
+    // Keep each process bounded when multiple instances share the upstream pool.
+    max: maxConnections,
     // Transaction poolers cannot safely retain prepared statements between
     // requests because a later transaction may use a different backend session.
     prepare: false,

@@ -3,6 +3,7 @@ import { FastifyReply } from 'fastify';
 
 import { Public } from '../../common/decorators/public.decorator';
 import { IntegrationClient } from '../../common/decorators/integration-client.decorator';
+import { apiDatabasePoolLimit } from '../database/database.module';
 
 import { HealthService } from './health.service';
 
@@ -13,9 +14,14 @@ export class HealthController {
   @Public()
   @Get()
   getHealth() {
+    const databasePoolLimit = apiDatabasePoolLimit(process.env);
     return {
       status: 'ok',
       service: 'vaidya-api',
+      // Lets Preview smoke tests confirm the web proxy reached this deployment.
+      ...(process.env.VERCEL_ENV === 'preview' && databasePoolLimit === 10
+        ? { database_pool_limit: databasePoolLimit }
+        : {}),
     };
   }
 
