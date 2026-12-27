@@ -132,7 +132,8 @@ export function renderWhatsAppMessage(
     if (!/^\d{6}$/.test(otp)) invalid();
     return `Your Vaidhyaa verification code is ${otp}. Do not share this code with anyone.`;
   }
-  const clinic = text(payload, 'clinic_name');
+  const clinicName = text(payload, 'clinic_name');
+  const clinic = /\bclinic$/i.test(clinicName) ? clinicName : `${clinicName} Clinic`;
   if (templateKey === 'whatsapp.digest.admin') {
     // Consultation fees are not proof of payment; there is no payment ledger.
     return [
