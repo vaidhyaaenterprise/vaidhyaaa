@@ -1,7 +1,8 @@
 import { HttpStatus } from '@nestjs/common';
 import { type FastifyReply } from 'fastify';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { apiDatabasePoolLimit } from '../src/modules/database/database.module';
 import { HealthController } from '../src/modules/health/health.controller';
 import { type HealthService, type InfraHealthStatus } from '../src/modules/health/health.service';
 
@@ -18,6 +19,34 @@ function createSubject(infraStatus: InfraHealthStatus) {
     reply,
   };
 }
+
+describe('develop_prem database pool', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['preview', 'develop_prem', 10],
+    ['preview', 'main', 1],
+    ['preview', undefined, 1],
+    ['production', 'develop_prem', 1],
+    [undefined, 'develop_prem', 1],
+  ] as const)('sets the pool limit for %s on %s', (environment, ref, limit) => {
+    vi.stubEnv('VERCEL_ENV', environment);
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', ref);
+    const { controller } = createSubject({
+      database: 'ok',
+      queue_mode: 'inline',
+      redis_connected: null,
+      worker_enabled: false,
+    });
+
+    expect(apiDatabasePoolLimit(process.env)).toBe(limit);
+    expect(controller.getHealth()).toEqual({
+      status: 'ok',
+      service: 'vaidya-api',
+      ...(limit === 10 ? { database_pool_limit: 10 } : {}),
+    });
+  });
+});
 
 describe('HealthController readiness', () => {
   it('keeps a successful readiness response at HTTP 200', async () => {

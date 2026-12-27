@@ -3,13 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { closeDatabaseConnection, createDatabaseConnection } from '../src/client';
 
 describe('database client options', () => {
-  it('uses transaction-pooler-safe limits for serverless runtimes', async () => {
+  it.each([undefined, 10])('uses transaction-pooler-safe options with pool size %s', async (max) => {
     const connection = createDatabaseConnection(
       'postgresql://postgres:postgres@localhost:5432/vaidya_test',
+      max,
     );
 
     expect(connection.client.options).toMatchObject({
-      max: 1,
+      max: max ?? 1,
       prepare: false,
       idle_timeout: 5,
       connect_timeout: 5,
