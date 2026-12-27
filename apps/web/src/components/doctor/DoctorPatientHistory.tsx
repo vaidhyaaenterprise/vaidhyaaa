@@ -34,6 +34,8 @@ function appointmentIdForHistory(row: PatientHistoryItemApiRow): string | null {
 }
 
 function statusLabel(status: string): string {
+  if (status === 'pending_confirmation') return 'Pending confirmation';
+  if (status === 'not_confirmed') return 'Not confirmed';
   return (
     STATUS_OPTIONS.find((option) => option.value === status)?.label ?? status.replaceAll('_', ' ')
   );
@@ -458,7 +460,7 @@ export function DoctorPatientHistory({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-600">
-                      {patient.history.length} records
+                      {patient.history.length} {patient.history.length === 1 ? 'record' : 'records'}
                     </span>
                     <span className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-700">
                       View details
@@ -494,7 +496,8 @@ export function DoctorPatientHistory({
               </div>
               <div className="flex items-center gap-2">
                 <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-600">
-                  {selectedPatient.history.length} records
+                  {selectedPatient.history.length}{' '}
+                  {selectedPatient.history.length === 1 ? 'record' : 'records'}
                 </span>
                 <button
                   type="button"

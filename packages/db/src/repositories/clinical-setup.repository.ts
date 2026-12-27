@@ -169,7 +169,7 @@ export class ClinicalSetupRepository {
           doctorId ? eq(patientVisits.doctorId, doctorId) : undefined,
         ),
       )
-      .orderBy(desc(patientVisits.visitedAt));
+      .orderBy(desc(patientVisits.visitedAt), desc(patientVisits.createdAt), desc(patientVisits.id));
   }
 
   listAppointmentsForPatientHistory(clinicId: string, patientIds: string[], doctorId?: string) {

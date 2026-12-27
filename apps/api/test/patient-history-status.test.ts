@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DoctorHistoryService } from '../src/modules/clinic-setup/doctor-history.service';
 
 function setup(status: string) {
@@ -55,22 +55,20 @@ function setup(status: string) {
 }
 
 describe('patient history status projection', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it.each(['confirmed', 'cancelled', 'no_show', 'visited'])(
-    'synchronizes linked visit and appointment %s status while preserving clinical details',
+    'shows a linked appointment only once with %s status and its clinical details',
     async (status) => {
       const h = setup(status);
       const result = await h.service.searchPatientHistory('clinic-1', { phone: '9876543210' });
       const history = result.patients[0]!.history;
-      expect(history.find((row) => row.kind === 'appointment')).toMatchObject({
-        id: 'appointment-1',
-        status,
-        reason_for_visit: 'Booking reason',
-        at: '2026-11-12T03:30:00.000Z',
-        at_local: '2026-11-12T09:00:00',
-      });
+      expect(history).toHaveLength(2);
+      expect(history.some((row) => row.kind === 'appointment')).toBe(false);
       expect(history.find((row) => row.id === 'visit-1')).toMatchObject({
         status,
         appointment_request_id: 'appointment-1',
+        reason_for_visit: 'Recorded reason',
         examination_notes: 'Preserved examination',
         diagnosis: 'Preserved diagnosis',
         advice: 'Preserved advice',
@@ -87,11 +85,72 @@ describe('patient history status projection', () => {
     },
   );
 
-  it('sorts a visit and appointment by instant when both fall after midnight in the clinic', async () => {
+  it('shows a pending booking as not confirmed from its scheduled start while allowing later confirmation', async () => {
+    const h = setup('pending_confirmation');
+    h.clinicalSetup.listVisitsForPatientHistory.mockResolvedValue([]);
+    const startTime = h.appointment.appointmentStartInstant.getTime();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(startTime - 1);
+    const search = () => h.service.searchPatientHistory('clinic-1', { name: 'Patient' });
+
+    expect((await search()).patients[0]?.history).toMatchObject([
+      { id: 'appointment-1', status: 'pending_confirmation' },
+    ]);
+    clock.mockReturnValue(startTime);
+    expect((await search()).patients[0]?.history).toMatchObject([
+      { id: 'appointment-1', status: 'not_confirmed' },
+    ]);
+    expect(h.appointment.status).toBe('pending_confirmation');
+
+    h.appointment.status = 'confirmed';
+    clock.mockReturnValue(startTime + 1);
+    expect((await search()).patients[0]?.history).toMatchObject([
+      { id: 'appointment-1', status: 'confirmed' },
+    ]);
+  });
+
+  it('uses the latest linked visit and keeps a separate booking at the same time', async () => {
+    const h = setup('visited');
+    h.clinicalSetup.listVisitsForPatientHistory.mockResolvedValue([
+      h.visit,
+      {
+        ...h.visit,
+        id: 'older-visit',
+        visitedAt: new Date('2026-11-12T03:55:00Z'),
+        visitedAtLocal: '2026-11-12 09:25:00',
+      },
+    ]);
+    h.clinicalSetup.listAppointmentsForPatientHistory.mockResolvedValue([
+      h.appointment,
+      {
+        ...h.appointment,
+        id: 'other-appointment',
+        doctorId: 'other-doctor',
+        status: 'confirmed',
+        appointmentStart: h.visit.visitedAtLocal,
+        appointmentStartInstant: h.visit.visitedAt,
+      },
+    ]);
+
+    const result = await h.service.searchPatientHistory('clinic-1', { name: 'Patient' });
+    expect(result.patients[0]?.history).toMatchObject([
+      { kind: 'visit', id: 'visit-1', status: 'visited', at: h.visit.visitedAt.toISOString() },
+      { kind: 'appointment', id: 'other-appointment', at: h.visit.visitedAt.toISOString() },
+    ]);
+  });
+
+  it('shows a recorded visit as visited when a legacy linked booking is still pending', async () => {
+    const h = setup('pending_confirmation');
+    h.clinicalSetup.listVisitsForPatientHistory.mockResolvedValue([h.visit]);
+    const result = await h.service.searchPatientHistory('clinic-1', { name: 'Patient' });
+    expect(result.patients[0]?.history).toMatchObject([{ id: 'visit-1', status: 'visited' }]);
+  });
+
+  it('sorts a visit and a separate appointment by instant after clinic midnight', async () => {
     const h = setup('visited');
     h.clinicalSetup.listAppointmentsForPatientHistory.mockResolvedValue([
       {
         ...h.appointment,
+        id: 'other-appointment',
         appointmentStart: '2026-11-12 00:10:00',
         appointmentStartInstant: new Date('2026-11-11T18:40:00Z'),
       },

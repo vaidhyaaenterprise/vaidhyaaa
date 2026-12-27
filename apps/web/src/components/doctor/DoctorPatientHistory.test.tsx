@@ -132,7 +132,12 @@ describe('Patient history appointment links', () => {
             appointment_request_id: appointment.id,
             status: 'visited',
           },
-          { ...appointment, at: '2026-11-11T18:40:00Z', at_local: '2026-11-12T00:10:00' },
+          {
+            ...appointment,
+            id: 'separate-appointment',
+            at: '2026-11-11T18:40:00Z',
+            at_local: '2026-11-12T00:10:00',
+          },
         ],
       },
     ]);
@@ -441,11 +446,18 @@ function historyRow(dialog: HTMLElement, text: string) {
   return within(dialog).getByText(text).closest('tr')!;
 }
 
-it.each(['confirmed', 'cancelled', 'no_show', 'pending_confirmation'] as const)(
+it.each([
+  ['confirmed', 'Confirmed'],
+  ['cancelled', 'Cancelled'],
+  ['no_show', 'No show'],
+  ['pending_confirmation', 'Pending confirmation'],
+  ['not_confirmed', 'Not confirmed'],
+])(
   'describes missing examination details neutrally for a %s appointment',
-  async (status) => {
+  async (status, label) => {
     const dialog = await searchAndOpen([{ ...appointment, status }]);
     const row = within(historyRow(dialog, 'First reason'));
+    expect(row.getByText(label)).toBeInTheDocument();
     expect(row.getByText('No examination recorded')).toBeInTheDocument();
     expect(row.queryByText('Captured after visit')).not.toBeInTheDocument();
   },
@@ -550,7 +562,7 @@ describe('Patient history appointment status editing', () => {
     expect(mockedUpdateAppointmentStatus).not.toHaveBeenCalled();
   });
 
-  it('uses the appointment ID for a linked visit, updates both rows and preserves clinical notes', async () => {
+  it('uses the appointment ID to correct a single linked visit while preserving clinical notes', async () => {
     const visit: PatientHistoryItemApiRow = {
       ...appointment,
       kind: 'visit',
@@ -565,8 +577,10 @@ describe('Patient history appointment status editing', () => {
     mockedUpdateAppointmentStatus.mockResolvedValue({
       appointment: { id: appointment.id, status: 'cancelled' },
     });
-    const dialog = await searchAndOpen([{ ...appointment, status: 'visited' }, visit]);
+    const dialog = await searchAndOpen([visit]);
     const visitRow = historyRow(dialog, 'Clinical visit');
+    expect(within(dialog).getByText('1 record')).toBeInTheDocument();
+    expect(within(dialog).getAllByRole('row')).toHaveLength(2);
     fireEvent.click(within(visitRow).getByRole('button', { name: /Edit appointment status/ }));
     fireEvent.change(within(visitRow).getByRole('combobox'), { target: { value: 'cancelled' } });
     fireEvent.click(within(visitRow).getByRole('button', { name: 'Save appointment status' }));
@@ -577,7 +591,7 @@ describe('Patient history appointment status editing', () => {
         'cancelled',
       ),
     );
-    await waitFor(() => expect(within(dialog).getAllByText('Cancelled')).toHaveLength(2));
+    expect(await within(visitRow).findByText('Cancelled')).toBeInTheDocument();
     expect(within(visitRow).getByText('Original examination')).toBeInTheDocument();
     expect(within(visitRow).getByText('Original diagnosis')).toBeInTheDocument();
     expect(within(visitRow).getByText('Original advice')).toBeInTheDocument();
