@@ -9,6 +9,7 @@ type RemovalConfirmationProps = {
   label: string;
   cancelLabel?: string;
   busyLabel?: string;
+  action?: 'remove' | 'pause';
   busy: boolean;
   error: string | null;
   onClose: () => void;
@@ -21,6 +22,7 @@ export function RemovalConfirmation({
   label,
   cancelLabel = 'Keep it',
   busyLabel = 'Removing…',
+  action = 'remove',
   busy,
   error,
   onClose,
@@ -32,6 +34,7 @@ export function RemovalConfirmation({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef(onClose);
   const busyRef = useRef(busy);
+  const isPause = action === 'pause';
   closeRef.current = onClose;
   busyRef.current = busy;
 
@@ -85,7 +88,9 @@ export function RemovalConfirmation({
         tabIndex={-1}
         className="w-full max-w-md rounded-3xl border border-white/70 bg-white p-6 shadow-2xl sm:p-7"
       >
-        <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600 ring-1 ring-red-100">
+        <div
+          className={`mb-5 flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${isPause ? 'bg-amber-50 text-amber-700 ring-amber-100' : 'bg-red-50 text-red-600 ring-red-100'}`}
+        >
           <svg
             width="24"
             height="24"
@@ -95,7 +100,9 @@ export function RemovalConfirmation({
             strokeWidth="1.8"
             aria-hidden="true"
           >
-            <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" />
+            <path
+              d={isPause ? 'M9 5v14m6-14v14' : 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5'}
+            />
           </svg>
         </div>
         <h2 id={titleId} className="text-xl font-bold text-slate-900">
@@ -123,7 +130,7 @@ export function RemovalConfirmation({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-red-700 disabled:opacity-50"
+            className={`rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50 ${isPause ? 'bg-amber-700 hover:bg-amber-800' : 'bg-red-600 hover:bg-red-700'}`}
           >
             {busy ? busyLabel : label}
           </button>

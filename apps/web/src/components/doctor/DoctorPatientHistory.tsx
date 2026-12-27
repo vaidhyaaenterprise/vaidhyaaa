@@ -14,7 +14,8 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
 import { updateAppointmentStatus, type EditableAppointmentStatus } from '@/lib/api/appointments';
-import { formatClinicDateTime } from '@/lib/clinic-time';
+import { CLINIC_DATE_OPTIONS, formatClinicDateTime } from '@/lib/clinic-time';
+import { DateInput } from '@/components/ui/DateInput';
 import { formatDoctorName } from '@/lib/doctor-name';
 import type { PatientHistoryLookup } from '@/lib/patient-history-navigation';
 
@@ -50,9 +51,7 @@ type HistoryFilter = {
 
 function formatDateTime(row: PatientHistoryItemApiRow, timezone: string): string {
   return formatClinicDateTime(row.at_local ?? row.at, timezone, {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
+    ...CLINIC_DATE_OPTIONS,
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -382,19 +381,17 @@ export function DoctorPatientHistory({
             />
           </label>
 
-          <label
-            className="text-xs font-bold uppercase tracking-wide text-slate-500"
-            htmlFor="history-date"
-          >
-            Date
-            <input
+          <div className="min-w-0">
+            <label className="text-xs font-bold uppercase tracking-wide text-slate-500" htmlFor="history-date">
+              Date
+            </label>
+            <DateInput
               id="history-date"
-              type="date"
               value={filter.date}
-              onChange={(e) => setFilter((prev) => ({ ...prev, date: e.target.value }))}
-              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
+              onValueChange={(date) => setFilter((prev) => ({ ...prev, date }))}
+              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/20"
             />
-          </label>
+          </div>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">

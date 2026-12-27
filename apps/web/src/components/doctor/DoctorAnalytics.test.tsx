@@ -170,12 +170,12 @@ describe('DoctorAnalytics', () => {
       'aria-pressed',
       'true',
     );
-    expect(within(confirmedCard).getByText('17 Nov')).toBeInTheDocument();
-    expect(within(confirmedCard).getByTitle('17 Nov: Total 8')).toBeInTheDocument();
-    expect(within(confirmedCard).getByTitle('17 Nov: New 4')).toBeInTheDocument();
-    expect(within(confirmedCard).getByTitle('17 Nov: Follow-up 4')).toBeInTheDocument();
+    expect(within(confirmedCard).getByText('17/11/2026')).toBeInTheDocument();
+    expect(within(confirmedCard).getByTitle('17/11/2026: Total 8')).toBeInTheDocument();
+    expect(within(confirmedCard).getByTitle('17/11/2026: New 4')).toBeInTheDocument();
+    expect(within(confirmedCard).getByTitle('17/11/2026: Follow-up 4')).toBeInTheDocument();
     fireEvent.click(within(confirmedCard).getByRole('button', { name: 'Weekly' }));
-    expect(within(confirmedCard).getByText('16–22 Nov')).toBeInTheDocument();
+    expect(within(confirmedCard).getByText('16/11/2026')).toBeInTheDocument();
 
     const visitedCard = screen.getByTestId('visited-trend-card');
     expect(within(visitedCard).queryByRole('button', { name: 'Area' })).not.toBeInTheDocument();
@@ -183,7 +183,7 @@ describe('DoctorAnalytics', () => {
       'aria-pressed',
       'true',
     );
-    expect(within(visitedCard).getByTitle('17 Nov: Total 3')).toBeInTheDocument();
+    expect(within(visitedCard).getByTitle('17/11/2026: Total 3')).toBeInTheDocument();
     expect(within(visitedCard).getByRole('button', { name: 'Daily' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -208,14 +208,14 @@ describe('DoctorAnalytics', () => {
     const summary = screen.getByRole('table');
     expect(screen.getByText('Monthly Appointment History')).toBeInTheDocument();
     expect(within(summary).getAllByRole('row')).toHaveLength(7);
-    expect(within(summary).queryByText('May 2026')).not.toBeInTheDocument();
-    for (const month of ['Jun 2026', 'Jul 2026', 'Aug 2026', 'Sep 2026', 'Oct 2026', 'Nov 2026']) {
+    expect(within(summary).queryByText('05/2026')).not.toBeInTheDocument();
+    for (const month of ['06/2026', '07/2026', '08/2026', '09/2026', '10/2026', '11/2026']) {
       expect(within(summary).getByText(month)).toBeInTheDocument();
     }
     expect(within(summary).getByText('Confirmed Appointments')).toBeInTheDocument();
     expect(within(summary).getByText('Newly Confirmed')).toBeInTheDocument();
     expect(within(summary).getByText('Follow-up Appointments')).toBeInTheDocument();
-    const currentMonthRow = within(summary).getByText('Nov 2026').closest('tr')!;
+    const currentMonthRow = within(summary).getByText('11/2026').closest('tr')!;
     expect(within(currentMonthRow).getByText('42')).toBeInTheDocument();
     expect(within(currentMonthRow).getByText('17')).toBeInTheDocument();
     expect(within(currentMonthRow).getByText('25')).toBeInTheDocument();
@@ -235,7 +235,7 @@ describe('DoctorAnalytics', () => {
     const dailyPoint = within(trendChart).getByTestId('confirmed-trend-chart-period-2026-11-17');
     fireEvent.mouseEnter(dailyPoint);
     let tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toHaveTextContent('17 Nov');
+    expect(tooltip).toHaveTextContent('17/11/2026');
     expect(tooltip).toHaveTextContent('Total8');
     expect(tooltip).toHaveTextContent('New4');
     expect(tooltip).toHaveTextContent('Follow-up4');
@@ -332,9 +332,9 @@ describe('DoctorAnalytics', () => {
     expect(confirmedFollowUp).toHaveAttribute('aria-pressed', 'true');
 
     const confirmedChart = within(confirmedCard).getByTestId('confirmed-trend-chart');
-    expect(within(confirmedChart).queryByTitle('17 Nov: Total 8')).not.toBeInTheDocument();
-    expect(within(confirmedChart).getByTitle('17 Nov: New 4')).toBeInTheDocument();
-    expect(within(confirmedChart).getByTitle('17 Nov: Follow-up 4')).toBeInTheDocument();
+    expect(within(confirmedChart).queryByTitle('17/11/2026: Total 8')).not.toBeInTheDocument();
+    expect(within(confirmedChart).getByTitle('17/11/2026: New 4')).toBeInTheDocument();
+    expect(within(confirmedChart).getByTitle('17/11/2026: Follow-up 4')).toBeInTheDocument();
     expect(
       Array.from(confirmedChart.querySelectorAll('[data-axis-value]')).map(
         (element) => element.textContent,
@@ -410,9 +410,9 @@ describe('DoctorAnalytics', () => {
     const chart = within(card).getByTestId('confirmed-trend-chart');
     const ticks = Array.from(chart.querySelectorAll('time'));
     expect(ticks.length).toBeLessThanOrEqual(11);
-    expect(ticks[0]).toHaveTextContent('1 Jan 2026');
-    expect(ticks.at(-1)).toHaveTextContent('1 Jan 2027');
-    expect(within(chart).getByTitle('02 Jan: Total 0')).toHaveStyle({ height: '0%' });
+    expect(ticks[0]).toHaveTextContent('01/01/2026');
+    expect(ticks.at(-1)).toHaveTextContent('01/01/2027');
+    expect(within(chart).getByTitle('02/01/2026: Total 0')).toHaveStyle({ height: '0%' });
 
     const buttons = within(chart).getAllByRole('button');
     expect(buttons).toHaveLength(366);
@@ -420,11 +420,11 @@ describe('DoctorAnalytics', () => {
     act(() => buttons[0]?.focus());
     fireEvent.keyDown(buttons[0]!, { key: 'End' });
     expect(buttons[365]).toHaveFocus();
-    expect(screen.getByRole('tooltip')).toHaveTextContent('1 Jan 2027');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('01/01/2027');
     expect(screen.getByRole('tooltip')).toHaveTextContent('Total3');
     fireEvent.keyDown(buttons[365]!, { key: 'ArrowLeft' });
     expect(buttons[364]).toHaveFocus();
-    expect(screen.getByRole('tooltip')).toHaveTextContent('31 Dec 2026');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('31/12/2026');
     expect(screen.getByRole('tooltip')).toHaveTextContent('Total0');
 
     fireEvent.click(within(card).getByRole('button', { name: 'Line' }));

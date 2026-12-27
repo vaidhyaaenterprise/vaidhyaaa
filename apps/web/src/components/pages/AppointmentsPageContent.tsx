@@ -17,6 +17,7 @@ import {
   ManualAppointmentModal,
   type ManualAppointmentData,
 } from '@/components/pages/appointments/ManualAppointmentModal';
+import { DateInput } from '@/components/ui/DateInput';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
@@ -50,7 +51,7 @@ import {
 } from '@/lib/appointment-filters';
 import { fetchDoctorServices, fetchDoctors, fetchServices } from '@/lib/api/clinic-clinical';
 import { fetchClinicSettings } from '@/lib/api/clinic-settings';
-import { formatAppointmentDate } from '@/lib/clinic-time';
+import { formatCalendarDate } from '@/lib/clinic-time';
 import { getClinicDate } from '@/lib/home-dashboard';
 import { buildManualAppointmentPayload, DEFAULT_BOOKING_RULES } from '@/lib/manual-appointment';
 import { buildPatientHistoryHref } from '@/lib/patient-history-navigation';
@@ -522,7 +523,7 @@ export function AppointmentsPageContent() {
   const visibleNoShows = clinicDate
     ? filterByDate(filterRecentAppointments(noShowAppointments, clinicDate), selectedDate)
     : [];
-  const selectedDateLabel = formatAppointmentDate(selectedDate);
+  const selectedDateLabel = formatCalendarDate(selectedDate);
   // Pending requests still belong to their current appointment, not an unapproved proposed slot.
   const appointmentDates = new Map(
     [
@@ -951,11 +952,10 @@ export function AppointmentsPageContent() {
               >
                 All dates
               </button>
-              <input
-                type="date"
+              <DateInput
                 aria-label="Filter appointments by date"
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onValueChange={setSelectedDate}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
               />
             </div>

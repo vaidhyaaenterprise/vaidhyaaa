@@ -144,8 +144,8 @@ test('clinic admin Activity Log combines actors and immediately filters doctors 
   await expect(log.getByText('Dr. Asha', { exact: false }).first()).toBeVisible();
   await expect(log.getByText('Clinic Manager', { exact: false }).first()).toBeVisible();
   await expect(log.getByRole('button', { name: /edit|delete|remove/i })).toHaveCount(0);
-  await expect(page.getByLabel('From', { exact: true })).toHaveAttribute('min', '2026-08-22');
-  await expect(page.getByLabel('To', { exact: true })).toHaveAttribute('max', '2026-11-22');
+  await expect(page.locator('input[type="date"]').first()).toHaveAttribute('min', '2026-08-22');
+  await expect(page.locator('input[type="date"]').last()).toHaveAttribute('max', '2026-11-22');
   await page.getByRole('button', { name: 'Load more', exact: true }).click();
   await expect(log.getByRole('article')).toHaveCount(35);
   expect(api.listRequests.at(-1)?.searchParams.get('cursor')).toBe('clinic-next-page');
@@ -233,14 +233,14 @@ test('invalid dates remain visible and prevent requests until corrected', async 
 
   await to.fill('2026-11-21');
   await expect(dateError).toContainText('From date must be on or before To date.');
-  await expect(from).toHaveValue('2026-11-22');
-  await expect(to).toHaveValue('2026-11-21');
+  await expect(from).toHaveValue('22/11/2026');
+  await expect(to).toHaveValue('21/11/2026');
   await page.getByLabel('Sort by').selectOption('asc');
 
   await from.fill('2026-11-23');
   await expect(dateError).toContainText('cannot be in the future');
-  await expect(from).toHaveValue('2026-11-23');
-  await expect(to).toHaveValue('2026-11-21');
+  await expect(from).toHaveValue('23/11/2026');
+  await expect(to).toHaveValue('21/11/2026');
   expect(api.listRequests).toHaveLength(validRequestCount);
 
   await from.fill('2026-11-21');

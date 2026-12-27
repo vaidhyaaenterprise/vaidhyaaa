@@ -221,7 +221,7 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
   await expect(trendChart.locator('[data-axis-value]')).toHaveText(['0', '1', '2', '3', '4', '5']);
   await trendChart.getByTestId('confirmed-trend-chart-period-2026-11-17').hover();
   const trendTooltip = page.getByRole('tooltip');
-  await expect(trendTooltip).toContainText('17 Nov');
+  await expect(trendTooltip).toContainText('17/11/2026');
   await expect(trendTooltip).toContainText('Total5');
   await expect(trendTooltip).toContainText('New2');
   await expect(trendTooltip).toContainText('Follow-up3');
@@ -230,7 +230,7 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
   await visitedChart.getByTestId('visited-trend-chart-period-2026-11-17').hover();
   await expect(page.getByRole('tooltip')).toContainText('Total2');
 
-  const novemberRow = page.getByRole('row').filter({ hasText: 'Nov 2026' });
+  const novemberRow = page.getByRole('row').filter({ hasText: '11/2026' });
   await expect(novemberRow).toContainText('34');
   await expect(novemberRow).toContainText('14');
   await expect(novemberRow).toContainText('20');

@@ -12,7 +12,7 @@ import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { fetchCallInbox, type CallInboxApiRow } from '@/lib/api/clinic-clinical';
-import { formatClinicDateTime } from '@/lib/clinic-time';
+import { formatClinicDate, formatClinicDateTime } from '@/lib/clinic-time';
 
 import type { Call, CallFilters, CallOutcome } from './types';
 import { CallDetailsPanel } from './CallDetailsPanel';
@@ -377,19 +377,10 @@ export function CallInboxPageContent() {
       hour12: true,
     });
 
-  const formatDate = (call: Call) =>
-    formatClinicDateTime(call.callTime, clinicTimezone, {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
+  const formatDate = (call: Call) => formatClinicDate(call.callTime, clinicTimezone);
 
   const formatAppointmentDateTime = (value: string) => {
-    const date = formatClinicDateTime(value, clinicTimezone, {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
+    const date = formatClinicDate(value, clinicTimezone);
     if (date === value) return value;
     const time = formatClinicDateTime(value, clinicTimezone, {
       hour: 'numeric',

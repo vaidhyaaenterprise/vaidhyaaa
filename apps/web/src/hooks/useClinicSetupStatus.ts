@@ -16,7 +16,11 @@ import {
   fetchServices,
 } from '@/lib/api/clinic-clinical';
 import { completeClinicSetupGuide, fetchClinicSetupGuideStatus } from '@/lib/api/clinic-settings';
-import { computeClinicSetupProgress, type ClinicSetupProgress } from '@/lib/clinic-setup-status';
+import {
+  computeClinicSetupProgress,
+  type ClinicSetupProgress,
+  type ClinicSetupSnapshot,
+} from '@/lib/clinic-setup-status';
 import { getClinicDate } from '@/lib/home-dashboard';
 
 type SetupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -25,6 +29,7 @@ type State = {
   identity: Identity | null;
   status: SetupStatus;
   data: ClinicSetupProgress | null;
+  snapshot?: { data: ClinicSetupSnapshot; version: number };
   error: string | null;
 };
 const ERROR_MESSAGE = 'Could not check clinic setup. Please try again.';
@@ -32,6 +37,7 @@ const ERROR_MESSAGE = 'Could not check clinic setup. Please try again.';
 export function useClinicSetupStatus(enabled = true): {
   status: SetupStatus;
   data: ClinicSetupProgress | null;
+  snapshot?: ClinicSetupSnapshot | undefined;
   error: string | null;
   refresh: () => void;
 } {
@@ -104,11 +110,8 @@ export function useClinicSetupStatus(enabled = true): {
     ])
       .then(async ([doctors, services, mappings, hours, schedules, rules, setupGuide]) => {
         if (controller.signal.aborted || identityRef.current !== identity) return;
-        const data = computeClinicSetupProgress(
-          { doctors, services, mappings, hours, schedules, rules },
-          clinicDate,
-          setupGuide,
-        );
+        const snapshot = { doctors, services, mappings, hours, schedules, rules };
+        const data = computeClinicSetupProgress(snapshot, clinicDate, setupGuide);
         if (data.complete && !setupGuide.completed_once) {
           try {
             await completeClinicSetupGuide(clinicId);
@@ -118,7 +121,13 @@ export function useClinicSetupStatus(enabled = true): {
           }
         }
         if (controller.signal.aborted || identityRef.current !== identity) return;
-        setState({ identity, status: 'ready', data, error: null });
+        setState({
+          identity,
+          status: 'ready',
+          data,
+          snapshot: { data: snapshot, version },
+          error: null,
+        });
       })
       .catch(() => {
         if (controller.signal.aborted || identityRef.current !== identity) return;
@@ -151,5 +160,11 @@ export function useClinicSetupStatus(enabled = true): {
   if (profileFailed) return { status: 'error', data: null, error: ERROR_MESSAGE, refresh };
   if (!canLoad || state.identity !== identity)
     return { status: 'loading', data: null, error: null, refresh };
-  return { status: state.status, data: state.data, error: state.error, refresh };
+  return {
+    status: state.status,
+    data: state.data,
+    snapshot: state.snapshot?.version === version ? state.snapshot.data : undefined,
+    error: state.error,
+    refresh,
+  };
 }

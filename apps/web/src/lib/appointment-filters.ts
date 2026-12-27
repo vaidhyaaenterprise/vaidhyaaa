@@ -1,10 +1,13 @@
+import { APPOINTMENT_ACTIVITY_RETENTION_DAYS } from '@vaidya/shared';
+
 import type {
   Appointment,
   AppointmentActionRequest,
   AppointmentActivity,
+  DashboardAppointment,
 } from '@/components/pages/appointments/types';
 
-export const APPOINTMENT_ACTIVITY_RETENTION_DAYS = 3;
+export { APPOINTMENT_ACTIVITY_RETENTION_DAYS } from '@vaidya/shared';
 
 /** One final change per appointment, never per patient name or shared phone number. */
 export function latestAppointmentActivities<T extends AppointmentActivity>(
@@ -117,7 +120,10 @@ function compareAppointmentStart(left: Appointment, right: Appointment): number 
   return byStart || left.id.localeCompare(right.id);
 }
 
-function compareAppointmentStartDescending(left: Appointment, right: Appointment): number {
+function compareAppointmentStartDescending(
+  left: DashboardAppointment,
+  right: DashboardAppointment,
+): number {
   const byStart = `${right.appointmentDate}T${right.appointmentTime}`.localeCompare(
     `${left.appointmentDate}T${left.appointmentTime}`,
   );
@@ -145,7 +151,7 @@ export function filterCurrentAndFuturePendingAppointments<T extends Appointment>
  * Past pending confirmations are no longer actionable and belong in missed
  * actions. Most recently missed appointments are returned first.
  */
-export function filterMissedPendingAppointments<T extends Appointment>(
+export function filterMissedPendingAppointments<T extends DashboardAppointment>(
   appointments: readonly T[],
   clinicDate: string,
 ): T[] {

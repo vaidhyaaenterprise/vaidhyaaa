@@ -2,7 +2,7 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { DeleteUserLoginModal } from '@/components/pages/clinic-setup/DeleteUserLoginModal';
@@ -10,6 +10,7 @@ import {
   UserCredentialModal,
   type EditableClinicLogin,
 } from '@/components/pages/clinic-setup/UserCredentialModal';
+import { RemovalConfirmation } from '@/components/ui/RemovalConfirmation';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { ApiRequestError } from '@/lib/api/client';
@@ -25,6 +26,7 @@ import {
   type CreateClinicUserLoginPayload,
   type UpdateClinicUserLoginPayload,
 } from '@/lib/api/clinic-users';
+import { ClinicSetupSnapshotContext } from './ClinicSetupSnapshotContext';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { CLINIC_DOCTOR_DETAILS_UPDATED_EVENT } from './clinicSetupEvents';
 
@@ -116,6 +118,7 @@ export function UserManagement() {
   const { effectiveRole, me } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
+  const readSetupSnapshot = useContext(ClinicSetupSnapshotContext);
   const currentUserId = me?.user.id ?? null;
 
   const [loading, setLoading] = useState(true);
@@ -125,6 +128,7 @@ export function UserManagement() {
   const [doctors, setDoctors] = useState<DoctorApiRow[]>([]);
   const [credentialModal, setCredentialModal] = useState<CredentialModalState>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClinicUser | null>(null);
+  const [pauseTarget, setPauseTarget] = useState<ClinicUser | null>(null);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [preparingCreate, setPreparingCreate] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -133,7 +137,7 @@ export function UserManagement() {
   const { beginLoad, cancelLoad, isActive } = useAbortableLoad(JSON.stringify([clinicId, isAdmin]));
 
   const loadData = useCallback(
-    async (showLoading = true): Promise<boolean> => {
+    async (showLoading = true, initialDoctors?: readonly DoctorApiRow[]): Promise<boolean> => {
       const request = beginLoad();
       if (!request) {
         return false;
@@ -156,7 +160,7 @@ export function UserManagement() {
       try {
         const [userData, doctorData] = await Promise.all([
           fetchClinicUsers(clinicId, request.signal),
-          fetchDoctors(clinicId, request.signal),
+          initialDoctors ?? fetchDoctors(clinicId, request.signal),
         ]);
         if (!request.isCurrent()) return false;
         setUsers(userData.users.map(mapUser));
@@ -165,7 +169,7 @@ export function UserManagement() {
             ? null
             : String(userData.clinic_login_number),
         );
-        setDoctors(doctorData);
+        setDoctors([...doctorData]);
         return true;
       } catch (loadError) {
         if (!request.isCurrent() || isAbortError(loadError)) return false;
@@ -183,13 +187,14 @@ export function UserManagement() {
   useEffect(() => {
     setCredentialModal(null);
     setDeleteTarget(null);
+    setPauseTarget(null);
     setUpdatingUserId(null);
     setPreparingCreate(false);
     setActionError(null);
     setError(null);
-    void loadData();
+    void loadData(true, readSetupSnapshot()?.doctors);
     return cancelLoad;
-  }, [cancelLoad, loadData]);
+  }, [cancelLoad, loadData, readSetupSnapshot]);
 
   useEffect(() => {
     const refreshDoctorDetails = (event: Event) => {
@@ -306,15 +311,16 @@ export function UserManagement() {
     }
   };
 
-  const toggleUserActive = async (user: ClinicUser) => {
+  const updateUserAccess = async (userId: string, active: boolean) => {
     if (!clinicId || preparingCreate || updatingUserId || !isActive()) return;
-    setUpdatingUserId(user.id);
+    setUpdatingUserId(userId);
     setActionError(null);
     try {
-      if (user.membershipActive) await disableClinicUser(clinicId, user.id);
-      else await enableClinicUser(clinicId, user.id);
+      const updateAccess = active ? enableClinicUser : disableClinicUser;
+      await updateAccess(clinicId, userId);
       if (!isActive()) return;
       await refreshAfterMutation();
+      if (!active && isActive()) setPauseTarget(null);
     } catch (toggleError) {
       if (isActive()) {
         setActionError(apiMessage(toggleError, 'Failed to update clinic access.'));
@@ -394,7 +400,7 @@ export function UserManagement() {
       </div>
 
       <div className="p-4 sm:p-5">
-        {actionError ? (
+        {actionError && !pauseTarget ? (
           <div
             role="alert"
             className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700"
@@ -506,7 +512,15 @@ export function UserManagement() {
                   <button
                     type="button"
                     aria-label={`${user.membershipActive ? 'Pause' : 'Restore'} access for ${user.username ?? (user.role === 'doctor' ? formatDoctorName(user.name) : user.name)}`}
-                    onClick={() => void toggleUserActive(user)}
+                    aria-haspopup={user.membershipActive ? 'dialog' : undefined}
+                    onClick={() => {
+                      if (user.membershipActive) {
+                        setActionError(null);
+                        setPauseTarget(user);
+                      } else {
+                        void updateUserAccess(user.id, true);
+                      }
+                    }}
                     disabled={
                       userManagementBusy ||
                       (user.membershipActive && protectsAccess) ||
@@ -582,6 +596,24 @@ export function UserManagement() {
           role={deleteTarget.role}
           onClose={closeDeleteModal}
           onConfirm={() => handleDelete(deleteTarget)}
+        />
+      ) : null}
+
+      {pauseTarget ? (
+        <RemovalConfirmation
+          action="pause"
+          title="Pause access?"
+          description={`${pauseTarget.username ?? pauseTarget.name} will lose access to this clinic’s portal until you restore it.`}
+          label="Pause access"
+          cancelLabel="Cancel"
+          busyLabel="Pausing…"
+          busy={updatingUserId === pauseTarget.id}
+          error={actionError}
+          onClose={() => {
+            setPauseTarget(null);
+            setActionError(null);
+          }}
+          onConfirm={() => void updateUserAccess(pauseTarget.id, false)}
         />
       ) : null}
     </section>

@@ -135,8 +135,8 @@ test('doctor activity navigation, latest 30, pagination and immediate date filte
   const log = page.getByRole('region', { name: 'Recorded activity' });
   await expect(log.getByRole('article')).toHaveCount(30);
   await expect(log.getByRole('button', { name: /edit|delete|remove/i })).toHaveCount(0);
-  await expect(page.getByLabel('From', { exact: true })).toHaveAttribute('min', '2026-08-22');
-  await expect(page.getByLabel('To', { exact: true })).toHaveAttribute('max', '2026-11-22');
+  await expect(page.locator('input[type="date"]').first()).toHaveAttribute('min', '2026-08-22');
+  await expect(page.locator('input[type="date"]').last()).toHaveAttribute('max', '2026-11-22');
 
   await page.getByRole('button', { name: 'Load more', exact: true }).click();
   await expect(log.getByRole('article')).toHaveCount(35);

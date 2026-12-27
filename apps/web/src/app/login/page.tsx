@@ -5,12 +5,14 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
+import { ChangeTemporaryPasswordForm } from '@/components/auth/ChangeTemporaryPasswordForm';
 import { ForgotPasswordFlow } from '@/components/auth/ForgotPasswordFlow';
 import { RegisterClinicForm } from '@/components/auth/RegisterClinicForm';
 import { VaidhyaaMark } from '@/components/brand/VaidhyaaMark';
 import { LoadingState } from '@/components/ui/StateViews';
-import { loginWithUsernamePassword } from '@/lib/api/auth';
+import { changeDoctorTemporaryPassword, loginWithUsernamePassword } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
+import type { PortalSession } from '@/lib/api/types';
 import { getPostLoginPath } from '@/lib/auth-navigation';
 import { updateBrowserSession } from '@/lib/portal-session';
 import type { EffectiveRole } from '@/lib/navigation';
@@ -31,7 +33,7 @@ function loginDestination(role: EffectiveRole): string {
 export default function LoginPage() {
   const router = useRouter();
   const { status, effectiveRole, establishSession } = useAuth();
-  const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
+  const [mode, setMode] = useState<'signin' | 'register' | 'forgot' | 'change-password'>('signin');
   const [selectedRole, setSelectedRole] = useState<LoginRole>('clinic_admin');
   const [showPassword, setShowPassword] = useState(false);
   const [roleEmail, setRoleEmail] = useState('');
@@ -53,8 +55,7 @@ export default function LoginPage() {
     if (status === 'authenticated') router.replace(loginDestination(effectiveRole));
   }, [status, effectiveRole, router]);
 
-  async function completeLogin(identifier: string, password: string) {
-    const result = await loginWithUsernamePassword(identifier, password, selectedRole);
+  function completeLogin(result: PortalSession) {
     const membership = result.clinics.find(
       (row) =>
         row.active &&
@@ -85,16 +86,65 @@ export default function LoginPage() {
     setPendingLogin(true);
     setLoginError(null);
     try {
-      await updateBrowserSession(() => completeLogin(roleEmail.trim(), rolePassword));
+      await updateBrowserSession(async () => {
+        completeLogin(
+          await loginWithUsernamePassword(roleEmail.trim(), rolePassword, selectedRole),
+        );
+      });
+    } catch (err) {
+      if (
+        selectedRole === 'doctor' &&
+        err instanceof ApiRequestError &&
+        err.apiError.code === 'PASSWORD_CHANGE_REQUIRED'
+      ) {
+        setMode('change-password');
+      } else {
+        setLoginError(
+          err instanceof ApiRequestError
+            ? err.apiError.message
+            : 'Sign in failed. Check your credentials and try again.',
+        );
+      }
+    } finally {
+      setPendingLogin(false);
+    }
+  }
+
+  async function handleTemporaryPasswordChange(password: string, confirmation: string) {
+    if (pendingLogin) return;
+    setLoginError(null);
+    if (password === rolePassword) {
+      setLoginError('Choose a password different from the temporary password.');
+      return;
+    }
+    setPendingLogin(true);
+    try {
+      await updateBrowserSession(async () => {
+        const result = await changeDoctorTemporaryPassword(
+          roleEmail.trim(),
+          rolePassword,
+          password,
+          confirmation,
+        );
+        completeLogin(result);
+      });
+      setRolePassword('');
     } catch (err) {
       setLoginError(
         err instanceof ApiRequestError
           ? err.apiError.message
-          : 'Sign in failed. Check your credentials and try again.',
+          : 'Could not set your new password. Please try signing in again.',
       );
     } finally {
       setPendingLogin(false);
     }
+  }
+
+  function backToSignIn() {
+    setRolePassword('');
+    setLoginError(null);
+    setShowPassword(false);
+    setMode('signin');
   }
 
   if (status === 'loading' || status === 'authenticated') {
@@ -130,11 +180,12 @@ export default function LoginPage() {
         </aside>
 
         <div className="min-w-0 p-5 sm:p-8 lg:p-10">
-          {mode !== 'forgot' && (
+          {(mode === 'signin' || mode === 'register') && (
             <div className="mb-6 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setMode('signin')}
+                disabled={pendingLogin}
                 className={`min-h-11 rounded-[9px] px-2 text-sm font-bold ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
                 aria-pressed={mode === 'signin'}
               >
@@ -143,6 +194,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => setMode('register')}
+                disabled={pendingLogin}
                 className={`min-h-11 rounded-[9px] px-2 text-sm font-bold ${mode === 'register' ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
                 aria-pressed={mode === 'register'}
               >
@@ -161,7 +213,20 @@ export default function LoginPage() {
               }}
             />
           ) : mode === 'forgot' ? (
-            <ForgotPasswordFlow onBack={() => setMode('signin')} onDone={() => setMode('signin')} />
+            <ForgotPasswordFlow
+              role={selectedRole}
+              initialIdentifier={selectedRole === 'doctor' ? roleEmail : ''}
+              onBack={backToSignIn}
+              onDone={backToSignIn}
+            />
+          ) : mode === 'change-password' ? (
+            <ChangeTemporaryPasswordForm
+              username={roleEmail.trim()}
+              busy={pendingLogin}
+              error={loginError}
+              onBack={backToSignIn}
+              onSubmit={handleTemporaryPasswordChange}
+            />
           ) : (
             <form
               aria-label="Sign in"
@@ -209,6 +274,7 @@ export default function LoginPage() {
                   onChange={(event) => setRoleEmail(event.target.value)}
                   placeholder="Email Address"
                   autoComplete="username"
+                  disabled={pendingLogin}
                   className={`${inputClass} mt-2`}
                 />
               </div>
@@ -220,7 +286,11 @@ export default function LoginPage() {
                   </label>
                   <button
                     type="button"
-                    onClick={() => setMode('forgot')}
+                    onClick={() => {
+                      setRolePassword('');
+                      setMode('forgot');
+                    }}
+                    disabled={pendingLogin}
                     className="text-xs font-bold text-brand-800 hover:underline"
                   >
                     Forgot password?
@@ -235,6 +305,7 @@ export default function LoginPage() {
                     onChange={(event) => setRolePassword(event.target.value)}
                     placeholder="Password"
                     autoComplete="current-password"
+                    disabled={pendingLogin}
                     className={`${inputClass} pr-[4.5rem]`}
                   />
                   <button

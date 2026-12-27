@@ -156,7 +156,7 @@ describe('RescheduleCancelRequests', () => {
     const history = screen.getByRole('region', { name: 'Recent changes' });
     expect(within(history).getByText('Activity patient')).toBeInTheDocument();
     expect(within(history).getByText('Rescheduled')).toBeInTheDocument();
-    expect(within(history).getByText('25 Dec 2026, 10:05 pm')).toHaveAttribute(
+    expect(within(history).getByText('25/12/2026, 10:05 pm')).toHaveAttribute(
       'datetime',
       occurredAt,
     );
@@ -233,7 +233,7 @@ describe('RescheduleCancelRequests', () => {
     expect(screen.queryByText(/Exceeds 1 hr threshold/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Choose another slot' }));
-    expect(screen.getByLabelText('New date')).toHaveValue('2026-12-08');
+    expect(screen.getByLabelText('New date')).toHaveValue('08/12/2026');
     expect(screen.getByLabelText('New time')).toHaveValue('12:15');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Approve requested slot' }));

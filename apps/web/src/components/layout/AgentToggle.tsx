@@ -45,10 +45,12 @@ export function AgentToggle({
   const [pendingAction, setPendingAction] = useState<AgentAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
+  const actionButtonRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
   const scopeRef = useRef({ clinicId, isAdmin });
   const pendingMutationRef = useRef<symbol | null>(null);
   const setupMessageId = useId();
+  const errorMessageId = useId();
   scopeRef.current = { clinicId, isAdmin };
 
   useEffect(() => {
@@ -196,6 +198,7 @@ export function AgentToggle({
                   : 'Agent number needed'
                 : 'Inactive';
   const showSetupMessage = needsActivation && !loading && !saving && setupStatus !== 'complete';
+  const canRetryStatus = Boolean(clinicId && !loading && !saved);
 
   return (
     <div className="flex flex-col items-start gap-2">
@@ -218,7 +221,9 @@ export function AgentToggle({
         </div>
         {canRequestNumber || pendingAction === 'request-number' ? (
           <button
+            ref={actionButtonRef}
             type="button"
+            aria-describedby={error ? errorMessageId : undefined}
             disabled={saving}
             onClick={() => void handleAction('request-number')}
             className={actionClassName}
@@ -231,11 +236,14 @@ export function AgentToggle({
           </Link>
         ) : (
           <button
+            ref={actionButtonRef}
             type="button"
             role="switch"
             aria-label="AI Voice Agent"
             aria-checked={enabled}
-            aria-describedby={showSetupMessage ? setupMessageId : undefined}
+            aria-describedby={
+              error ? errorMessageId : showSetupMessage ? setupMessageId : undefined
+            }
             disabled={!clinicId || !saved || loading || saving || (!enabled && !canEnable)}
             onClick={() => void handleAction(enabled ? 'pause' : 'enable')}
             className={`relative h-[26px] w-[46px] rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
@@ -273,19 +281,43 @@ export function AgentToggle({
           )}
         </p>
       )}
-      {error && (
-        <p role="alert" className="max-w-md text-xs font-semibold text-red-600">
-          {error}
-        </p>
-      )}
-      {clinicId && !loading && !saved && (
-        <button
-          type="button"
-          onClick={() => setReadAttempt((attempt) => attempt + 1)}
-          className="text-xs font-bold text-brand-700 underline hover:text-brand-800"
-        >
-          Retry voice agent status
-        </button>
+      {/* The Home action row anchors feedback below both controls when they wrap. */}
+      {(error || canRetryStatus) && (
+        <div className="absolute inset-x-0 top-full z-10 mt-2 max-w-md rounded-xl border border-red-200 bg-white px-3 py-2.5 text-xs shadow-card">
+          <div className="flex items-start gap-3">
+            {error && (
+              <p
+                id={errorMessageId}
+                role="alert"
+                className="min-w-0 flex-1 break-words font-semibold text-red-700"
+              >
+                {error}
+              </p>
+            )}
+            {!canRetryStatus && (
+              <button
+                type="button"
+                aria-label="Dismiss voice agent error"
+                onClick={() => {
+                  setError(null);
+                  actionButtonRef.current?.focus();
+                }}
+                className="font-bold text-slate-600 hover:text-slate-900 hover:underline"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+          {canRetryStatus && (
+            <button
+              type="button"
+              onClick={() => setReadAttempt((attempt) => attempt + 1)}
+              className="mt-2 font-bold text-brand-700 underline hover:text-brand-800"
+            >
+              Retry voice agent status
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

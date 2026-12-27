@@ -1,15 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { replaceClinicHoursSchema } from '@vaidya/shared';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
-import { fetchClinicHours, replaceClinicHours } from '@/lib/api/clinic-clinical';
+import { fetchClinicHours, replaceClinicHours, type ClinicHoursApiRow } from '@/lib/api/clinic-clinical';
 import { ApiRequestError } from '@/lib/api/client';
 import { conflictsFromApiError } from '@/lib/api/conflict-helpers';
 import { dayLabel, getNewWorkingHoursTimes, toWorkingHoursWindows } from '@/lib/clinic-scheduling';
+import { ClinicSetupSnapshotContext } from './ClinicSetupSnapshotContext';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
 import { notifyClinicSetupUpdated } from './clinicSetupEvents';
@@ -24,7 +25,7 @@ type TimeSlot = {
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-function mapClinicHours(rows: Awaited<ReturnType<typeof fetchClinicHours>>): TimeSlot[] {
+function mapClinicHours(rows: readonly ClinicHoursApiRow[]): TimeSlot[] {
   return rows.map((row) => ({
     id: row.id,
     day: dayLabel(row.day_of_week),
@@ -38,6 +39,7 @@ export function ClinicHours() {
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
+  const readSetupSnapshot = useContext(ClinicSetupSnapshotContext);
 
   const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
@@ -56,7 +58,7 @@ export function ClinicHours() {
     : null;
   const editorError = error ?? (draft?.success === false ? draft.error.issues[0]?.message : null);
 
-  const loadHours = useCallback(async () => {
+  const loadHours = useCallback(async (initialHours?: readonly ClinicHoursApiRow[]) => {
     const request = beginLoad();
     if (!request) {
       return;
@@ -72,7 +74,7 @@ export function ClinicHours() {
     setLoading(true);
     setError(null);
     try {
-      const rows = await fetchClinicHours(clinicId, request.signal);
+      const rows = initialHours ?? (await fetchClinicHours(clinicId, request.signal));
       if (!request.isCurrent()) {
         return;
       }
@@ -99,9 +101,9 @@ export function ClinicHours() {
     setConflicts([]);
     setError(null);
     setSaving(false);
-    void loadHours();
+    void loadHours(readSetupSnapshot()?.hours);
     return cancelLoad;
-  }, [cancelLoad, loadHours]);
+  }, [cancelLoad, loadHours, readSetupSnapshot]);
 
   const handleEdit = () => {
     setNotice(null);

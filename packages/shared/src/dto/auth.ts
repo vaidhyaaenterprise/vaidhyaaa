@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { languageCodeSchema } from '../enums/language-codes';
 
+import { clinicLoginPasswordSchema, loginWithUsernamePasswordSchema } from './clinic-users';
 import { clinicNameSchema } from './clinic-profile';
 import { bookingModeSchema, answeringModeSchema } from './clinic-settings';
 import { uuidSchema } from './common';
@@ -221,6 +222,25 @@ export const resendPasswordResetCodeSchema = z.object({
   email: emailAddressSchema,
 });
 
+export const requestDoctorPasswordResetSchema = z.object({
+  username: loginWithUsernamePasswordSchema.shape.username.trim().min(1),
+});
+
+export const verifyDoctorPasswordResetCodeSchema = z.object({
+  challenge_id: uuidSchema,
+  otp: otpCodeSchema,
+});
+
+export const resetDoctorPasswordSchema = verifyDoctorPasswordResetCodeSchema
+  .extend({
+    new_password: clinicLoginPasswordSchema,
+    confirm_password: clinicLoginPasswordSchema,
+  })
+  .refine((value) => value.new_password === value.confirm_password, {
+    message: 'Passwords do not match.',
+    path: ['confirm_password'],
+  });
+
 export type SendVerificationCodeInput = z.infer<typeof sendVerificationCodeSchema>;
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
 export type ResendVerificationCodeInput = z.infer<typeof resendVerificationCodeSchema>;
@@ -228,6 +248,10 @@ export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type VerifyPasswordResetCodeInput = z.infer<typeof verifyPasswordResetCodeSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type ResendPasswordResetCodeInput = z.infer<typeof resendPasswordResetCodeSchema>;
+export type VerifyDoctorPasswordResetCodeInput = z.infer<
+  typeof verifyDoctorPasswordResetCodeSchema
+>;
+export type ResetDoctorPasswordInput = z.infer<typeof resetDoctorPasswordSchema>;
 
 export type RequestOtpInput = z.infer<typeof requestOtpSchema>;
 export type VerifyOtpInput = z.infer<typeof verifyOtpSchema>;

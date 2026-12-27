@@ -1,4 +1,25 @@
 import { bookingRecording } from './landing-booking-recording';
+import { emergencyRecording } from './landing-emergency-recording';
+import { feesRecording } from './landing-fees-recording';
+import { rescheduleRecording } from './landing-reschedule-recording';
+
+export type DemoLanguage = 'en' | 'ta' | 'hi';
+
+export type SampleCallRecording = {
+  src: string;
+  language: DemoLanguage;
+  audioLabel: string;
+  originalTranscriptLabel?: string;
+  duration: number;
+  outcomeAt: number;
+  cues: readonly {
+    start: number;
+    end: number;
+    speaker: 'agent' | 'patient';
+    originalLanguage?: 'ta' | 'en' | 'ta-Latn';
+    text: Record<DemoLanguage, string>;
+  }[];
+};
 
 export const demoScripts = {
   scenarios: [
@@ -18,221 +39,71 @@ export const demoScripts = {
       note: 'The caller confirmed the patient, doctor, date and time before the booking.',
       followUp: 'The booking appears in Appointments.',
       recording: bookingRecording,
+      inProgress: {
+        title: 'Booking in progress',
+        description: 'The appointment details appear when the agent confirms the booking.',
+      },
     },
     {
       id: 'reschedule',
       chip: 'Reschedule request',
-      eyebrow: 'Existing appointment · Approval needed',
+      eyebrow: 'Harsha Clinic · Existing appointment',
       outcomeTitle: 'Reschedule requested',
       outcomeBadge: 'Pending confirmation',
       tone: 'pending',
       rows: [
-        ['Patient', 'Ramesh'],
-        ['Doctor', 'Dr. Prem · Cardiology'],
-        ['Requested', 'Friday · 11:00 AM'],
-        ['Approval', 'Front desk · Pending confirmations'],
+        ['Patient', 'Pren'],
+        ['Doctor', 'Dr. Sachin'],
+        ['Original slot', '26 December 2026 · 9:30 AM'],
+        ['Requested slot', '28 December 2026 · 10:00 AM'],
       ],
-      note: 'Nothing changes on the calendar until your team approves it.',
-      followUp: 'Waits in “Needs your action” for a one-tap approval or decline.',
-      scripts: {
-        en: [
-          {
-            speaker: 'patient',
-            text: "This is Ramesh. I can't make tomorrow's appointment with Dr. Prem. Can I move it to Friday?",
-          },
-          {
-            speaker: 'agent',
-            text: "Of course. Dr. Prem's Friday schedule has 11:00 AM open. Shall I send a request to move tomorrow's appointment to Friday at 11:00 AM?",
-          },
-          {
-            speaker: 'patient',
-            text: 'Yes, Friday 11:00 works.',
-          },
-          {
-            speaker: 'agent',
-            text: "I've sent the reschedule request for Friday at 11:00 AM to the clinic. You'll get a WhatsApp confirmation as soon as the front desk approves it.",
-          },
-        ],
-        ta: [
-          {
-            speaker: 'patient',
-            text: 'நான் ரமேஷ் பேசுறேன். நாளை டாக்டர் பிரேமிடம் இருக்கிற அப்பாயின்ட்மென்டை வெள்ளிக்கிழமைக்கு மாத்திக்கலாமா?',
-          },
-          {
-            speaker: 'agent',
-            text: 'கண்டிப்பா. டாக்டர் பிரேமின் வெள்ளிக்கிழமை ஷெட்யூல்ல காலை 11:00 மணி காலியா இருக்கு. நாளைக்கு பதிலா வெள்ளிக்கிழமை காலை 11:00 மணிக்கு மாற்றம் கேட்கலாமா?',
-          },
-          {
-            speaker: 'patient',
-            text: 'ஆமா, வெள்ளிக்கிழமை 11:00 மணி சரி.',
-          },
-          {
-            speaker: 'agent',
-            text: 'வெள்ளிக்கிழமை காலை 11:00 மணிக்கு மாற்றம் செய்ய கிளினிக்குக்கு அனுப்பிட்டேன். ஃபிரண்ட் டெஸ்க் உறுதி செய்ததும் WhatsApp-ல தகவல் வரும்.',
-          },
-        ],
-        hi: [
-          {
-            speaker: 'patient',
-            text: 'मैं रमेश बोल रहा हूँ। कल डॉ. प्रेम के साथ जो अपॉइंटमेंट है, उसे शुक्रवार पर शिफ़्ट कर सकते हैं?',
-          },
-          {
-            speaker: 'agent',
-            text: 'जी ज़रूर। डॉ. प्रेम के शुक्रवार के शेड्यूल में सुबह 11:00 बजे खाली है। कल की जगह शुक्रवार सुबह 11:00 बजे का अनुरोध भेज दूँ?',
-          },
-          {
-            speaker: 'patient',
-            text: 'हाँ, शुक्रवार 11:00 बजे ठीक है।',
-          },
-          {
-            speaker: 'agent',
-            text: 'शुक्रवार सुबह 11:00 बजे के लिए री-शेड्यूल का अनुरोध क्लिनिक को भेज दिया है। फ़्रंट डेस्क मंज़ूरी देते ही WhatsApp पर पुष्टि मिल जाएगी।',
-          },
-        ],
+      note: 'The original appointment remains in place until the clinic approves the change.',
+      followUp: 'The clinic reviews the change under Reschedule / cancel requests.',
+      recording: rescheduleRecording,
+      inProgress: {
+        title: 'Reschedule in progress',
+        description: 'The requested slot appears when the agent submits the change.',
       },
     },
     {
       id: 'question',
       chip: 'Fees & hours',
-      eyebrow: 'Clinic question · Answered from your details',
+      eyebrow: 'Harsha Clinic · General consultation',
       outcomeTitle: 'Question answered',
       outcomeBadge: 'Resolved',
       tone: 'resolved',
       rows: [
-        ['Caller', 'Suresh'],
-        ['Topic', 'Fees · Doctor schedule'],
-        ['Source', 'Clinic settings'],
-        ['Staff time', 'None needed'],
+        ['Doctor', 'Dr. Sachin'],
+        ['Consultation fee', '₹200'],
+        ['Available on', '26 December 2026 · 9:00 AM–1:00 PM'],
+        ['Slot interval', 'Every 15 minutes'],
       ],
-      note: "Answers come only from the clinic's own details and knowledge base.",
-      followUp: 'No staff interruption — and no invented fee or timing.',
-      scripts: {
-        en: [
-          {
-            speaker: 'patient',
-            text: "What is Dr. Prem's consultation fee, and is he available on Saturday?",
-          },
-          {
-            speaker: 'agent',
-            text: "Dr. Prem's consultation fee is ₹600, and his Saturday OPD runs from 10:00 AM to 1:00 PM. Would you like me to book a slot?",
-          },
-          {
-            speaker: 'patient',
-            text: 'Not right now, thank you.',
-          },
-          {
-            speaker: 'agent',
-            text: "You're welcome. Call back anytime — Vaidhyaa answers day and night.",
-          },
-        ],
-        ta: [
-          {
-            speaker: 'patient',
-            text: 'டாக்டர் பிரேம் கன்சல்டேஷன் கட்டணம் எவ்வளவு? சனிக்கிழமை அவர் இருக்கிறாரா?',
-          },
-          {
-            speaker: 'agent',
-            text: 'டாக்டர் பிரேமின் கன்சல்டேஷன் கட்டணம் ₹600. சனிக்கிழமை காலை 10:00 முதல் மதியம் 1:00 வரை அவர் ஓபிடியில் இருப்பார். ஒரு அப்பாயின்ட்மென்ட் பதிவு செய்யவா?',
-          },
-          {
-            speaker: 'patient',
-            text: 'இப்போ வேணாம், நன்றி.',
-          },
-          {
-            speaker: 'agent',
-            text: 'சரி. எப்போ வேணும்னாலும் கூப்பிடுங்க — வைத்தியா இரவு பகல் எப்போதும் பதில் சொல்லும்.',
-          },
-        ],
-        hi: [
-          {
-            speaker: 'patient',
-            text: 'डॉ. प्रेम की कंसल्टेशन फ़ीस कितनी है? और शनिवार को वे आते हैं?',
-          },
-          {
-            speaker: 'agent',
-            text: 'डॉ. प्रेम की कंसल्टेशन फ़ीस ₹600 है, और शनिवार को उनका OPD सुबह 10:00 से दोपहर 1:00 बजे तक रहता है। क्या अपॉइंटमेंट बुक कर दूँ?',
-          },
-          {
-            speaker: 'patient',
-            text: 'अभी नहीं, धन्यवाद।',
-          },
-          {
-            speaker: 'agent',
-            text: 'ठीक है। जब भी ज़रूरत हो कॉल कीजिए — वैद्या दिन-रात उपलब्ध है।',
-          },
-        ],
+      note: 'The caller ended the call before choosing an appointment time.',
+      followUp: 'Staff can review the call summary in Call Inbox.',
+      recording: feesRecording,
+      inProgress: {
+        title: 'Checking fees and hours',
+        description: 'The details appear once the agent answers both questions.',
       },
     },
     {
       id: 'emergency',
       chip: 'Emergency call',
-      eyebrow: 'Safety first · After hours',
-      outcomeTitle: 'Emergency alert raised',
+      eyebrow: 'Harsha Clinic · Urgent call',
+      outcomeTitle: 'Emergency guidance given',
       outcomeBadge: 'Urgent',
       tone: 'urgent',
       rows: [
-        ['Caller', 'Ravi'],
-        ['Concern', 'Severe chest pain · 11 PM'],
-        ['Guidance', 'Emergency care, immediately'],
-        ['Staff alert', 'Emergency alert recorded'],
+        ['Concern', 'Severe chest pain'],
+        ['Guidance', 'Immediate emergency care'],
+        ['Appointment', 'None booked'],
       ],
-      note: 'Routine booking is skipped. Emergency help is never delayed.',
-      followUp: 'Logged as an emergency outcome and sent to staff as an alert.',
-      scripts: {
-        en: [
-          {
-            speaker: 'patient',
-            text: "It's 11 PM and my father has severe chest pain and is sweating. Can I get an appointment now?",
-          },
-          {
-            speaker: 'agent',
-            text: "Please don't wait for an appointment — take him to the nearest emergency department right away, or call your local emergency number now. I'm recording this as an emergency alert for the clinic with your details.",
-          },
-          {
-            speaker: 'patient',
-            text: "Okay, we're going to the hospital now.",
-          },
-          {
-            speaker: 'agent',
-            text: 'Please go now. Take his ID and current medicines if you can. The clinic team has been alerted.',
-          },
-        ],
-        ta: [
-          {
-            speaker: 'patient',
-            text: 'இப்போ இரவு 11 மணி. அப்பாவுக்கு நெஞ்சில் கடுமையான வலி, வியர்க்கிறார். இப்போ அப்பாயின்ட்மென்ட் கிடைக்குமா?',
-          },
-          {
-            speaker: 'agent',
-            text: 'அப்பாயின்ட்மென்டுக்காக காத்திருக்காதீங்க — உடனே அருகில் உள்ள அவசர சிகிச்சை பிரிவுக்கு அழைத்துச் செல்லுங்கள், அல்லது உங்கள் பகுதி அவசர எண்ணை இப்போதே அழையுங்கள். உங்கள் விவரங்களை கிளினிக்குக்கு அவசர எச்சரிக்கையாக பதிவு செய்துவிட்டேன்.',
-          },
-          {
-            speaker: 'patient',
-            text: 'சரி, இப்போவே ஆஸ்பத்திரைக்கு கூட்டிட்டு போறோம்.',
-          },
-          {
-            speaker: 'agent',
-            text: 'உடனே செல்லுங்கள். முடிந்தால் அவரது அடையாள அட்டையும் தற்போதைய மருந்துகளும் எடுத்துக்கொள்ளுங்கள். கிளினிக் குழுவுக்கு தகவல் சொல்லிட்டேன்.',
-          },
-        ],
-        hi: [
-          {
-            speaker: 'patient',
-            text: 'रात के 11 बज रहे हैं। पापा को सीने में तेज़ दर्द है और पसीना आ रहा है। क्या अभी अपॉइंटमेंट मिल सकता है?',
-          },
-          {
-            speaker: 'agent',
-            text: 'अपॉइंटमेंट का इंतज़ार मत कीजिए — उन्हें तुरंत नज़दीकी इमरजेंसी विभाग ले जाइए, या अपने इलाके का इमरजेंसी नंबर अभी डायल कीजिए। मैंने आपकी जानकारी क्लिनिक के इमरजेंसी अलर्ट में दर्ज कर दी है।',
-          },
-          {
-            speaker: 'patient',
-            text: 'ठीक है, हम अभी अस्पताल जा रहे हैं।',
-          },
-          {
-            speaker: 'agent',
-            text: 'बिना देर किए जाइए। हो सके तो उनका आईडी कार्ड और चल रही दवाइयाँ साथ रखिए। क्लिनिक टीम को सूचना दे दी गई है।',
-          },
-        ],
+      note: 'The agent directed the caller to the nearest emergency department.',
+      followUp: 'Staff can review the call summary in Call Inbox.',
+      recording: emergencyRecording,
+      inProgress: {
+        title: 'Call in progress',
+        description: 'The outcome appears when the agent gives emergency guidance.',
       },
     },
   ],

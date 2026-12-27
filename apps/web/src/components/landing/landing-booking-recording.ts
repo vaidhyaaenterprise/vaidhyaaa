@@ -1,15 +1,11 @@
-type BookingCue = {
-  start: number;
-  end: number;
-  speaker: 'agent' | 'patient';
-  text: Record<'en' | 'ta' | 'hi', string>;
-};
+import type { SampleCallRecording } from './landing-demo-scripts';
 
-export const bookingRecording = {
+export const bookingRecording: SampleCallRecording = {
   src: '/audio/appointment-booking.mp3',
   language: 'ta',
+  audioLabel: 'Tamil audio',
   duration: 141.79,
-  confirmedAt: 122.74,
+  outcomeAt: 122.74,
   // Times are measured in the published MP3, including its encoder delay.
   cues: [
     {
@@ -228,5 +224,5 @@ export const bookingRecording = {
       speaker: 'patient',
       text: { ta: 'No.', en: 'No.', hi: 'नहीं।' },
     },
-  ] as const satisfies readonly BookingCue[],
-} as const;
+  ],
+};

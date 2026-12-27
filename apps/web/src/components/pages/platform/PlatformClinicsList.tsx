@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useIsPlatformAdmin } from '@/hooks/useActiveClinicId';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
-import { formatClinicDateTime } from '@/lib/clinic-time';
+import { formatClinicDate } from '@/lib/clinic-time';
 import {
   activatePlatformClinic,
   assignClinicAgentNumber,
@@ -325,11 +325,7 @@ export function PlatformClinicsList() {
                       <>
                         Deleted{' '}
                         <time dateTime={clinic.deletedAt}>
-                          {formatClinicDateTime(clinic.deletedAt, clinic.timezone, {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
+                          {formatClinicDate(clinic.deletedAt, clinic.timezone)}
                         </time>
                       </>
                     ) : (

@@ -18,6 +18,19 @@ export async function loginWithUsernamePassword(
   );
 }
 
+export function changeDoctorTemporaryPassword(
+  username: string,
+  password: string,
+  newPassword: string,
+  confirmPassword: string,
+) {
+  return apiPost<PortalSession>(
+    '/v1/auth/change-temporary-password',
+    { username, password, new_password: newPassword, confirm_password: confirmPassword },
+    { retryRateLimited: false },
+  );
+}
+
 export function revokePortalSession(signal: AbortSignal) {
   return apiRequest<{ ok: true }>('/v1/auth/logout', { method: 'POST', signal });
 }
@@ -92,5 +105,34 @@ export async function resetPassword(email: string, otp: string, newPassword: str
     otp,
     new_password: newPassword,
     confirm_password: newPassword,
+  });
+}
+
+export function requestDoctorPasswordReset(username: string) {
+  return apiPost<{ challenge_id: string }>(
+    '/v1/auth/doctor-password-reset/request',
+    { username },
+    { retryRateLimited: false },
+  );
+}
+
+export function verifyDoctorPasswordResetCode(challengeId: string, otp: string) {
+  return apiPost<{ ok: true }>('/v1/auth/doctor-password-reset/verify', {
+    challenge_id: challengeId,
+    otp,
+  });
+}
+
+export function resetDoctorPassword(
+  challengeId: string,
+  otp: string,
+  newPassword: string,
+  confirmPassword: string,
+) {
+  return apiPost<{ ok: true }>('/v1/auth/doctor-password-reset/complete', {
+    challenge_id: challengeId,
+    otp,
+    new_password: newPassword,
+    confirm_password: confirmPassword,
   });
 }

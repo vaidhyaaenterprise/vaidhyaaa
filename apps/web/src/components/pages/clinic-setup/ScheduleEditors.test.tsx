@@ -393,7 +393,7 @@ describe('HolidaySetup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(
       screen.getAllByLabelText('Holiday date').map((input) => (input as HTMLInputElement).value),
-    ).toEqual(['2026-10-24', '2026-10-25']);
+    ).toEqual(['24/10/2026', '25/10/2026']);
     expect(screen.queryByDisplayValue('Completed holiday')).not.toBeInTheDocument();
     expect(patchHoliday).not.toHaveBeenCalled();
   });

@@ -95,7 +95,7 @@ for (const width of [1440, 390]) {
     await expect(panel.getByRole('button', { name: 'Close call details' })).toBeFocused();
     await expect(panel.getByText('Patient 28', { exact: true })).toBeVisible();
     expect(activityRequests).toEqual([]);
-    await expect(panel.getByText('28 Oct 2026 at 9:30 AM')).toBeVisible();
+    await expect(panel.getByText('28/10/2026 at 9:30 AM')).toBeVisible();
     const bounds = await panel.boundingBox();
     expect(bounds?.y).toBe(0);
     expect(bounds?.height).toBeLessThanOrEqual(800);
@@ -117,7 +117,7 @@ for (const width of [1440, 390]) {
     await detailsBody.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await expect(panel.getByText('28 Oct 2026 at 9:30 AM')).toBeInViewport();
+    await expect(panel.getByText('28/10/2026 at 9:30 AM')).toBeInViewport();
     await expect(panel.getByRole('button', { name: 'Close call details' })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,

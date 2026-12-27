@@ -518,16 +518,31 @@ export class UsersRepository {
     return this.db.select().from(users).where(eq(users.id, userId)).limit(1);
   }
 
-  updatePasswordHash(userId: string, input: { hash: string; salt: string }) {
+  updatePasswordHash(
+    userId: string,
+    input: { hash: string; salt: string; expectedTemporaryPasswordVersion?: number },
+  ) {
     return this.db
       .update(users)
       .set({
         passwordHash: input.hash,
         passwordSalt: input.salt,
+        passwordChangeRequired: false,
         sessionVersion: sql`${users.sessionVersion} + 1`,
         updatedAt: new Date(),
       })
-      .where(and(eq(users.id, userId), eq(users.active, true)))
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.active, true),
+          input.expectedTemporaryPasswordVersion === undefined
+            ? undefined
+            : and(
+                eq(users.passwordChangeRequired, true),
+                eq(users.sessionVersion, input.expectedTemporaryPasswordVersion),
+              ),
+        ),
+      )
       .returning();
   }
 }

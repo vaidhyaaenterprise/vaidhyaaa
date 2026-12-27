@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { AppError } from '@vaidya/shared';
+import { AppError, type DashboardAppointmentsResponse } from '@vaidya/shared';
 
 import {
   appointmentRequests,
@@ -325,6 +325,35 @@ export class AppointmentsService {
         ...(visit?.advice !== undefined ? { advice: visit.advice } : {}),
       };
     });
+  }
+
+  async getDashboardAppointments(input: {
+    clinicId: string;
+    doctorId?: string;
+  }): Promise<DashboardAppointmentsResponse> {
+    // Preserve the appointment list's catch-up before reading current statuses.
+    await this.repos.appointmentLifecycle.markPastConfirmedNoShows(input.clinicId);
+    const dashboard = await this.repos.appointmentLifecycle.getDashboardAppointments({
+      ...input,
+      now: new Date(),
+    });
+
+    return {
+      clinic_date: dashboard.clinicDate,
+      has_appointments: dashboard.hasAppointments,
+      appointments: dashboard.appointments.map((appointment) => ({
+        id: appointment.id,
+        patient_name: appointment.patientName,
+        patient_phone: appointment.patientPhone,
+        doctor_id: appointment.doctorId,
+        doctor_name: appointment.doctorName ?? 'Doctor',
+        service_name: appointment.serviceName ?? 'Service',
+        appointment_start: appointment.appointmentStart,
+        reason_for_visit: appointment.reasonForVisit,
+        status: appointment.status,
+        created_at: appointment.createdAt.toISOString(),
+      })),
+    };
   }
 
   async getDoctorAnalytics(input: {

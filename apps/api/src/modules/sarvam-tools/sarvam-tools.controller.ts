@@ -327,8 +327,14 @@ export class SarvamToolsController {
 
     // Accept both caller_phone and caller_number for the caller's number.
     const callerPhone = readString(callerPhoneParam) ?? readString(callerNumberParam);
-    const verifiedCallerPhone =
-      callerPhone && patientLookupPhoneVariants(callerPhone) ? callerPhone : undefined;
+    const callerPhoneVariants = callerPhone ? patientLookupPhoneVariants(callerPhone) : null;
+    const verifiedCallerPhone = callerPhone && callerPhoneVariants ? callerPhone : undefined;
+    const normalizedCallerPhone = callerPhoneVariants?.[0];
+    const responseCallerPhone =
+      normalizedCallerPhone?.length === 10 &&
+      callerPhoneVariants?.includes(`91${normalizedCallerPhone}`)
+        ? normalizedCallerPhone
+        : (verifiedCallerPhone ?? '');
     const interactionId = readSarvamInteractionId(interactionIdParam);
     let sessionId: string;
     if (interactionId && verifiedCallerPhone) {
@@ -358,7 +364,7 @@ export class SarvamToolsController {
       sessionId,
       clinicId: clinic.id,
       callerPhoneVerified: Boolean(verifiedCallerPhone),
-      callerPhone: verifiedCallerPhone ?? '',
+      callerPhone: responseCallerPhone,
       clinicName: clinic.name,
       currentDate: formatDateInTimezone(new Date(), timezone),
       timezone,

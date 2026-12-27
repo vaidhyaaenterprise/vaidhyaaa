@@ -73,6 +73,14 @@ function validateAvailableSlotQuery(request: FastifyRequest) {
   return null;
 }
 
+function appointmentDoctorId(auth: AuthContext, clinicId: string): string | undefined {
+  if (auth.clinicRole !== 'doctor') return undefined;
+  if (!auth.doctorId || auth.clinicId !== clinicId) {
+    throw new AppError('FORBIDDEN', 'A doctor profile for this clinic is required.');
+  }
+  return auth.doctorId;
+}
+
 @Controller('clinics/:clinicId/appointments')
 @ClinicScoped()
 export class AppointmentsController {
@@ -92,21 +100,31 @@ export class AppointmentsController {
     @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
     @Query('date') date?: string,
   ) {
-    const auth = getAuthContext(request);
-    if (auth.clinicRole === 'doctor' && (!auth.doctorId || auth.clinicId !== clinicId)) {
-      throw new AppError('FORBIDDEN', 'A doctor profile for this clinic is required.');
-    }
+    const doctorId = appointmentDoctorId(getAuthContext(request), clinicId);
     const statuses = status
       ?.split(',')
       .map((value) => value.trim())
       .filter(Boolean);
     const appointments = await this.appointmentsService.listAppointments({
       clinicId,
-      ...(auth.clinicRole === 'doctor' && auth.doctorId ? { doctorId: auth.doctorId } : {}),
+      ...(doctorId ? { doctorId } : {}),
       ...(statuses?.length ? { status: statuses } : {}),
       ...(date !== undefined ? { date } : {}),
     });
     return { appointments };
+  }
+
+  @Get('dashboard')
+  @Roles('clinic_admin', 'doctor')
+  async getDashboardAppointments(
+    @Param('clinicId') clinicId: string,
+    @Req() request: FastifyRequest & { [AUTH_CONTEXT_KEY]?: AuthContext },
+  ) {
+    const doctorId = appointmentDoctorId(getAuthContext(request), clinicId);
+    return this.appointmentsService.getDashboardAppointments({
+      clinicId,
+      ...(doctorId ? { doctorId } : {}),
+    });
   }
 
   @Get('analytics')

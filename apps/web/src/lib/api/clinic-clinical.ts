@@ -163,8 +163,13 @@ export type PatientHistoryApiRow = {
   history: PatientHistoryItemApiRow[];
 };
 
-export async function fetchDoctors(clinicId: string, signal?: AbortSignal) {
-  const data = await apiGet<{ doctors: DoctorApiRow[] }>(clinicPath(clinicId, '/doctors'), signal);
+export async function fetchDoctors(
+  clinicId: string,
+  signal?: AbortSignal,
+  purpose?: 'manual-booking',
+) {
+  const path = purpose === 'manual-booking' ? '/doctors?purpose=manual-booking' : '/doctors';
+  const data = await apiGet<{ doctors: DoctorApiRow[] }>(clinicPath(clinicId, path), signal);
   return data.doctors;
 }
 

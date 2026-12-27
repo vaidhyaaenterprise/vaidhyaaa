@@ -7,6 +7,28 @@ import {
 
 import { auditTimestampsSchema, dateSchema, timestamptzSchema, uuidSchema } from './common';
 
+export const APPOINTMENT_ACTIVITY_RETENTION_DAYS = 3;
+export const DASHBOARD_NEXT_APPOINTMENTS_LIMIT = 3;
+
+export type DashboardAppointmentRow = {
+  id: string;
+  patient_name: string;
+  patient_phone: string | null;
+  doctor_id: string;
+  doctor_name: string;
+  service_name: string;
+  appointment_start: string;
+  reason_for_visit: string;
+  status: string;
+  created_at: string;
+};
+
+export type DashboardAppointmentsResponse = {
+  clinic_date: string | null;
+  has_appointments: boolean;
+  appointments: DashboardAppointmentRow[];
+};
+
 export const appointmentResponseSchema = z
   .object({
     id: uuidSchema,

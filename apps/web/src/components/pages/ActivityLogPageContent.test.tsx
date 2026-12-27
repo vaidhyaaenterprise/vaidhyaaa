@@ -74,7 +74,7 @@ describe('clinic admin Activity Log', () => {
   it('shows clinic admins and doctors together with actor names and retained doctor options', async () => {
     render(<ActivityLogPageContent />);
     expect(await screen.findByText('Updated clinic information.')).toBeInTheDocument();
-    expect(screen.getByText('22 Nov 2026, 2:30 pm')).toHaveAttribute(
+    expect(screen.getByText('22/11/2026, 2:30 pm')).toHaveAttribute(
       'datetime',
       '2026-11-22T09:00:00.000Z',
     );
@@ -188,8 +188,8 @@ describe('clinic admin Activity Log', () => {
 
     fireEvent.change(to, { target: { value: '2026-12-24' } });
     expect(screen.getByRole('alert')).toHaveTextContent('From date must be on or before To date.');
-    expect(from).toHaveValue('2026-12-25');
-    expect(to).toHaveValue('2026-12-24');
+    expect(from).toHaveValue('25/12/2026');
+    expect(to).toHaveValue('24/12/2026');
     expect(fromOnlySignal.aborted).toBe(true);
     expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'asc' } });
@@ -200,8 +200,8 @@ describe('clinic admin Activity Log', () => {
 
     fireEvent.change(from, { target: { value: '2026-12-26' } });
     expect(screen.getByRole('alert')).toHaveTextContent('cannot be in the future');
-    expect(from).toHaveValue('2026-12-26');
-    expect(to).toHaveValue('2026-12-24');
+    expect(from).toHaveValue('26/12/2026');
+    expect(to).toHaveValue('24/12/2026');
     expect(fetchActivity).toHaveBeenCalledTimes(2);
 
     fireEvent.change(from, { target: { value: '2026-12-24' } });

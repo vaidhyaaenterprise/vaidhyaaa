@@ -22,6 +22,7 @@ import {
   type UpdateClinicUserLoginInput,
 } from '@vaidya/shared';
 
+import { DOCTOR_PASSWORD_RESET_PURPOSE } from '../../common/constants/auth.constants';
 import { deriveLoginNumber, hashPassword } from '../../common/crypto/password';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { UserManagementEmailService } from '../notification/user-management-email.service';
@@ -162,6 +163,7 @@ export class ClinicUsersService {
             username,
             passwordHash: hash,
             passwordSalt: salt,
+            passwordChangeRequired: input.role === 'doctor',
             active: true,
           })
           .returning();
@@ -279,7 +281,13 @@ export class ClinicUsersService {
         const updates: Partial<
           Pick<
             typeof users.$inferInsert,
-            'name' | 'phone' | 'username' | 'passwordHash' | 'passwordSalt' | 'updatedAt'
+            | 'name'
+            | 'phone'
+            | 'username'
+            | 'passwordHash'
+            | 'passwordSalt'
+            | 'passwordChangeRequired'
+            | 'updatedAt'
           >
         > = {};
 
@@ -299,6 +307,7 @@ export class ClinicUsersService {
           const { hash, salt } = hashPassword(input.password);
           updates.passwordHash = hash;
           updates.passwordSalt = salt;
+          updates.passwordChangeRequired = target.membership.role === 'doctor';
           changedFields.push('password');
         }
 
@@ -326,14 +335,19 @@ export class ClinicUsersService {
 
         let updatedMembership = target.membership;
         if (input.phone !== undefined && target.membership.role === 'doctor') {
-          if (input.phone !== target.membership.notificationPhone) changedFields.push('phone');
+          const phoneChanged = input.phone !== target.membership.notificationPhone;
+          if (phoneChanged) {
+            changedFields.push('phone');
+            await this.repos.auth.invalidateActiveOtpChallenges(
+              `${DOCTOR_PASSWORD_RESET_PURPOSE}:${target.user.id}`,
+              tx,
+            );
+          }
           const [membership] = await tx
             .update(clinicUsers)
             .set({
               notificationPhone: input.phone,
-              ...(input.phone !== target.membership.notificationPhone
-                ? { notificationPhoneVerifiedAt: null }
-                : {}),
+              ...(phoneChanged ? { notificationPhoneVerifiedAt: null } : {}),
               updatedAt: new Date(),
             })
             .where(
@@ -463,6 +477,7 @@ export class ClinicUsersService {
             username: replacementUsername,
             passwordHash: null,
             passwordSalt: null,
+            passwordChangeRequired: false,
             active: false,
             updatedAt: now,
           })

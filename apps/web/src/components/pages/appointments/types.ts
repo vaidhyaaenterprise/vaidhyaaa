@@ -8,22 +8,25 @@ export type AppointmentSource = 'agent' | 'manual' | 'admin';
 export type RoutingSource = 'voice_bot' | 'manual_booking' | 'admin_override';
 export type VisitType = 'new' | 'follow_up';
 
-export interface Appointment {
+export interface DashboardAppointment {
   id: string;
   patientName: string;
   patientPhone: string;
   doctorId: string;
   doctorName: string;
-  serviceId: string;
   serviceName: string;
   appointmentDate: string;
   appointmentTime: string;
   reasonForVisit: string;
+  status: AppointmentStatus;
+  bookedAt: string;
+}
+
+export interface Appointment extends DashboardAppointment {
+  serviceId: string;
   visitType: VisitType;
   routingSource: RoutingSource;
   source: AppointmentSource;
-  status: AppointmentStatus;
-  bookedAt: string;
   hasHistory: boolean;
   overrideReason?: string;
 }

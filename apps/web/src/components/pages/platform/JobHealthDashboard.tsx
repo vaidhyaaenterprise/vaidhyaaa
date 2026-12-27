@@ -7,7 +7,7 @@ import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useIsPlatformAdmin } from '@/hooks/useActiveClinicId';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { fetchPlatformJobHealth } from '@/lib/api/clinic-clinical';
-import { formatClinicDateTime } from '@/lib/clinic-time';
+import { CLINIC_DATE_OPTIONS, formatClinicDateTime } from '@/lib/clinic-time';
 
 import type { JobHealth, JobRunLog } from './types';
 
@@ -339,9 +339,7 @@ export function JobHealthDashboard() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-700">
                     {formatClinicDateTime(log.startedAt, DEFAULT_CLINIC_TIMEZONE, {
-                      day: 'numeric',
-                      month: 'numeric',
-                      year: 'numeric',
+                      ...CLINIC_DATE_OPTIONS,
                       hour: 'numeric',
                       minute: '2-digit',
                       second: '2-digit',

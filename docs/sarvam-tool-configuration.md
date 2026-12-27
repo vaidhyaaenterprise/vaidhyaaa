@@ -95,6 +95,8 @@ Set the `X-Sarvam-Interaction-Id` header to Sarvam’s built-in **Interaction ID
 | `timing.hoursSummary` | `clinic_hours_summary` |
 | `location.address` | `clinic_address` |
 
+For Indian caller IDs, `callerPhone` returns the 10-digit number.
+
 The last four clinic identity/details mappings match the screenshot's naming. Add the other mappings too; clinic ID alone does not supply the date reference or success signal.
 
 ## 2. recommend_service

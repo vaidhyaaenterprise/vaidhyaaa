@@ -3,10 +3,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
+import { DateInput } from '@/components/ui/DateInput';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { formatDoctorName } from '@/lib/doctor-name';
 import { formatActivitySummary } from '@/lib/activity-display';
-import { formatClinicDateTime } from '@/lib/clinic-time';
+import { formatClinicDate, formatClinicDateTime } from '@/lib/clinic-time';
 import { fetchDoctorActivity, type DoctorActivityPage } from '@/lib/api/doctor-activity';
 import {
   fetchClinicActivity,
@@ -73,14 +74,6 @@ function validateDates({ from, to }: Filters, { earliestDate, todayDate }: Activ
     return { from: true, to: true, message: 'From date must be on or before To date.' };
   }
   return null;
-}
-
-function activityDate(value: string, timezone: string) {
-  return formatClinicDateTime(value, timezone, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
 }
 
 export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
@@ -264,34 +257,40 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                   </select>
                 </label>
               ) : null}
-              <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
-                From
-                <input
-                  type="date"
+              <div className="min-w-0">
+                <label htmlFor={`${filterErrorId}-from`} className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                  From
+                </label>
+                <DateInput
+                  id={`${filterErrorId}-from`}
+                  calendarLabel="Open start date calendar"
                   value={draftFilters.from}
                   min={page?.earliestDate}
                   max={page?.todayDate}
                   disabled={!page}
                   aria-invalid={dateError?.from || undefined}
                   aria-describedby={dateError?.from ? filterErrorId : undefined}
-                  onChange={(event) => editFilters({ from: event.target.value })}
-                  className={INPUT_CLASS}
+                  onValueChange={(date) => editFilters({ from: date })}
+                  className={`${INPUT_CLASS} focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-100`}
                 />
-              </label>
-              <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
-                To
-                <input
-                  type="date"
+              </div>
+              <div className="min-w-0">
+                <label htmlFor={`${filterErrorId}-to`} className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                  To
+                </label>
+                <DateInput
+                  id={`${filterErrorId}-to`}
+                  calendarLabel="Open end date calendar"
                   value={draftFilters.to}
                   min={page?.earliestDate}
                   max={page?.todayDate}
                   disabled={!page}
                   aria-invalid={dateError?.to || undefined}
                   aria-describedby={dateError?.to ? filterErrorId : undefined}
-                  onChange={(event) => editFilters({ to: event.target.value })}
-                  className={INPUT_CLASS}
+                  onValueChange={(date) => editFilters({ to: date })}
+                  className={`${INPUT_CLASS} focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-100`}
                 />
-              </label>
+              </div>
               <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Sort by
                 <select
@@ -392,10 +391,10 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
               ) : (
                 <ol className="space-y-3">
                   {page.entries.map((entry, index) => {
-                    const day = activityDate(entry.occurredAt, page.timezone);
+                    const day = formatClinicDate(entry.occurredAt, page.timezone);
                     const previous = page.entries[index - 1];
                     const showDay =
-                      !previous || activityDate(previous.occurredAt, page.timezone) !== day;
+                      !previous || formatClinicDate(previous.occurredAt, page.timezone) !== day;
                     return (
                       <li key={entry.id}>
                         {showDay ? (

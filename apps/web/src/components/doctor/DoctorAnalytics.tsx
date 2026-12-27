@@ -292,7 +292,9 @@ export function AnalyticsDashboard({
               {monthlySummary.length ? (
                 monthlySummary.map((row) => (
                   <tr key={row.period_start} className="even:bg-slate-50">
-                    <td className="px-3 py-3 text-sm font-bold text-slate-900">{row.label}</td>
+                    <td className="px-3 py-3 text-sm font-bold text-slate-900">
+                      {formatTrendPeriod(row, 'monthly')}
+                    </td>
                     <td className="px-3 py-3 text-sm text-slate-700">{row.total}</td>
                     <td className="px-3 py-3">
                       <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-[10px] py-0.5 text-xs font-extrabold text-blue-700">
@@ -790,9 +792,9 @@ function TrendChart({
         axis={<TrendDateAxis data={data} groupBy={groupBy} />}
       >
         {chartType === 'bar' ? (
-          <TrendBars data={data} series={series} scale={scale} />
+          <TrendBars data={data} series={series} scale={scale} groupBy={groupBy} />
         ) : (
-          <TrendLines data={data} series={series} scale={scale} />
+          <TrendLines data={data} series={series} scale={scale} groupBy={groupBy} />
         )}
         <TrendInteractionLayer
           key={chartType}
@@ -819,9 +821,10 @@ type TrendPlotProps = {
   data: DoctorAnalyticsPoint[];
   series: TrendSeries;
   scale: CountScale;
+  groupBy: GroupBy;
 };
 
-function TrendBars({ data, series, scale }: TrendPlotProps) {
+function TrendBars({ data, series, scale, groupBy }: TrendPlotProps) {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-end">
       {data.map((point) => (
@@ -835,7 +838,7 @@ function TrendBars({ data, series, scale }: TrendPlotProps) {
                   height: `${(point[item.key] / scale.max) * 100}%`,
                   background: item.color,
                 }}
-                title={`${point.label}: ${item.label} ${point[item.key]}`}
+                title={`${formatTrendPeriod(point, groupBy)}: ${item.label} ${point[item.key]}`}
               />
             ))}
           </div>
@@ -845,7 +848,7 @@ function TrendBars({ data, series, scale }: TrendPlotProps) {
   );
 }
 
-function TrendLines({ data, series, scale }: TrendPlotProps) {
+function TrendLines({ data, series, scale, groupBy }: TrendPlotProps) {
   const seriesPoints = series.map((item) => ({
     ...item,
     points: data.map((point, index) => {
@@ -889,7 +892,7 @@ function TrendLines({ data, series, scale }: TrendPlotProps) {
               vectorEffect="non-scaling-stroke"
             >
               <title>
-                {point.point.label}: {series.label} {point.value}
+                {formatTrendPeriod(point.point, groupBy)}: {series.label} {point.value}
               </title>
             </circle>
           )),

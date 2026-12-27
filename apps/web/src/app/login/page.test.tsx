@@ -3,7 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LoginPage from './page';
 
-import { loginWithUsernamePassword } from '@/lib/api/auth';
+import {
+  changeDoctorTemporaryPassword,
+  forgotPassword,
+  loginWithUsernamePassword,
+  requestDoctorPasswordReset,
+  resetDoctorPassword,
+  verifyDoctorPasswordResetCode,
+} from '@/lib/api/auth';
+import { ApiRequestError } from '@/lib/api/client';
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -21,11 +29,20 @@ vi.mock('@/components/auth/AuthProvider', () => ({
     establishSession: mocks.establishSession,
   }),
 }));
-vi.mock('@/components/auth/ForgotPasswordFlow', () => ({ ForgotPasswordFlow: () => null }));
 vi.mock('@/components/auth/RegisterClinicForm', () => ({
   RegisterClinicForm: () => <form aria-label="Register your clinic" />,
 }));
-vi.mock('@/lib/api/auth', () => ({ loginWithUsernamePassword: vi.fn() }));
+vi.mock('@/lib/api/auth', () => ({
+  changeDoctorTemporaryPassword: vi.fn(),
+  forgotPassword: vi.fn(),
+  loginWithUsernamePassword: vi.fn(),
+  requestDoctorPasswordReset: vi.fn(),
+  resendPasswordResetCode: vi.fn(),
+  resetDoctorPassword: vi.fn(),
+  resetPassword: vi.fn(),
+  verifyDoctorPasswordResetCode: vi.fn(),
+  verifyPasswordResetCode: vi.fn(),
+}));
 
 const admin = {
   clinic_id: '00000000-0000-4000-8000-000000000301',
@@ -66,7 +83,7 @@ afterEach(() => {
 });
 
 function enterCredentials(submitWith: 'button' | 'form' = 'button') {
-  fireEvent.change(screen.getByPlaceholderText('Email Address'), { target: { value: user.email } });
+  fireEvent.change(screen.getByLabelText('Username or email'), { target: { value: user.email } });
   fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'test-password' } });
   if (submitWith === 'form') {
     // Browsers submit this same form when Enter is pressed in either credential field.
@@ -177,5 +194,99 @@ describe('role-specific sign-in', () => {
     expect(mocks.establishSession).not.toHaveBeenCalled();
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it('asks a doctor to replace the temporary password before establishing a session', async () => {
+    vi.mocked(loginWithUsernamePassword).mockRejectedValueOnce(
+      new ApiRequestError({
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        message: 'Set a new password to finish signing in.',
+      }),
+    );
+    vi.mocked(changeDoctorTemporaryPassword).mockResolvedValue({
+      session_id: 'changed-session',
+      user,
+      clinics: [doctor],
+    });
+    render(<LoginPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Doctor' }));
+    enterCredentials();
+
+    expect(await screen.findByRole('heading', { name: 'Set your new password' })).toBeVisible();
+    expect(mocks.establishSession).not.toHaveBeenCalled();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Set password and sign in' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('New password'), {
+      target: { value: 'private-password' },
+    });
+    fireEvent.change(screen.getByLabelText('Confirm password'), {
+      target: { value: 'private-password' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Set password and sign in' }));
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/doctor'));
+    expect(changeDoctorTemporaryPassword).toHaveBeenCalledWith(
+      user.email,
+      'test-password',
+      'private-password',
+      'private-password',
+    );
+    expect(mocks.establishSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        session_id: 'changed-session',
+        clinics: [doctor],
+      }),
+    );
+  });
+
+  it('lets a doctor request a WhatsApp code by username, verify it, and reset the password', async () => {
+    vi.mocked(requestDoctorPasswordReset).mockResolvedValue({
+      challenge_id: 'doctor-reset-challenge',
+    });
+    vi.mocked(verifyDoctorPasswordResetCode).mockResolvedValue({ ok: true });
+    vi.mocked(resetDoctorPassword).mockResolvedValue({ ok: true });
+    render(<LoginPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Doctor' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+    fireEvent.change(screen.getByLabelText('Username or email'), {
+      target: { value: 'doctor.kumar.1000' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send WhatsApp code' }));
+
+    const codeInput = await screen.findByLabelText('Verification Code');
+    expect(requestDoctorPasswordReset).toHaveBeenCalledWith('doctor.kumar.1000');
+    expect(forgotPassword).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /Resend Code available/ })).toBeDisabled();
+    fireEvent.change(codeInput, { target: { value: '482913' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    const passwordInput = await screen.findByLabelText('New Password');
+    expect(verifyDoctorPasswordResetCode).toHaveBeenCalledWith('doctor-reset-challenge', '482913');
+    fireEvent.change(passwordInput, { target: { value: 'recovered-password' } });
+    fireEvent.change(screen.getByLabelText('Confirm Password'), {
+      target: { value: 'recovered-password' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Password' }));
+
+    expect(await screen.findByRole('heading', { name: 'Password reset complete' })).toBeVisible();
+    expect(resetDoctorPassword).toHaveBeenCalledWith(
+      'doctor-reset-challenge',
+      '482913',
+      'recovered-password',
+      'recovered-password',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Login' }));
+    expect(screen.getByRole('button', { name: 'Doctor' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('continues to send an email recovery code for clinic admins', async () => {
+    vi.mocked(forgotPassword).mockResolvedValue({ ok: true });
+    render(<LoginPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+    fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: user.email } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Code' }));
+    expect(await screen.findByLabelText('Verification Code')).toBeVisible();
+    expect(forgotPassword).toHaveBeenCalledWith(user.email);
+    expect(requestDoctorPasswordReset).not.toHaveBeenCalled();
   });
 });

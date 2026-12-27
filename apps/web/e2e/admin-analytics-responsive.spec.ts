@@ -240,7 +240,7 @@ test('clinic admin analytics changes from all doctors to a doctor and custom dat
   await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
 
   await expect(
-    page.getByText('Showing Dr. Asha · 2026-10-01 to 2026-10-15', { exact: true }),
+    page.getByText('Showing Dr. Asha · 01/10/2026 to 15/10/2026', { exact: true }),
   ).toBeVisible();
   await expectStat(page, 'Confirmed in Range', 7);
   await expectStat(page, 'Visited in Range', 5);

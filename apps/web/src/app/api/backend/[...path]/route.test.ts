@@ -275,7 +275,7 @@ describe('API proxy route', () => {
     },
   );
 
-  it.each(['login', 'verify-otp'])(
+  it.each(['login', 'verify-otp', 'change-temporary-password'])(
     'puts the %s credential only in secure host-bound cookies',
     async (route) => {
       vi.stubEnv('API_BASE_URL', 'https://api.example.test');

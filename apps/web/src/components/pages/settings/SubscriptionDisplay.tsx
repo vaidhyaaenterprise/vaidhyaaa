@@ -1,7 +1,7 @@
 'use client';
 
 import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
-import { formatClinicDateTime } from '@/lib/clinic-time';
+import { formatClinicDate } from '@/lib/clinic-time';
 import type { SubscriptionPlan, SubscriptionStatus } from './types';
 
 interface SubscriptionDisplayProps {
@@ -100,11 +100,7 @@ export function SubscriptionDisplay({ subscription }: SubscriptionDisplayProps) 
             <div className="flex items-center justify-between rounded-lg border border-slate-100 px-3.5 py-2.5">
               <span className="text-sm font-semibold text-slate-600">Trial ends</span>
               <span className="text-sm font-bold text-slate-900">
-                {formatClinicDateTime(subscription.trialEnd, clinicTimezone, {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                })}
+                {formatClinicDate(subscription.trialEnd, clinicTimezone)}
               </span>
             </div>
           )}

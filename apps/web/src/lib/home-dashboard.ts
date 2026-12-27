@@ -1,7 +1,9 @@
-import type { Appointment } from '@/components/pages/appointments/types';
+import { DASHBOARD_NEXT_APPOINTMENTS_LIMIT } from '@vaidya/shared';
+
+import type { DashboardAppointment } from '@/components/pages/appointments/types';
 import { filterMissedPendingAppointments } from '@/lib/appointment-filters';
 
-export type HomeDashboardGroups<T extends Appointment = Appointment> = {
+export type HomeDashboardGroups<T extends DashboardAppointment = DashboardAppointment> = {
   todayPending: T[];
   missedPending: T[];
   todayAppointments: T[];
@@ -35,14 +37,14 @@ export function getClinicDate(now: Date, timezone: string): string {
   return `${year}-${month}-${day}`;
 }
 
-function compareStartAscending(a: Appointment, b: Appointment): number {
+function compareStartAscending(a: DashboardAppointment, b: DashboardAppointment): number {
   const byStart = `${a.appointmentDate}T${a.appointmentTime}`.localeCompare(
     `${b.appointmentDate}T${b.appointmentTime}`,
   );
   return byStart || a.id.localeCompare(b.id);
 }
 
-function compareBookedDescending(a: Appointment, b: Appointment): number {
+function compareBookedDescending(a: DashboardAppointment, b: DashboardAppointment): number {
   const byBookedAt = b.bookedAt.localeCompare(a.bookedAt);
   return byBookedAt || a.id.localeCompare(b.id);
 }
@@ -52,7 +54,7 @@ function compareBookedDescending(a: Appointment, b: Appointment): number {
  * `bookedAt` is an instant, unlike appointmentStart, so it must be converted
  * through the clinic timezone before comparing calendar dates.
  */
-export function filterAppointmentsBookedOnClinicDate<T extends Appointment>(
+export function filterAppointmentsBookedOnClinicDate<T extends DashboardAppointment>(
   appointments: readonly T[],
   clinicDate: string,
   timezone: string,
@@ -74,10 +76,10 @@ export function filterAppointmentsBookedOnClinicDate<T extends Appointment>(
  * clinic-local calendar values. In particular, this deliberately never creates
  * a Date from an appointment start, which would incorrectly apply a timezone.
  */
-export function groupHomeAppointments<T extends Appointment>(
+export function groupHomeAppointments<T extends DashboardAppointment>(
   appointments: readonly T[],
   clinicDate: string,
-  maxNext = 3,
+  maxNext = DASHBOARD_NEXT_APPOINTMENTS_LIMIT,
 ): HomeDashboardGroups<T> {
   const active = appointments.filter(
     (appointment) =>

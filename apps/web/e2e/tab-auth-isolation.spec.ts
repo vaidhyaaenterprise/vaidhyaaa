@@ -65,6 +65,8 @@ async function mockApi(context: BrowserContext) {
             timezone: 'Asia/Kolkata',
           },
         };
+      else if (path.endsWith('/appointments/dashboard'))
+        data = { appointments: [], has_appointments: false, clinic_date: null };
       else if (path.endsWith('/appointments')) data = { appointments: [] };
       else if (path.endsWith('/appointments/action-requests')) data = { action_requests: [] };
       else if (path.endsWith('/callback-requests')) data = { callback_requests: [] };

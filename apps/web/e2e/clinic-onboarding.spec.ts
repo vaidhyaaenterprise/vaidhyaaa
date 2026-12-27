@@ -223,6 +223,12 @@ async function mockClinicSetupApi(
       data = { action_requests: [] };
     } else if (apiPath.endsWith('/appointments/activity')) {
       data = { activities: [] };
+    } else if (apiPath.endsWith('/appointments/dashboard')) {
+      data = {
+        appointments: [],
+        has_appointments: false,
+        clinic_date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }),
+      };
     } else if (apiPath.endsWith('/appointments')) {
       data = { appointments: [] };
     } else if (apiPath.endsWith('/callback-requests')) {
@@ -340,6 +346,62 @@ for (const width of [1440, 390]) {
     await page.getByRole('button', { name: 'Add your first answers' }).click();
     await expect(page.getByRole('heading', { name: 'Manual Knowledge Template' })).toBeVisible();
     await expectNoPageOverflow(page);
+  });
+
+  test(`voice agent errors keep the Home controls in place at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await mockClinicSetupApi(page, 'ready');
+    await page.route(`**/api/backend/v1/clinics/${CLINIC_ID}/settings`, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      expect(route.request().postDataJSON()).toEqual({ agent_enabled: false });
+      await route.fulfill({
+        status: 502,
+        json: {
+          error: {
+            code: 'PROVIDER_FAILURE',
+            message: 'Voice agent update failed.',
+            request_id: 'agent-error-e2e',
+            details: { provider: 'sarvam_deployment', reason: 'not_found', outcomeUncertain: false },
+          },
+        },
+      });
+    });
+
+    await page.goto('/');
+    const status = page.getByLabel('AI Voice Agent status');
+    const toggle = page.getByRole('switch', { name: 'AI Voice Agent' });
+    const booking = page.getByRole('button', { name: 'Add manual booking' });
+    const dashboard = page.getByRole('heading', {
+      name: 'Vaidhyaa dashboard for Responsive Clinic Admin',
+    });
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await expect(dashboard).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const positions = () =>
+      Promise.all([status, toggle, booking, dashboard].map((item) => item.boundingBox()));
+    const before = await positions();
+
+    await toggle.click();
+    const error = page.getByRole('alert').filter({ hasText: 'The linked voice agent deployment' });
+    await expect(error).toHaveText(
+      'The linked voice agent deployment could not be found. Please contact support.',
+    );
+    await expect(error).toBeInViewport();
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await settleResponsiveLayout(page);
+    expect(await positions()).toEqual(before);
+    await expectNoPageOverflow(page);
+
+    await booking.click({ trial: true });
+    await page.getByRole('button', { name: 'Dismiss voice agent error' }).click();
+    await expect(error).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    expect(await positions()).toEqual(before);
+
+    await booking.click();
+    await expect(page.getByRole('dialog', { name: 'New manual appointment' })).toBeVisible();
   });
 }
 

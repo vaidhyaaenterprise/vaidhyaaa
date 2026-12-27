@@ -411,11 +411,6 @@
     opacity: 1;
   }
 }
-.demoControls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 .playButton {
   display: inline-flex;
   min-height: 38px;
@@ -442,12 +437,6 @@
   width: 14px;
   height: 14px;
   flex: none;
-}
-.demoStep {
-  color: #9fb8e0;
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 .recordingTimeline {
   display: grid;
@@ -504,7 +493,6 @@
   color: #eef5ff;
   font-size: 14px;
   line-height: 1.55;
-  animation: demo-turn-in 0.28s ease both;
 }
 .agentTurn {
   justify-self: end;
@@ -514,9 +502,6 @@
 }
 .transcriptTurn[aria-current='true'] {
   border-color: #67e8f9;
-}
-.voicePanel[data-recorded='true'] .transcriptTurn {
-  animation: none;
 }
 .transcriptTurn strong {
   display: block;
@@ -530,16 +515,6 @@
 .transcriptTurn p {
   margin: 0;
   white-space: pre-line;
-}
-@keyframes demo-turn-in {
-  0% {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 .outcome {
   min-width: 0;
@@ -717,14 +692,9 @@
   .languageTab {
     flex: 1;
   }
-  .voicePanel:not([data-recorded='true']) .demoAudioRow {
-    align-items: flex-start;
-    flex-direction: column;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .sampleCall:before,
-  .transcriptTurn,
   .wave span {
     animation: none !important;
   }

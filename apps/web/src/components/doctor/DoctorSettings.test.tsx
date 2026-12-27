@@ -267,7 +267,7 @@ describe('Doctor settings', () => {
     expect(await screen.findByRole('alert', { name: 'Schedule conflicts' })).toHaveTextContent(
       'Asha Patient',
     );
-    expect(screen.getByLabelText('Holiday date')).toHaveValue('2026-12-21');
+    expect(screen.getByLabelText('Holiday date')).toHaveValue('21/12/2026');
     expect(patchHoliday).toHaveBeenCalledWith(
       clinicId,
       'Personal leave',

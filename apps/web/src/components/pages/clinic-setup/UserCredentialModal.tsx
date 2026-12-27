@@ -324,8 +324,9 @@ export function UserCredentialModal({
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
               <p className="text-sm font-bold text-emerald-900">Credentials ready</p>
               <p className="mt-1 text-xs leading-5 text-emerald-800">
-                Ask the user to sign in and change the temporary password through the password reset
-                flow. It cannot be viewed again after this window is closed.
+                {role === 'doctor'
+                  ? 'Share the username and temporary password with the doctor. They’ll choose a new password on first sign-in.'
+                  : 'Share the username and password with the clinic admin.'}
               </p>
             </div>
 
@@ -443,7 +444,7 @@ export function UserCredentialModal({
             {(role === 'doctor' || editingUser?.role === 'doctor') && (
               <div className="mt-5">
                 <label htmlFor="login-doctor-phone" className={labelClassName}>
-                  Doctor mobile number
+                  Doctor WhatsApp number
                 </label>
                 <DigitsInput
                   id="login-doctor-phone"
@@ -471,8 +472,8 @@ export function UserCredentialModal({
                   }`}
                 >
                   {(submitAttempted || phone.length > 0) && !phoneIsValid
-                    ? 'Enter a valid 10-digit doctor mobile number.'
-                    : 'This 10-digit mobile number receives WhatsApp appointment notifications.'}
+                    ? 'Enter a valid 10-digit WhatsApp number.'
+                    : 'The doctor can receive password reset codes and appointment notifications at this number.'}
                 </p>
               </div>
             )}
@@ -599,6 +600,11 @@ export function UserCredentialModal({
             password.length > 0 &&
             !passwordMatches ? (
               <p className="mt-2 text-xs font-semibold text-red-600">Passwords do not match.</p>
+            ) : null}
+            {role === 'doctor' && (!isEditing || passwordChanged) ? (
+              <p className="mt-2 text-xs text-slate-500">
+                The doctor will replace this temporary password when they sign in.
+              </p>
             ) : null}
 
             {error ? (

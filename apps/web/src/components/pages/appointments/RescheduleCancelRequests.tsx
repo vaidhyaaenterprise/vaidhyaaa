@@ -5,13 +5,14 @@ import { formatDoctorName } from '@/lib/doctor-name';
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
+import { DateInput } from '@/components/ui/DateInput';
 import {
   APPOINTMENT_ACTIVITY_RETENTION_DAYS,
   exactTimeInputValue,
   getRequestedRescheduleSlot,
   latestAppointmentActivities,
 } from '@/lib/appointment-filters';
-import { formatAppointmentDate, formatClinicDateTime } from '@/lib/clinic-time';
+import { formatCalendarDate, formatClinicDateTime } from '@/lib/clinic-time';
 import { EditablePatientName } from './EditablePatientName';
 import type { AppointmentActionRequest, AppointmentActivity } from './types';
 
@@ -163,10 +164,10 @@ function ActivityCard({
 }) {
   const clinicTimezone = useClinicTimezone();
   const previousStart = activity.previousAppointmentDate
-    ? `${formatAppointmentDate(activity.previousAppointmentDate)} at ${formatActivityTime(activity.previousAppointmentTime)}`
+    ? `${formatCalendarDate(activity.previousAppointmentDate)} at ${formatActivityTime(activity.previousAppointmentTime)}`
     : '';
   const currentStart = activity.appointmentDate
-    ? `${formatAppointmentDate(activity.appointmentDate)} at ${formatActivityTime(activity.appointmentTime)}`
+    ? `${formatCalendarDate(activity.appointmentDate)} at ${formatActivityTime(activity.appointmentTime)}`
     : '';
 
   return (
@@ -322,7 +323,7 @@ export function AppointmentRequestCard({
             </dt>
             <dd className="mt-1.5 text-sm font-semibold text-slate-800">
               {request.originalDate
-                ? formatAppointmentDate(request.originalDate)
+                ? formatCalendarDate(request.originalDate)
                 : 'Slot details unavailable'}
             </dd>
             {request.originalDate && (
@@ -336,7 +337,7 @@ export function AppointmentRequestCard({
               Requested slot
             </dt>
             <dd className="mt-1.5 text-sm font-semibold text-slate-800">
-              {requestedDate ? formatAppointmentDate(requestedDate) : 'Date not specified'}
+              {requestedDate ? formatCalendarDate(requestedDate) : 'Date not specified'}
             </dd>
             <dd className="mt-0.5 text-sm text-slate-600">
               {requestedTime
@@ -399,12 +400,12 @@ export function AppointmentRequestCard({
               >
                 New date
               </label>
-              <input
+              <DateInput
                 id={`reschedule-date-${request.id}`}
-                type="date"
                 value={newDate}
-                onChange={(e) => setNewDate(e.target.value)}
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
+                clearOnInvalid
+                onValueChange={setNewDate}
+                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/12"
               />
             </div>
             <div>

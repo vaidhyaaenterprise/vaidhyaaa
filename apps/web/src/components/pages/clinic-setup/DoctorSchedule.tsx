@@ -2,7 +2,7 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { replaceDoctorSchedulesSchema } from '@vaidya/shared';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -18,9 +18,11 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { conflictsFromApiError } from '@/lib/api/conflict-helpers';
 import { dayLabel, getNewWorkingHoursTimes, toWorkingHoursWindows } from '@/lib/clinic-scheduling';
+import type { ClinicSetupSnapshot } from '@/lib/clinic-setup-status';
+import { ClinicSetupSnapshotContext } from './ClinicSetupSnapshotContext';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
-import { notifyClinicSetupUpdated } from './clinicSetupEvents';
+import { notifyClinicSetupUpdated, useClinicDoctorDetailsRefresh } from './clinicSetupEvents';
 
 type DoctorScheduleSlot = {
   id: string;
@@ -46,6 +48,7 @@ export function DoctorSchedule() {
   const { effectiveRole, me } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
+  const readSetupSnapshot = useContext(ClinicSetupSnapshotContext);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +69,9 @@ export function DoctorSchedule() {
     [clinicId, me],
   );
   const currentDoctorId = isAdmin ? selectedDoctorId : authenticatedDoctorId;
+  const hasDoctorSelection = doctors.some(
+    (doctor) => currentDoctorId === 'all' || doctor.id === currentDoctorId,
+  );
   const editingSchedules = tempSchedules.filter((slot) => slot.doctorId === currentDoctorId);
   const windows = toWorkingHoursWindows(editingSchedules);
   const draft = isEditing
@@ -78,7 +84,7 @@ export function DoctorSchedule() {
     JSON.stringify([clinicId, isAdmin, authenticatedDoctorId]),
   );
 
-  const loadSchedules = useCallback(async () => {
+  const loadSchedules = useCallback(async (preserveDraft = false, snapshot?: ClinicSetupSnapshot) => {
     const request = beginLoad();
     if (!request) {
       return;
@@ -95,13 +101,15 @@ export function DoctorSchedule() {
     setLoading(true);
     setError(null);
     try {
-      const scheduleRequest = isAdmin
-        ? fetchAllDoctorSchedules(clinicId, request.signal)
-        : authenticatedDoctorId
-          ? fetchDoctorSchedules(clinicId, authenticatedDoctorId, request.signal)
-          : Promise.resolve([]);
+      const scheduleRequest = snapshot?.schedules ?? (
+        isAdmin
+          ? fetchAllDoctorSchedules(clinicId, request.signal)
+          : authenticatedDoctorId
+            ? fetchDoctorSchedules(clinicId, authenticatedDoctorId, request.signal)
+            : []
+      );
       const [doctorRows, scheduleRows] = await Promise.all([
-        fetchDoctors(clinicId, request.signal),
+        snapshot?.doctors ?? fetchDoctors(clinicId, request.signal),
         scheduleRequest,
       ]);
       if (!request.isCurrent()) {
@@ -124,7 +132,7 @@ export function DoctorSchedule() {
           active: row.active,
         }));
       setSchedules(mapped);
-      setTempSchedules(mapped);
+      if (!preserveDraft) setTempSchedules(mapped);
     } catch (err) {
       if (!request.isCurrent() || isAbortError(err)) {
         return;
@@ -146,9 +154,18 @@ export function DoctorSchedule() {
     setError(null);
     setSaving(false);
     setNotice(null);
-    void loadSchedules();
+    void loadSchedules(false, readSetupSnapshot());
     return cancelLoad;
-  }, [cancelLoad, loadSchedules]);
+  }, [cancelLoad, loadSchedules, readSetupSnapshot]);
+
+  useClinicDoctorDetailsRefresh(isAdmin ? clinicId : null, loadSchedules, saving);
+
+  useEffect(() => {
+    if (!isAdmin || hasDoctorSelection) return;
+    setSelectedDoctorId('all');
+    setIsEditing(false);
+    setConflicts([]);
+  }, [hasDoctorSelection, isAdmin, selectedDoctorId]);
 
   const handleEdit = () => {
     setTempSchedules(
@@ -174,7 +191,7 @@ export function DoctorSchedule() {
       return;
     }
     const doctorId = currentDoctorId;
-    if (!doctorId || doctors.length === 0) {
+    if (!doctorId || !hasDoctorSelection) {
       return;
     }
 
@@ -303,7 +320,7 @@ export function DoctorSchedule() {
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-bold text-slate-900">Doctor schedules</h2>
-        {!isEditing && (isAdmin || authenticatedDoctorId) && (
+        {!isEditing && hasDoctorSelection && (
           <button
             onClick={handleEdit}
             className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"

@@ -4,11 +4,12 @@ type RecordingPhase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'err
 
 const initialPlayback = { phase: 'idle' as RecordingPhase, time: 0, duration: 0 };
 
-export function useSampleRecording(source: string | undefined) {
+export function useSampleRecording(source: string) {
   const playerRef = useRef<HTMLAudioElement>(null);
   const [playback, setPlayback] = useState(initialPlayback);
 
   const sync = useCallback((player: HTMLAudioElement, phase?: RecordingPhase) => {
+    if (playerRef.current !== player) return;
     setPlayback((previous) => ({
       phase: phase ?? previous.phase,
       time: player.currentTime,

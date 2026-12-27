@@ -40,7 +40,7 @@ export const clinicLoginNameSchema = z
       .max(60, 'Username must be 60 characters or fewer.'),
   );
 
-const clinicLoginPasswordSchema = z
+export const clinicLoginPasswordSchema = z
   .string()
   .min(6, 'Password must be at least 6 characters.')
   .max(128, 'Password must be 128 characters or fewer.');
@@ -95,6 +95,17 @@ export const loginWithUsernamePasswordSchema = z.object({
   password: z.string().min(1),
   role: z.enum(['clinic_admin', 'doctor']).optional(),
 });
+
+export const changeTemporaryPasswordSchema = loginWithUsernamePasswordSchema
+  .pick({ username: true, password: true })
+  .extend({
+    new_password: clinicLoginPasswordSchema,
+    confirm_password: clinicLoginPasswordSchema,
+  })
+  .refine((value) => value.new_password === value.confirm_password, {
+    message: 'Passwords do not match.',
+    path: ['confirm_password'],
+  });
 
 export type ClinicUserResponse = z.infer<typeof clinicUserResponseSchema>;
 export type InviteClinicUserInput = z.infer<typeof inviteClinicUserSchema>;

@@ -221,7 +221,11 @@ async function forwardRequest(
   const route = path.join('/').replace(/\/+$/, '');
   const isMe = request.method === 'GET' && route === 'v1/me';
   const isPost = request.method === 'POST';
-  const isLogin = isPost && (route === 'v1/auth/login' || route === 'v1/auth/verify-otp');
+  const isLogin =
+    isPost &&
+    (route === 'v1/auth/login' ||
+      route === 'v1/auth/verify-otp' ||
+      route === 'v1/auth/change-temporary-password');
   const isMigration = isPost && route === 'v1/auth/session/migrate';
   const isLogout = isPost && route === 'v1/auth/logout';
   const canHaveBody = request.method !== 'GET' && request.method !== 'HEAD';

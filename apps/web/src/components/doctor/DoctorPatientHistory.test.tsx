@@ -144,9 +144,9 @@ describe('Patient history appointment links', () => {
     render(<DoctorPatientHistory initialLookup={lookup} />);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('12 Nov 2026, 12:10 am')).toBeInTheDocument();
-    expect(within(dialog).getByText('12 Nov 2026, 12:15 am')).toBeInTheDocument();
-    expect(screen.getByText('Last visited: 12 Nov 2026, 12:15 am')).toBeInTheDocument();
+    expect(within(dialog).getByText('12/11/2026, 12:10 am')).toBeInTheDocument();
+    expect(within(dialog).getByText('12/11/2026, 12:15 am')).toBeInTheDocument();
+    expect(screen.getByText('Last visited: 12/11/2026, 12:15 am')).toBeInTheDocument();
   });
 
   it('opens the matching appointment patient among family members sharing the linked phone', async () => {
@@ -363,11 +363,13 @@ describe('Patient history date filtering', () => {
     const search = screen.getByRole('button', { name: 'Search History' });
     const date = screen.getByLabelText('Date');
     expect(search).toBeDisabled();
-    expect(date).toHaveAttribute('type', 'date');
-    expect(date).not.toHaveAttribute('min');
-    expect(date).not.toHaveAttribute('max');
+    expect(date).toHaveAttribute('placeholder', 'DD/MM/YYYY');
+    const calendar = date.parentElement?.querySelector('input[type="date"]');
+    expect(calendar).toBeInTheDocument();
+    expect(calendar).not.toHaveAttribute('min');
+    expect(calendar).not.toHaveAttribute('max');
 
-    fireEvent.change(date, { target: { value: '2026-11-12' } });
+    fireEvent.change(date, { target: { value: '12/11/2026' } });
     expect(search).toBeEnabled();
     expect(mockedSearchPatientHistory).not.toHaveBeenCalled();
     fireEvent.click(search);

@@ -98,8 +98,14 @@ export class ClinicClinicalController {
 
   @Get('doctors')
   @Roles('clinic_admin', 'doctor')
-  async listDoctors(@Param('clinicId') clinicId: string) {
-    const doctors = await this.clinicalService.listDoctors(clinicId);
+  async listDoctors(
+    @Param('clinicId') clinicId: string,
+    @Query('purpose') purpose: string | undefined,
+    @Req() request: ClinicalRequest,
+  ) {
+    const includePreviouslyBookedDoctors =
+      purpose === 'manual-booking' && getAuthContext(request).clinicRole === 'clinic_admin';
+    const doctors = await this.clinicalService.listDoctors(clinicId, includePreviouslyBookedDoctors);
     return { doctors };
   }
 

@@ -13,6 +13,8 @@ import {
   type ClinicRole,
   type MessagingProvider,
   type PlatformRole,
+  type ResetDoctorPasswordInput,
+  type VerifyDoctorPasswordResetCodeInput,
 } from '@vaidya/shared';
 
 import { hashPassword, verifyPassword } from '../../common/crypto/password';
@@ -24,7 +26,10 @@ import {
   verifyOtp,
   type AccountOtpState,
 } from '../../common/crypto/otp';
-import { DEV_AUTH_HEADERS } from '../../common/constants/auth.constants';
+import {
+  DEV_AUTH_HEADERS,
+  DOCTOR_PASSWORD_RESET_PURPOSE,
+} from '../../common/constants/auth.constants';
 import { API_ENV } from '../../config/api-config.module';
 import { DATABASE_CONNECTION } from '../../modules/database/database.module';
 import { EmailService } from '../email/email.service';
@@ -46,6 +51,9 @@ const MAX_OTP_ATTEMPTS = 5;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_UNKNOWN_RESET_COOLDOWNS = 1024;
 const PORTAL_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
+const PASSWORD_CHANGE_MESSAGE = 'Set a new password to finish signing in.';
+const INVALID_DOCTOR_RESET_CODE =
+  'Invalid or expired verification code. Request a new code if needed.';
 
 export type MeResponse = {
   user: {
@@ -156,6 +164,9 @@ export class AuthService {
       (await this.repos.auth.findUserById(hint.userId, session?.tokenHash))[0];
     if (!user || !user.active || (session && (user.sessionVersion ?? 0) !== session.version)) {
       throw new AppError('UNAUTHORIZED', 'User account is inactive or not found.');
+    }
+    if (user.passwordChangeRequired) {
+      throw new AppError('PASSWORD_CHANGE_REQUIRED', PASSWORD_CHANGE_MESSAGE);
     }
 
     const identity = {
@@ -321,7 +332,7 @@ export class AuthService {
 
   async requestOtp(identifier: string): Promise<{ challenge_id: string; expires_at: string }> {
     const [user] = await this.repos.auth.findUserByIdentifier(identifier);
-    if (!user || !user.active) {
+    if (!user || !user.active || user.passwordChangeRequired) {
       throw new AppError('UNAUTHORIZED', 'Login is allowed only for invited users.');
     }
 
@@ -466,6 +477,7 @@ export class AuthService {
     password: string,
     requestedRole?: ClinicRole,
     requestId?: string,
+    newPassword?: string,
   ) {
     const normalized = username.trim().toLowerCase();
     const invalidCredentialsMessage = requestedRole
@@ -525,9 +537,33 @@ export class AuthService {
       }));
     }
 
+    if (newPassword === undefined && user.passwordChangeRequired) {
+      await this.repos.auth.clearPasswordAttempts(user.id);
+      throw new AppError('PASSWORD_CHANGE_REQUIRED', PASSWORD_CHANGE_MESSAGE);
+    }
+
+    let sessionVersion = user.sessionVersion;
+    if (newPassword !== undefined) {
+      if (!user.passwordChangeRequired) {
+        throw new AppError('CONFLICT', 'Sign in with your current password.');
+      }
+      if (newPassword === password) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Choose a password different from the temporary password.',
+        );
+      }
+      const [updated] = await this.repos.users.updatePasswordHash(user.id, {
+        ...hashPassword(newPassword),
+        expectedTemporaryPasswordVersion: user.sessionVersion,
+      });
+      if (!updated) throw new AppError('UNAUTHORIZED', invalidCredentialsMessage);
+      sessionVersion = updated.sessionVersion;
+    }
+
     await this.repos.auth.touchUserLastLogin(user.id);
     await this.repos.auth.clearPasswordAttempts(user.id);
-    const accessToken = await this.createAccessToken(user.id, loginScope, user.sessionVersion);
+    const accessToken = await this.createAccessToken(user.id, loginScope, sessionVersion);
     if (loginScope) this.logSuccessfulSignIn(user.id, requestId);
 
     return {
@@ -586,6 +622,143 @@ export class AuthService {
     return { ok: true };
   }
 
+  async requestDoctorPasswordReset(username: string): Promise<{ challenge_id: string }> {
+    if (!this.env.EVOLUTION_ENABLED) {
+      throw new AppError('PROVIDER_FAILURE', 'WhatsApp verification is currently unavailable.');
+    }
+    const normalized = username.trim().toLowerCase();
+    const requestKey = createHmac('sha256', this.env.JWT_SECRET)
+      .update(`doctor-password-reset-request:${normalized}`)
+      .digest('hex');
+    if (!(await this.dbService.claimApiRequest(requestKey, RESEND_COOLDOWN_MS))) {
+      throw new AppError('RATE_LIMITED', 'Please wait a minute before requesting another code.');
+    }
+
+    const [account] = await this.repos.auth.findDoctorPasswordRecoveryAccount({
+      username: normalized,
+    });
+    const phone = this.normalizeRecoveryPhone(account?.recoveryPhone);
+    // Return the same response shape without revealing a user's account or phone.
+    if (!account || !phone) return { challenge_id: randomUUID() };
+
+    const { user, membershipId } = account;
+    const purpose = `${DOCTOR_PASSWORD_RESET_PURPOSE}:${user.id}`;
+    const otp = generateOtp(6);
+    const { challenge } = await this.repos.auth.issueBoundOtpChallenge({
+      identifier: user.id,
+      purpose,
+      otpHash: hashAccountOtp(
+        otp,
+        this.env.JWT_SECRET,
+        user,
+        `${purpose}:${membershipId}:${phone}`,
+      ),
+      expiresAt: new Date(Date.now() + OTP_TTL_MS),
+    });
+    if (!challenge) return { challenge_id: randomUUID() };
+
+    try {
+      await sendWhatsAppOtp(this.messaging, phone, otp, 'doctor password reset');
+    } catch (error) {
+      getApiLogger().warn('Doctor password reset code delivery could not be confirmed.');
+      if (isDefiniteOtpDeliveryFailure(error)) {
+        try {
+          await this.repos.auth.invalidateOtpChallenge(challenge.id, purpose);
+        } catch {
+          getApiLogger().warn('A rejected doctor password reset code could not be invalidated.');
+        }
+      }
+    }
+    return { challenge_id: challenge.id };
+  }
+
+  async verifyDoctorPasswordResetCode(
+    input: VerifyDoctorPasswordResetCodeInput,
+  ): Promise<{ ok: true }> {
+    if (!(await this.checkDoctorPasswordResetCode(this.repos, input))) {
+      throw new AppError('VALIDATION_ERROR', INVALID_DOCTOR_RESET_CODE);
+    }
+    return { ok: true };
+  }
+
+  async resetDoctorPassword(input: ResetDoctorPasswordInput): Promise<{ ok: true }> {
+    const changed = await this.dbService.withTransaction(async (tx) => {
+      const repos = createRepositories(tx);
+      const verified = await this.checkDoctorPasswordResetCode(repos, input, true);
+      if (!verified) return false;
+
+      const { challenge, otpHash, user } = verified;
+      if (
+        user.passwordHash &&
+        user.passwordSalt &&
+        verifyPassword(input.new_password, user.passwordSalt, user.passwordHash)
+      ) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Choose a password different from your current password.',
+        );
+      }
+
+      const [claimed] = await repos.auth.consumeOtpChallenge(
+        challenge.id,
+        challenge.purpose,
+        otpHash,
+      );
+      if (!claimed) return false;
+      const [updated] = await repos.users.updatePasswordHash(
+        user.id,
+        hashPassword(input.new_password),
+      );
+      if (!updated) throw new AppError('VALIDATION_ERROR', INVALID_DOCTOR_RESET_CODE);
+      await repos.auth.clearPasswordAttempts(user.id);
+      return true;
+    });
+    if (!changed) throw new AppError('VALIDATION_ERROR', INVALID_DOCTOR_RESET_CODE);
+    return { ok: true };
+  }
+
+  private normalizeRecoveryPhone(phone: string | null | undefined): string | null {
+    if (!phone) return null;
+    try {
+      return normalizeWhatsAppRecipient(phone, this.env.WHATSAPP_DEFAULT_COUNTRY_CODE);
+    } catch {
+      return null;
+    }
+  }
+
+  private async checkDoctorPasswordResetCode(
+    repos: Repositories,
+    input: VerifyDoctorPasswordResetCodeInput,
+    lockAccount = false,
+  ) {
+    const [challenge] = await repos.auth.findActiveOtpChallenge(input.challenge_id);
+    if (
+      !challenge ||
+      challenge.purpose !== `${DOCTOR_PASSWORD_RESET_PURPOSE}:${challenge.identifier}`
+    )
+      return null;
+
+    const [account] = await repos.auth.findDoctorPasswordRecoveryAccount(
+      { userId: challenge.identifier },
+      lockAccount,
+    );
+    const phone = this.normalizeRecoveryPhone(account?.recoveryPhone);
+    if (!account || !phone) return null;
+
+    const { user, membershipId } = account;
+    const otpHash = hashAccountOtp(
+      input.otp,
+      this.env.JWT_SECRET,
+      user,
+      `${challenge.purpose}:${membershipId}:${phone}`,
+    );
+    if (!matchesOtpHash(otpHash, challenge.otpHash)) {
+      await repos.auth.rejectOtpChallengeAttempt(challenge.id, challenge.purpose);
+      return null;
+    }
+    return { challenge, otpHash, user };
+  }
+
   async resendPasswordResetCode(input: ForgotPasswordInput): Promise<{ ok: true }> {
     await this.issuePasswordResetCode(this.normalizeEmail(input.email));
     return { ok: true };
@@ -618,6 +791,17 @@ export class AuthService {
       consumeOnSuccess: false,
       accountCodeHash: otpHash,
     });
+    if (
+      user.passwordChangeRequired &&
+      user.passwordSalt &&
+      user.passwordHash &&
+      verifyPassword(input.new_password, user.passwordSalt, user.passwordHash)
+    ) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'Choose a password different from the temporary password.',
+      );
+    }
 
     const { hash, salt } = hashPassword(input.new_password);
     await this.dbService.withTransaction(async (tx) => {

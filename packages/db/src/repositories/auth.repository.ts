@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 
 import type { ClinicRole } from '@vaidya/shared';
 
@@ -136,6 +136,57 @@ export class AuthRepository {
       .from(users)
       .where(and(eq(users.email, email), this.passwordResetAllowed()))
       .limit(1);
+  }
+
+  findDoctorPasswordRecoveryAccount(
+    lookup: { username: string } | { userId: string },
+    lock = false,
+  ) {
+    // A clinic-maintained contact can recover only a login created by that clinic.
+    // Shared and email-backed accounts use a phone verified by the account holder.
+    const recoveryPhone = sql<string | null>`CASE
+      WHEN ${users.email} IS NULL AND ${users.authProviderId} IS NULL
+        AND ${users.username} IS NOT NULL AND ${users.passwordHash} IS NOT NULL
+        AND ${clinicUsers.notificationPhone} IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM audit_logs a
+          WHERE a.clinic_id = ${clinicUsers.clinicId} AND a.entity_id = ${clinicUsers.id}
+            AND a.entity_type = 'clinic_user' AND a.event_type = 'clinic.user.login_created'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM clinic_users other
+          WHERE other.user_id = ${users.id} AND other.id <> ${clinicUsers.id}
+            AND other.deleted_at IS NULL
+        )
+        THEN ${clinicUsers.notificationPhone}
+      WHEN ${users.phoneVerifiedAt} IS NOT NULL THEN ${users.phone}
+      END`;
+    const query = this.db
+      .select({ user: users, membershipId: clinicUsers.id, recoveryPhone })
+      .from(clinicUsers)
+      .innerJoin(users, eq(clinicUsers.userId, users.id))
+      .innerJoin(clinics, eq(clinicUsers.clinicId, clinics.id))
+      .where(
+        and(
+          'userId' in lookup
+            ? eq(users.id, lookup.userId)
+            : or(
+                sql`lower(${users.username}) = ${lookup.username}`,
+                eq(users.email, lookup.username),
+              ),
+          eq(users.active, true),
+          or(isNull(users.platformRole), eq(users.platformRole, 'none')),
+          eq(clinicUsers.role, 'doctor'),
+          eq(clinicUsers.active, true),
+          isNotNull(clinicUsers.doctorId),
+          isNull(clinicUsers.deletedAt),
+          eq(clinics.active, true),
+          isNull(clinics.deletedAt),
+        ),
+      )
+      .orderBy(asc(clinicUsers.id))
+      .limit(1);
+    return lock ? query.for('update', { of: [clinicUsers, users] }) : query;
   }
 
   private passwordResetAllowed() {
@@ -355,10 +406,7 @@ export class AuthRepository {
         ? Math.max(0, (input.cooldownMs ?? 60_000) - (Date.now() - latest.createdAt.getTime()))
         : 0;
       if (retryAfterMs > 0) return { challenge: null, retryAfterMs };
-      await transaction
-        .update(otpChallenges)
-        .set({ consumedAt: new Date() })
-        .where(and(eq(otpChallenges.purpose, input.purpose), isNull(otpChallenges.consumedAt)));
+      await this.invalidateActiveOtpChallenges(input.purpose, transaction);
       const [challenge] = await transaction
         .insert(otpChallenges)
         .values({
@@ -417,6 +465,7 @@ export class AuthRepository {
         SELECT u.id, u.session_version, u.phone_verified_at
         FROM users u
         WHERE u.id = ${input.userId}::uuid AND u.active
+          AND NOT u.password_change_required
           AND u.session_version = ${input.sessionVersion}
           AND u.otp_factor_version = ${input.otpFactorVersion}
           AND (${input.localStub} OR (
@@ -483,6 +532,13 @@ export class AuthRepository {
         ),
       )
       .returning();
+  }
+
+  invalidateActiveOtpChallenges(purpose: string, db: Database = this.db) {
+    return db
+      .update(otpChallenges)
+      .set({ consumedAt: new Date() })
+      .where(and(eq(otpChallenges.purpose, purpose), isNull(otpChallenges.consumedAt)));
   }
 
   async consumePhoneChallenge(input: {

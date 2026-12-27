@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
-import { formatClinicDateTime } from '@/lib/clinic-time';
+import { formatClinicDate } from '@/lib/clinic-time';
 import {
   formatKnowledgeCategoryName,
   getKnowledgeCategoryDisplayName,
@@ -160,13 +160,7 @@ export function ApprovedQA({ entries, categories, onEdit, onDisable }: ApprovedQ
                     </span>
                     <span>•</span>
                     <span>
-                      Updated{' '}
-                      {formatClinicDateTime(
-                        entry.updatedAt,
-                        clinicTimezone,
-                        { day: '2-digit', month: '2-digit', year: 'numeric' },
-                        'en-GB',
-                      )}
+                      Updated {formatClinicDate(entry.updatedAt, clinicTimezone)}
                     </span>
                   </div>
                   {Array.isArray(entry.alternativePhrases) &&

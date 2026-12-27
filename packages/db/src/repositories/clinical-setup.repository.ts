@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../schema';
 import { calls } from '../schema/tables/appointments';
 import { callbackRequests } from '../schema/tables/extended';
+import { ACTIVE_APPOINTMENT_STATUSES } from '../services/slot-capacity';
 
 export class ClinicalSetupRepository {
   constructor(private readonly db: Database) {}
@@ -621,6 +622,27 @@ export class ClinicalSetupRepository {
       .select()
       .from(doctors)
       .where(and(eq(doctors.clinicId, clinicId), eq(doctors.active, true)));
+  }
+
+  listPreviouslyBookedInactiveDoctors(clinicId: string) {
+    const lastAppointment = sql`(${this.db
+      .select({ start: appointmentRequests.appointmentStart })
+      .from(appointmentRequests)
+      .where(
+        and(
+          eq(appointmentRequests.clinicId, clinicId),
+          eq(appointmentRequests.doctorId, doctors.id),
+          inArray(appointmentRequests.status, [...ACTIVE_APPOINTMENT_STATUSES, 'visited']),
+        ),
+      )
+      .orderBy(desc(appointmentRequests.appointmentStart))
+      .limit(1)})`;
+
+    return this.db
+      .select()
+      .from(doctors)
+      .where(and(eq(doctors.clinicId, clinicId), eq(doctors.active, false), isNotNull(lastAppointment)))
+      .orderBy(desc(lastAppointment));
   }
 
   listServices(clinicId: string) {

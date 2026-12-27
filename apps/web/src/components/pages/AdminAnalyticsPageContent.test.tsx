@@ -187,9 +187,9 @@ describe('AdminAnalyticsPageContent', () => {
 
     fireEvent.click(week);
     expect(week).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByLabelText('From')).toHaveValue('2026-12-15');
-    expect(screen.getByLabelText('To')).toHaveValue('2026-12-21');
-    await screen.findByText('Showing Dr. Bala · 2026-12-15 to 2026-12-21');
+    expect(screen.getByLabelText('From')).toHaveValue('15/12/2026');
+    expect(screen.getByLabelText('To')).toHaveValue('21/12/2026');
+    await screen.findByText('Showing Dr. Bala · 15/12/2026 to 21/12/2026');
     expect(fetchAdminAnalytics).toHaveBeenLastCalledWith(
       'clinic-1',
       { doctor_id: 'doctor-2', from: '2026-12-15', to: '2026-12-21' },
@@ -199,7 +199,7 @@ describe('AdminAnalyticsPageContent', () => {
     fireEvent.click(year);
     expect(year).toHaveAttribute('aria-pressed', 'true');
     expect(week).toHaveAttribute('aria-pressed', 'false');
-    await screen.findByText('Showing Dr. Bala · 2026-01-01 to 2026-12-31');
+    await screen.findByText('Showing Dr. Bala · 01/01/2026 to 31/12/2026');
     expect(fetchAdminAnalytics).toHaveBeenLastCalledWith(
       'clinic-1',
       { doctor_id: 'doctor-2', from: '2026-01-01', to: '2026-12-31' },
@@ -250,7 +250,7 @@ describe('AdminAnalyticsPageContent', () => {
     expect(within(rangeLabel.parentElement!).getByText('9')).toBeInTheDocument();
     const visitedLabel = screen.getByText('Visited in Range');
     expect(within(visitedLabel.parentElement!).getByText('4')).toBeInTheDocument();
-    expect(screen.getByText('Showing Dr. Asha · 2027-01-01 to 2027-01-31')).toBeInTheDocument();
+    expect(screen.getByText('Showing Dr. Asha · 01/01/2027 to 31/01/2027')).toBeInTheDocument();
     expect(
       within(screen.getByRole('group', { name: 'Date range presets' })).queryByRole('button', {
         pressed: true,

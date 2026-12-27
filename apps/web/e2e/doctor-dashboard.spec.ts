@@ -329,17 +329,17 @@ test('saved personal partial and full holidays adjust the selected day working h
   const api = await mockDashboardApi(context);
   await signIn(page);
   await expect(summary(page)).toBeVisible();
-  await page.getByLabel('Appointment date', { exact: true }).fill('2026-11-19');
+  await page.getByLabel('Appointment date', { exact: true }).fill('19/11/2026');
   await expect(hours(page)).toContainText('12:15 PM – 01:00 PM');
   await expect(hours(page)).toContainText('02:00 PM – 05:45 PM');
   await expect(hours(page)).not.toContainText('12:15 PM – 05:45 PM');
-  await page.getByLabel('Appointment date', { exact: true }).fill('2026-11-20');
+  await page.getByLabel('Appointment date', { exact: true }).fill('20/11/2026');
   await expect(hours(page)).toContainText('Holiday: Conference leave');
   await expect(
-    summary(page).getByRole('heading', { name: '0 appointments on Nov 20, 2026', exact: true }),
+    summary(page).getByRole('heading', { name: '0 appointments on 20/11/2026', exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText(/No confirmed or visited appointments for Nov 20, 2026/),
+    page.getByText('No confirmed or visited appointments for 20/11/2026.'),
   ).toBeVisible();
   expect(api.unexpected).toEqual([]);
 });
@@ -399,10 +399,10 @@ test('clinic-local Today displays saved weekday hours, assigned services and rea
     doctorSidebar.getByText('Service: General Consultation', { exact: true }),
   ).toBeVisible();
   await expect(doctorSidebar).not.toContainText(/Dermatology Consultation|Retired Service/);
-  await expect(page.getByLabel('Appointment date', { exact: true })).toHaveValue(TODAY);
+  await expect(page.getByLabel('Appointment date', { exact: true })).toHaveValue('17/11/2026');
   expect(await page.evaluate(() => new Date().getDate())).toBe(16);
   await expect(page.getByRole('heading', { name: "Today's Queue", exact: true })).toBeVisible();
-  await expect(page.getByText('Tuesday, November 17, 2026', { exact: true })).toBeVisible();
+  await expect(page.getByText('Tuesday, 17/11/2026', { exact: true })).toBeVisible();
   await expect(
     summary(page).getByRole('heading', { name: '2 appointments today', exact: true }),
   ).toBeVisible();
@@ -447,10 +447,10 @@ test('date picker, previous/next and Today request the selected day and update q
   await signIn(page);
   await expect(summary(page)).toBeVisible();
   await page.getByRole('button', { name: 'Next day', exact: true }).click();
-  await expect(page.getByLabel('Appointment date', { exact: true })).toHaveValue('2026-11-18');
+  await expect(page.getByLabel('Appointment date', { exact: true })).toHaveValue('18/11/2026');
   await expect(page.getByRole('heading', { name: 'Appointment Queue', exact: true })).toBeVisible();
   await expect(
-    summary(page).getByRole('heading', { name: '1 appointment on Nov 18, 2026', exact: true }),
+    summary(page).getByRole('heading', { name: '1 appointment on 18/11/2026', exact: true }),
   ).toBeVisible();
   await expect(page.getByText('Next Day Patient', { exact: true })).toBeVisible();
   await expect(page.getByText('Arun Kumar', { exact: true })).toHaveCount(0);
@@ -461,10 +461,15 @@ test('date picker, previous/next and Today request the selected day and update q
   await page.getByRole('button', { name: 'Previous day', exact: true }).click();
   await expect(page.getByText('Previous Day Patient', { exact: true })).toBeVisible();
   await expect(hours(page)).toContainText('09:00 AM – 11:55 AM');
-  await page.getByLabel('Appointment date', { exact: true }).fill('2026-11-18');
+  const dateInput = page.getByLabel('Appointment date', { exact: true });
+  await dateInput.clear();
+  await expect(dateInput).toHaveValue('');
+  await expect(page.getByText('Previous Day Patient', { exact: true })).toBeVisible();
+  await dateInput.pressSequentially('18112026');
+  await expect(dateInput).toHaveValue('18/11/2026');
   await expect(page.getByText('Next Day Patient', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Today', exact: true }).click();
-  await expect(page.getByLabel('Appointment date', { exact: true })).toHaveValue(TODAY);
+  await expect(page.getByLabel('Appointment date', { exact: true })).toHaveValue('17/11/2026');
   await expect(page.getByRole('heading', { name: "Today's Queue", exact: true })).toBeVisible();
   await expect(
     summary(page).getByRole('heading', { name: '2 appointments today', exact: true }),

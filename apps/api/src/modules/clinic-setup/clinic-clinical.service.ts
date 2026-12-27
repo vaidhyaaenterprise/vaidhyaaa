@@ -179,9 +179,14 @@ export class ClinicClinicalService {
     this.repos = createRepositories(connection.db);
   }
 
-  async listDoctors(clinicId: string) {
-    const rows = await this.repos.clinicalSetup.listActiveDoctors(clinicId);
-    return rows.map((row) => ({
+  async listDoctors(clinicId: string, includePreviouslyBookedDoctors = false) {
+    const [activeDoctors, previouslyBooked] = await Promise.all([
+      this.repos.clinicalSetup.listActiveDoctors(clinicId),
+      includePreviouslyBookedDoctors
+        ? this.repos.clinicalSetup.listPreviouslyBookedInactiveDoctors(clinicId)
+        : [],
+    ]);
+    return [...activeDoctors, ...previouslyBooked].map((row) => ({
       id: row.id,
       clinic_id: row.clinicId,
       name: row.name,
