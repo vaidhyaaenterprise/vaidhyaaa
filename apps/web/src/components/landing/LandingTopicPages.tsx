@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { MissedCallCalculator, SampleCall, WorkspacePreview } from './LandingTopicWidgets';
-import type { LandingTopic } from './landing-content';
+import { supportEmail, type LandingTopic } from './landing-content';
 import landingStyles from './LandingPage.module.css';
 import styles from './LandingTopicContent.module.css';
 
@@ -1553,12 +1553,11 @@ function WorkspaceTopic() {
       <section className={styles.pageSection} aria-labelledby={'roles-heading'}>
         <div className={styles.pageSectionInner}>
           <div className={styles.pageSectionHead}>
-            <p className={styles.pageEyebrow}>{'One workspace, every role'}</p>
             <h2 className={styles.pageHeading} id={'roles-heading'}>
               {'What each person in the clinic sees.'}
             </h2>
           </div>
-          <div className={styles.pageCardGrid}>
+          <div className={styles.pageCardGridTwo}>
             <article className={[styles.pageCard, styles.roleCard].join(' ')}>
               <span className={styles.pageCardIcon} aria-hidden={'true'}>
                 <svg
@@ -1580,77 +1579,29 @@ function WorkspaceTopic() {
                   <path d={'M10 21v-4h4v4'}></path>
                 </svg>
               </span>
-              <p className={styles.pageEyebrow}>{'Clinic owners & admins'}</p>
-              <h3 className={styles.pageCardTitle}>{'See the whole clinic day at a glance.'}</h3>
+              <h3 className={styles.pageCardTitle}>{'Clinic admin'}</h3>
               <ul className={styles.pageCheckList}>
-                <li>
-                  <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Start on one dashboard of pending confirmations, callbacks and missed actions'}
-                </li>
-                <li>
-                  <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Confirm, cancel or reschedule appointments and add manual bookings'}
-                </li>
-                <li>
-                  <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Set up doctors, services, schedules, holidays and booking rules'}
-                </li>
-                <li>
-                  <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Review patient analytics — confirmed, new, follow-up and visited trends'}
-                </li>
-                <li>
-                  <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Switch the AI Voice Agent on or off whenever your clinic needs'}
-                </li>
-              </ul>
-            </article>
-            <article className={[styles.pageCard, styles.roleCard].join(' ')}>
-              <span className={styles.pageCardIcon} aria-hidden={'true'}>
-                <svg
-                  aria-hidden={'true'}
-                  focusable={'false'}
-                  viewBox={'0 0 24 24'}
-                  fill={'none'}
-                  stroke={'currentColor'}
-                  strokeWidth={'1.8'}
-                  strokeLinecap={'round'}
-                  strokeLinejoin={'round'}
-                >
-                  <rect x={'8'} y={'2'} width={'8'} height={'4'} rx={'1'}></rect>
-                  <path
-                    d={'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'}
-                  ></path>
-                  <path d={'M12 11h4'}></path>
-                  <path d={'M12 16h4'}></path>
-                  <path d={'M8 11h.01'}></path>
-                  <path d={'M8 16h.01'}></path>
-                </svg>
-              </span>
-              <p className={styles.pageEyebrow}>{'Front desk team'}</p>
-              <h3 className={styles.pageCardTitle}>{'A clear list of what needs a human.'}</h3>
-              <ul className={styles.pageCheckList}>
-                <li>
-                  <span aria-hidden={'true'}>{'✓'}</span>
-                  {'One “Needs your action” list for today’s pending requests'}
-                </li>
-                <li>
-                  <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Confirm or cancel bookings waiting for approval in one click'}
-                </li>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
                   {
-                    'Call patients back from registered callback requests with name, number and reason'
+                    'Review pending confirmations, callback requests and missed actions on the clinic dashboard.'
                   }
                 </li>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Add phone or walk-in appointments without double-booking'}
+                  {'Confirm, reschedule or cancel appointments and add phone or walk-in bookings.'}
                 </li>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Missed actions from the previous day stay visible until handled'}
+                  {'Manage doctors, services, working hours, holidays and booking rules.'}
+                </li>
+                <li>
+                  <span aria-hidden={'true'}>{'✓'}</span>
+                  {'Review clinic-wide patient history, appointment analytics and portal activity.'}
+                </li>
+                <li>
+                  <span aria-hidden={'true'}>{'✓'}</span>
+                  {'Pause or enable the AI Voice Agent.'}
                 </li>
               </ul>
             </article>
@@ -1675,30 +1626,29 @@ function WorkspaceTopic() {
                   <circle cx={'20'} cy={'10'} r={'2'}></circle>
                 </svg>
               </span>
-              <p className={styles.pageEyebrow}>{'Doctors'}</p>
-              <h3 className={styles.pageCardTitle}>
-                {'A portal built around the consultation day.'}
-              </h3>
+              <h3 className={styles.pageCardTitle}>{'Doctor'}</h3>
               <ul className={styles.pageCheckList}>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Today’s queue of confirmed and visited appointments'}
+                  {'View your appointments for today and mark patients as visited.'}
                 </li>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Patient history and previous visits in one place'}
+                  {'Review appointment and visit history for your patients.'}
                 </li>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Personal analytics — confirmed, new, follow-up and visited trends'}
+                  {
+                    'Track your confirmed and visited appointment trends for new and follow-up patients.'
+                  }
                 </li>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Own weekly hours, slot duration, capacity and holidays'}
+                  {'Manage your working hours, holidays, slot duration and appointment capacity.'}
                 </li>
                 <li>
                   <span aria-hidden={'true'}>{'✓'}</span>
-                  {'Private activity log, scoped to their own account'}
+                  {'Review activity recorded under your own account.'}
                 </li>
               </ul>
             </article>
@@ -2891,9 +2841,9 @@ function FaqTopic() {
               {'Register your clinic '}
               <span aria-hidden={'true'}>{'→'}</span>
             </Link>
-            <Link className={landingStyles.secondary} href={'/contact'}>
+            <a className={landingStyles.secondary} href={'mailto:' + supportEmail}>
               {'Ask us something else'}
-            </Link>
+            </a>
           </div>
         </div>
       </section>
