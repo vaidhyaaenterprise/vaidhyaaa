@@ -7,8 +7,6 @@ export interface Call {
   id: string;
   /** Feed IDs may refer to appointments; this is the actual call record ID. */
   callTime: string;
-  /** The API already supplied this clock value in IST; display it unchanged. */
-  callTimeIsLocal?: boolean;
   callerPhone: string;
   patientName?: string;
   duration: number;

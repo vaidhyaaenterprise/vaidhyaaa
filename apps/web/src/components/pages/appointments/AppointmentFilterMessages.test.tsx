@@ -123,9 +123,7 @@ describe('Appointment date-filter messages', () => {
         />
       </>,
     );
-    expect(
-      screen.getByText(`Appointments for ${dateLabel} where no clinic-admin action was taken.`),
-    ).toBeInTheDocument();
+    expect(screen.getByText(`Unconfirmed appointments for ${dateLabel}.`)).toBeInTheDocument();
     expect(screen.getByText(`No missed actions for ${dateLabel}.`)).toBeInTheDocument();
     expect(
       screen.getByText(`No pending requests or recent changes for appointments on ${dateLabel}.`),

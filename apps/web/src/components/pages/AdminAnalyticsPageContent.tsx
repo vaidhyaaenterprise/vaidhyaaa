@@ -2,16 +2,18 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { AnalyticsDashboard } from '@/components/AnalyticsDashboard';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { DateInput } from '@/components/ui/DateInput';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import {
   fetchAdminAnalytics,
   type AdminAnalyticsQuery,
   type AdminAnalyticsResponse,
 } from '@/lib/api/admin-analytics';
+import { formatCalendarDate } from '@/lib/clinic-time';
 import { getClinicDate } from '@/lib/home-dashboard';
 
 const RANGE_PRESETS = [
@@ -89,11 +91,13 @@ export function AdminAnalyticsPageContent() {
   const identity = JSON.stringify([me?.user.id, clinicId, clinicRole?.role, clinicRole?.active]);
   const [filtersIdentity, setFiltersIdentity] = useState(identity);
   const [draftFilters, setDraftFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const [dateFieldVersion, setDateFieldVersion] = useState(0);
   const [appliedFilters, setAppliedFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [filterError, setFilterError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>({ status: 'loading' });
   const generation = useRef(0);
+  const dateFieldId = useId();
 
   useEffect(() => {
     setFiltersIdentity(identity);
@@ -178,7 +182,10 @@ export function AdminAnalyticsPageContent() {
 
   function selectPreset(preset: RangePreset) {
     const dates = datesForPreset(preset, timezone);
-    if (dates) applySelection({ ...draftFilters, ...dates, preset });
+    if (dates) {
+      setDateFieldVersion((version) => version + 1);
+      applySelection({ ...draftFilters, ...dates, preset });
+    }
   }
 
   function applyFilters() {
@@ -203,6 +210,7 @@ export function AdminAnalyticsPageContent() {
   }
 
   function resetFilters() {
+    setDateFieldVersion((version) => version + 1);
     setDraftFilters(DEFAULT_FILTERS);
     setFilterError('');
     if (sameFilters(appliedFilters, DEFAULT_FILTERS)) {
@@ -227,9 +235,7 @@ export function AdminAnalyticsPageContent() {
       } · ${
         response.filters.defaulted_to_current_month
           ? 'Current month'
-          : `${response.filters.from ?? appliedFilters.from} to ${
-              response.filters.to ?? appliedFilters.to
-            }`
+          : `${formatCalendarDate(response.filters.from ?? appliedFilters.from)} to ${formatCalendarDate(response.filters.to ?? appliedFilters.to)}`
       }`
     : null;
 
@@ -280,7 +286,13 @@ export function AdminAnalyticsPageContent() {
                 ))}
               </div>
             </div>
-            <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,1.2fr)_1fr_1fr_auto] xl:items-end">
+            <form
+              className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,1.2fr)_1fr_1fr_auto] xl:items-end"
+              onSubmit={(event) => {
+                event.preventDefault();
+                applyFilters();
+              }}
+            >
               <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Doctor
                 <select
@@ -302,47 +314,55 @@ export function AdminAnalyticsPageContent() {
                   ))}
                 </select>
               </label>
-              <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
-                From
-                <input
-                  type="date"
+              <div className="min-w-0">
+                <label htmlFor={`${dateFieldId}-from`} className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                  From
+                </label>
+                <DateInput
+                  key={`${identity}:${dateFieldVersion}`}
+                  id={`${dateFieldId}-from`}
+                  calendarLabel="Open start date calendar"
                   value={draftFilters.from}
                   max={draftFilters.to || undefined}
-                  onChange={(event) =>
+                  onValueChange={(date) =>
                     setDraftFilters((current) => ({
                       ...current,
-                      from: event.target.value,
+                      from: date,
                       preset: null,
                     }))
                   }
-                  className={INPUT_CLASS}
+                  className={`${INPUT_CLASS} focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-100`}
                 />
-              </label>
-              <label className="min-w-0 text-xs font-extrabold uppercase tracking-wide text-slate-500">
-                To
-                <input
-                  type="date"
+              </div>
+              <div className="min-w-0">
+                <label htmlFor={`${dateFieldId}-to`} className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                  To
+                </label>
+                <DateInput
+                  key={`${identity}:${dateFieldVersion}`}
+                  id={`${dateFieldId}-to`}
+                  calendarLabel="Open end date calendar"
                   value={draftFilters.to}
                   min={draftFilters.from || undefined}
-                  onChange={(event) =>
+                  onValueChange={(date) =>
                     setDraftFilters((current) => ({
                       ...current,
-                      to: event.target.value,
+                      to: date,
                       preset: null,
                     }))
                   }
-                  className={INPUT_CLASS}
+                  className={`${INPUT_CLASS} focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-100`}
                 />
-              </label>
+              </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={applyFilters} className={PRIMARY_BUTTON}>
+                <button type="submit" className={PRIMARY_BUTTON}>
                   Apply filters
                 </button>
                 <button type="button" onClick={resetFilters} className={SECONDARY_BUTTON}>
                   Reset
                 </button>
               </div>
-            </div>
+            </form>
             {filterError ? (
               <p role="alert" className="mt-3 text-sm font-semibold text-red-700">
                 {filterError}

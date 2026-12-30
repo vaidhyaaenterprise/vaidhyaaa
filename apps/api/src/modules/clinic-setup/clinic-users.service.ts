@@ -22,6 +22,7 @@ import {
   type UpdateClinicUserLoginInput,
 } from '@vaidya/shared';
 
+import { DOCTOR_PASSWORD_RESET_PURPOSE } from '../../common/constants/auth.constants';
 import { deriveLoginNumber, hashPassword } from '../../common/crypto/password';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { UserManagementEmailService } from '../notification/user-management-email.service';
@@ -44,6 +45,18 @@ function isUniqueConstraintViolation(error: unknown): boolean {
   );
 }
 
+function doctorLoginLimitError(error: unknown): AppError | undefined {
+  if (typeof error !== 'object' || error === null) return;
+  const databaseError = error as { code?: string; constraint_name?: string; cause?: unknown };
+  const cause = (databaseError.cause ?? databaseError) as typeof databaseError;
+  if (cause.code === '23514' && cause.constraint_name === 'clinic_doctor_login_limit') {
+    return new AppError(
+      'CONFLICT',
+      'Doctor login limit reached. Upgrade your plan or revoke a doctor login.',
+    );
+  }
+}
+
 @Injectable()
 export class ClinicUsersService {
   private readonly repos: Repositories;
@@ -59,10 +72,15 @@ export class ClinicUsersService {
 
   async listUsers(clinicId: string) {
     await this.dbService.findClinicById(clinicId);
-    const [clinic] = await this.repos.clinics.findClinicUniqueNumber(clinicId);
+    const [[clinic], users, [subscription]] = await Promise.all([
+      this.repos.clinics.findClinicUniqueNumber(clinicId),
+      this.repos.auth.listClinicUsers(clinicId),
+      this.repos.platform.findClinicSubscription(clinicId),
+    ]);
     return {
-      users: await this.repos.auth.listClinicUsers(clinicId),
+      users,
       clinicLoginNumber: clinic?.uniqueNumber ?? null,
+      doctorLoginLimit: subscription?.doctorLoginLimit ?? null,
     };
   }
 
@@ -137,7 +155,7 @@ export class ClinicUsersService {
       if (isUniqueConstraintViolation(error)) {
         throw new AppError('CONFLICT', 'A user with that email or phone already exists.');
       }
-      throw error;
+      throw doctorLoginLimitError(error) ?? error;
     }
   }
 
@@ -162,6 +180,7 @@ export class ClinicUsersService {
             username,
             passwordHash: hash,
             passwordSalt: salt,
+            passwordChangeRequired: input.role === 'doctor',
             active: true,
           })
           .returning();
@@ -223,7 +242,7 @@ export class ClinicUsersService {
       if (isUniqueConstraintViolation(error)) {
         throw this.usernameConflict();
       }
-      throw error;
+      throw doctorLoginLimitError(error) ?? error;
     }
   }
 
@@ -279,7 +298,13 @@ export class ClinicUsersService {
         const updates: Partial<
           Pick<
             typeof users.$inferInsert,
-            'name' | 'phone' | 'username' | 'passwordHash' | 'passwordSalt' | 'updatedAt'
+            | 'name'
+            | 'phone'
+            | 'username'
+            | 'passwordHash'
+            | 'passwordSalt'
+            | 'passwordChangeRequired'
+            | 'updatedAt'
           >
         > = {};
 
@@ -299,6 +324,7 @@ export class ClinicUsersService {
           const { hash, salt } = hashPassword(input.password);
           updates.passwordHash = hash;
           updates.passwordSalt = salt;
+          updates.passwordChangeRequired = target.membership.role === 'doctor';
           changedFields.push('password');
         }
 
@@ -326,14 +352,19 @@ export class ClinicUsersService {
 
         let updatedMembership = target.membership;
         if (input.phone !== undefined && target.membership.role === 'doctor') {
-          if (input.phone !== target.membership.notificationPhone) changedFields.push('phone');
+          const phoneChanged = input.phone !== target.membership.notificationPhone;
+          if (phoneChanged) {
+            changedFields.push('phone');
+            await this.repos.auth.invalidateActiveOtpChallenges(
+              `${DOCTOR_PASSWORD_RESET_PURPOSE}:${target.user.id}`,
+              tx,
+            );
+          }
           const [membership] = await tx
             .update(clinicUsers)
             .set({
               notificationPhone: input.phone,
-              ...(input.phone !== target.membership.notificationPhone
-                ? { notificationPhoneVerifiedAt: null }
-                : {}),
+              ...(phoneChanged ? { notificationPhoneVerifiedAt: null } : {}),
               updatedAt: new Date(),
             })
             .where(
@@ -463,6 +494,7 @@ export class ClinicUsersService {
             username: replacementUsername,
             passwordHash: null,
             passwordSalt: null,
+            passwordChangeRequired: false,
             active: false,
             updatedAt: now,
           })

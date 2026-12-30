@@ -168,6 +168,37 @@ describe('CallInboxService', () => {
     expect(later.items[0]?.occurred_at_local).toBe('2026-12-03T21:54:00');
   });
 
+  it('uses the saved clinic wall clock even when the feed falls back to receipt time', async () => {
+    const startedAt = new Date('2026-09-22T18:40:00Z');
+    const createdAt = new Date('2026-09-22T18:39:00Z');
+    const { service } = makeService([
+      {
+        ...call('drift', 'general_inquiry', 18),
+        clinicTimezone: 'Asia/Kolkata',
+        startedAt,
+        startedAtLocal: '2026-09-23 00:10:00',
+        createdAt,
+      },
+    ]);
+
+    const { items } = await service.list({ clinicId: CLINIC_ID, limit: 200 });
+    expect(items).toMatchObject([
+      {
+        occurred_at: createdAt.toISOString(),
+        occurred_at_local: '2026-09-23T00:10:00',
+        started_at: startedAt.toISOString(),
+      },
+    ]);
+  });
+
+  it('uses the clinic timezone for older calls with an unambiguous instant', async () => {
+    const { service } = makeService([
+      { ...call('tokyo', 'general_inquiry', 16), clinicTimezone: 'Asia/Tokyo' },
+    ]);
+    const { items } = await service.list({ clinicId: CLINIC_ID, limit: 200 });
+    expect(items[0]?.occurred_at_local).toBe('2026-09-23T01:00:00');
+  });
+
   it.each([
     ['2026-12-03T16:24:00Z', '2026-12-03T21:54:00'],
     ['2026-12-03T21:54:00+05:30', '2026-12-03T21:54:00'],

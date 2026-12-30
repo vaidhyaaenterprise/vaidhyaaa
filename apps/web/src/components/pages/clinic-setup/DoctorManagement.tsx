@@ -3,7 +3,7 @@
 import { formatDoctorName, stripDoctorPrefix } from '@/lib/doctor-name';
 
 import { PREDEFINED_CLINIC_SERVICES, findPredefinedClinicService } from '@vaidya/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -23,6 +23,8 @@ import {
   patchDoctorService,
   patchService,
 } from '@/lib/api/clinic-clinical';
+import type { ClinicSetupSnapshot } from '@/lib/clinic-setup-status';
+import { ClinicSetupSnapshotContext } from './ClinicSetupSnapshotContext';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { notifyClinicDoctorDetailsUpdated } from './clinicSetupEvents';
 
@@ -79,6 +81,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
+  const readSetupSnapshot = useContext(ClinicSetupSnapshotContext);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +104,7 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
   const { beginLoad, cancelLoad, isActive } = useAbortableLoad(JSON.stringify([clinicId, isAdmin]));
 
   const loadData = useCallback(
-    async (showLoading = true) => {
+    async (showLoading = true, snapshot?: ClinicSetupSnapshot) => {
       const request = beginLoad();
       if (!request) {
         return;
@@ -124,11 +127,13 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
       setError(null);
 
       try {
-        const [doctorRows, serviceRows, mappingRows] = await Promise.all([
-          fetchDoctors(clinicId, request.signal),
-          fetchServices(clinicId, request.signal),
-          fetchDoctorServices(clinicId, request.signal),
-        ]);
+        const [doctorRows, serviceRows, mappingRows] = snapshot
+          ? [snapshot.doctors, snapshot.services, snapshot.mappings]
+          : await Promise.all([
+              fetchDoctors(clinicId, request.signal),
+              fetchServices(clinicId, request.signal),
+              fetchDoctorServices(clinicId, request.signal),
+            ]);
         if (!request.isCurrent()) {
           return;
         }
@@ -200,9 +205,9 @@ export function DoctorManagement({ addDoctorRequest = 0 }: DoctorManagementProps
     setTogglingDoctorId(null);
     setAvailabilityError(null);
     availabilityMutationRef.current = null;
-    void loadData();
+    void loadData(true, readSetupSnapshot());
     return cancelLoad;
-  }, [cancelLoad, loadData]);
+  }, [cancelLoad, loadData, readSetupSnapshot]);
 
   const handleEdit = () => {
     setTempDoctors(doctors.map((doctor) => ({ ...doctor, name: stripDoctorPrefix(doctor.name) })));

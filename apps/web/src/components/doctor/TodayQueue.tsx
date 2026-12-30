@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
+import { DateInput } from '@/components/ui/DateInput';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import {
   fetchAppointments,
@@ -17,6 +18,12 @@ import {
   fetchHolidays,
   fetchServices,
 } from '@/lib/api/clinic-clinical';
+import {
+  CLINIC_DATE_OPTIONS,
+  formatCalendarDate,
+  formatClinicDateTime,
+  parseCalendarDate,
+} from '@/lib/clinic-time';
 import { computeDoctorDayAvailability } from '@/lib/doctor-dashboard';
 import { getClinicDate } from '@/lib/home-dashboard';
 import { formatDoctorName } from '@/lib/doctor-name';
@@ -65,48 +72,12 @@ function formatAppointmentTime(value: string): string {
   return `${displayHours}:${minutes} ${suffix}`;
 }
 
-function parseDateInput(value: string): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const parsed = new Date(`${value}T12:00:00Z`);
-  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value
-    ? null
-    : parsed;
-}
-
 function shiftDate(value: string, days: number): string {
-  const parsed = parseDateInput(value);
+  const parsed = parseCalendarDate(value);
   if (!parsed) return value;
   parsed.setUTCDate(parsed.getUTCDate() + days);
-  return parsed.toISOString().slice(0, 10);
-}
-
-function formatQueueDate(value: string): string {
-  const parsed = parseDateInput(value);
-  if (!parsed) {
-    return value;
-  }
-
-  return parsed.toLocaleDateString('en-US', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
-}
-
-function formatQueueDateShort(value: string): string {
-  const parsed = parseDateInput(value);
-  if (!parsed) {
-    return value;
-  }
-
-  return parsed.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+  const shifted = parsed.toISOString().slice(0, 10);
+  return parseCalendarDate(shifted) ? shifted : value;
 }
 
 type QueuePatient = Omit<Patient, 'age' | 'gender'> & {
@@ -213,8 +184,10 @@ export function TodayQueue() {
   // remain hidden until their own data has loaded.
   const queueReady = loadedContext === context;
   const isViewingToday = Boolean(todayDate && selectedDate === todayDate);
-  const selectedDateLabel = selectedDate ? formatQueueDate(selectedDate) : 'Loading clinic date…';
-  const selectedDateLabelShort = selectedDate ? formatQueueDateShort(selectedDate) : '';
+  const selectedDateLabel = selectedDate
+    ? formatClinicDateTime(selectedDate, 'UTC', { ...CLINIC_DATE_OPTIONS, weekday: 'long' })
+    : 'Loading clinic date…';
+  const selectedDateLabelShort = formatCalendarDate(selectedDate);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -603,16 +576,14 @@ export function TodayQueue() {
               >
                 <span aria-hidden="true">‹</span>
               </button>
-              <input
+              <DateInput
                 id="doctor-queue-date"
-                type="date"
                 value={selectedDate}
                 min="0001-01-01"
                 max="9999-12-31"
                 disabled={!todayDate}
-                onChange={(event) => {
-                  if (parseDateInput(event.target.value)) selectDate(event.target.value);
-                }}
+                required
+                onValueChange={selectDate}
                 className="h-10 min-w-0 flex-1 bg-transparent px-2 text-sm font-semibold text-slate-900 outline-none xl:w-[150px]"
               />
               <button
@@ -829,7 +800,7 @@ export function TodayQueue() {
                 <h2 className="text-lg font-extrabold text-slate-900">
                   {historyModal.patient.name} – Previous Visit
                 </h2>
-                <p className="text-sm text-slate-500">{historyModal.entry.date}</p>
+                <p className="text-sm text-slate-500">{formatCalendarDate(historyModal.entry.date)}</p>
               </div>
               <button
                 onClick={() => setHistoryModal(null)}
@@ -883,7 +854,7 @@ export function TodayQueue() {
                   {visitedDetailsModal.name} – Visit Details
                 </h2>
                 <p className="text-sm text-slate-500">
-                  {formatQueueDateShort(
+                  {formatCalendarDate(
                     appointmentDatePart(visitedDetailsModal.appointmentStartRaw),
                   )}{' '}
                   · {formatAppointmentTime(visitedDetailsModal.appointmentStartRaw)}
@@ -1169,7 +1140,7 @@ function ConsultationPanel({
                   onClick={() => onShowHistory(h)}
                 >
                   <span className="absolute -left-[21px] top-[3px] h-[11px] w-[11px] rounded-full bg-brand-700 shadow-[0_0_0_4px_#dbeafe]" />
-                  <p className="text-[13px] font-bold text-slate-900">{h.date}</p>
+                  <p className="text-[13px] font-bold text-slate-900">{formatCalendarDate(h.date)}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{h.reason}</p>
                   <p className="mt-0.5 text-xs font-bold text-brand-700">Dx: {h.diagnosis}</p>
                   <p className="mt-0.5 text-xs text-slate-600">

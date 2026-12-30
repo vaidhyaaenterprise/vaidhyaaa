@@ -328,23 +328,29 @@ it('serves caller lookups with a Sarvam interaction header and flat, private rep
       clinicId,
       sessionId,
       callerPhoneVerified: true,
+      callerPhone: '9876543210',
     });
     expect(getOrCreateSarvamCall).toHaveBeenCalledWith(clinicId, interactionId, callerPhone);
-    expect(resolved.json()).toMatchObject({ callerPhone });
 
-    const byCallerNumber = await app.inject({
-      headers,
-      method: 'GET',
-      url: `/v1/api/tools/clinic-by-phone?${new URLSearchParams({
-        clinic_phone: '+914400000001',
-        caller_number: '8925434407',
-      })}`,
-    });
-    expect(byCallerNumber.json()).toMatchObject({
-      found: true,
-      callerPhoneVerified: true,
-      callerPhone: '8925434407',
-    });
+    for (const [parameter, input, expected] of [
+      ['caller_number', '08925434407', '8925434407'],
+      ['caller_phone', '8925434407', '8925434407'],
+      ['caller_phone', '+449876543210', '+449876543210'],
+      ['caller_phone', '123', ''],
+    ] as const) {
+      const params = new URLSearchParams({ clinic_phone: '+914400000001', [parameter]: input });
+      const response = await app.inject({
+        headers,
+        method: 'GET',
+        url: `/v1/api/tools/clinic-by-phone?${params}`,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        found: true,
+        callerPhoneVerified: Boolean(expected),
+        callerPhone: expected,
+      });
+    }
 
     const statusParams = new URLSearchParams({ clinic_id: clinicId, phone: query.phone });
     const statusUrl = `/v1/api/tools/appointment-status?${statusParams}`;

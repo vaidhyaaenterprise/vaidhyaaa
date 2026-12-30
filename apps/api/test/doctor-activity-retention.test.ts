@@ -19,13 +19,17 @@ function setup() {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('Doctor activity physical retention', () => {
-  it('deletes in bounded batches using three calendar months, including month-end clamping', async () => {
+  it('deletes portal activity older than 60 days in bounded batches', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-05-31T12:34:56.789Z'));
     const { service, repository } = setup();
     repository.deleteExpired.mockResolvedValueOnce(Array.from({ length: 500 }, (_, i) => ({ id: `${i}` }))).mockResolvedValueOnce([{ id: 'last' }]);
-    await expect(service.cleanup()).resolves.toEqual({ deleted: 501, retention_months: 3 });
-    expect(repository.deleteExpired).toHaveBeenNthCalledWith(1, new Date('2026-02-28T12:34:56.789Z'), 500);
+    await expect(service.cleanup()).resolves.toEqual({ deleted: 501, retention_days: 60 });
+    expect(repository.deleteExpired).toHaveBeenNthCalledWith(
+      1,
+      new Date('2026-04-01T12:34:56.789Z'),
+      500,
+    );
     expect(repository.deleteExpired).toHaveBeenCalledTimes(2);
   });
 
@@ -63,7 +67,7 @@ describe('Doctor activity daily cron', () => {
 
   it('serves the exact configured internal path with the real prefix exclusions', async () => {
     vi.stubEnv('CRON_SECRET', 'activity-retention-test-secret');
-    const cleanup = vi.fn().mockResolvedValue({ deleted: 4, retention_months: 3 });
+    const cleanup = vi.fn().mockResolvedValue({ deleted: 4, retention_days: 60 });
     const module = await Test.createTestingModule({
       controllers: [DoctorActivityRetentionController],
       providers: [{ provide: DoctorActivityRetentionService, useValue: { cleanup } }],
@@ -77,7 +81,7 @@ describe('Doctor activity daily cron', () => {
       expect(cron.schedule).toBe('45 3 * * *');
       const response = await app.inject({ method: 'GET', url: cron.path, headers: { authorization: 'Bearer activity-retention-test-secret' } });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ deleted: 4, retention_months: 3 });
+      expect(response.json()).toEqual({ deleted: 4, retention_days: 60 });
       expect(cleanup).toHaveBeenCalledOnce();
     } finally { await app.close(); }
   });

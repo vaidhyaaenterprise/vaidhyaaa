@@ -13,7 +13,7 @@ const activity = (i = 1) => ({
   summary: 'A manual activity', source: 'manual' as const, createdAt: new Date('2026-11-21T04:30:00.000Z'),
   actorRole: 'clinic_admin' as const, doctorId: null, actorName: 'Clinic manager', actorEmail: null, doctorName: null,
 });
-function setup() {
+function setup(activityLogVisibleDays?: number) {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-21T10:30:00.000Z'));
   const repository = { listClinic: vi.fn().mockResolvedValue([]), insertAdmin: vi.fn().mockResolvedValue([activity()]) };
@@ -23,7 +23,18 @@ function setup() {
   const clinicalSetup = { findCall: vi.fn().mockResolvedValue([{ id: targetId, startedAt: new Date('2026-11-21T04:30:00.000Z'), createdAt: new Date('2026-11-21T04:30:00.000Z') }]) };
   const users = { findUserById: vi.fn().mockResolvedValue([{ name: 'Clinic manager' }]) };
   const service = new PortalActivityService({ db: {} } as DatabaseConnection);
-  (service as unknown as { repos: Repositories }).repos = { portalActivity: repository, clinics, clinical, patients, clinicalSetup, users } as unknown as Repositories;
+  const platform = {
+    findClinicSubscription: vi.fn().mockResolvedValue([{ activityLogVisibleDays }]),
+  };
+  (service as unknown as { repos: Repositories }).repos = {
+    portalActivity: repository,
+    clinics,
+    clinical,
+    patients,
+    clinicalSetup,
+    users,
+    platform,
+  } as unknown as Repositories;
   return { service, repository, clinics, clinical, patients, clinicalSetup, users };
 }
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -33,10 +44,43 @@ describe('Clinic administrator activity access and actors', () => {
     const { service, repository } = setup();
     repository.listClinic.mockResolvedValueOnce([activity(), { ...activity(2), actorRole: 'doctor', actorName: 'Login user', doctorId, doctorName: 'Dr Asha' }]);
     const result = await service.list(auth, clinicId, {});
-    expect(repository.listClinic).toHaveBeenCalledWith({ clinicId }, expect.objectContaining({ cutoff: new Date('2026-08-21T10:30:00.000Z'), limit: 31, order: 'desc' }));
-    expect(result.entries).toMatchObject([{ actorRole: 'clinic_admin', actorName: 'Clinic manager', doctorId: null }, { actorRole: 'doctor', actorName: 'Dr Asha', doctorId }]);
-    expect(result.doctors).toEqual([{ id: doctorId, name: 'Dr Asha' }, { id: targetId, name: 'Dr Bala' }]);
-    expect(result).toMatchObject({ earliestDate: '2026-08-21', todayDate: '2026-11-21', timezone: 'Asia/Kolkata' });
+    expect(repository.listClinic).toHaveBeenCalledWith(
+      { clinicId },
+      expect.objectContaining({
+        cutoff: new Date('2026-09-22T10:30:00.000Z'),
+        limit: 31,
+        order: 'desc',
+      }),
+    );
+    expect(result.entries).toMatchObject([
+      { actorRole: 'clinic_admin', actorName: 'Clinic manager', doctorId: null },
+      { actorRole: 'doctor', actorName: 'Dr Asha', doctorId },
+    ]);
+    expect(result.doctors).toEqual([
+      { id: doctorId, name: 'Dr Asha' },
+      { id: targetId, name: 'Dr Bala' },
+    ]);
+    expect(result).toMatchObject({
+      earliestDate: '2026-09-22',
+      todayDate: '2026-11-21',
+      timezone: 'Asia/Kolkata',
+      visibleDays: 60,
+    });
+  });
+
+  it('limits a clinic administrator to the activity window included in the plan', async () => {
+    const { service, repository } = setup(30);
+    await expect(service.list(auth, clinicId, {})).resolves.toMatchObject({
+      visibleDays: 30,
+      earliestDate: '2026-10-22',
+    });
+    expect(repository.listClinic).toHaveBeenCalledWith(
+      { clinicId },
+      expect.objectContaining({ cutoff: new Date('2026-10-22T10:30:00.000Z') }),
+    );
+    await expect(service.list(auth, clinicId, { from: '2026-10-21' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
   });
 
   it('rejects doctor/platform/support, missing clinic and cross-clinic identities without data access', async () => {

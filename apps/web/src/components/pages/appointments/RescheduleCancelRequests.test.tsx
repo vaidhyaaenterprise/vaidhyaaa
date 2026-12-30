@@ -141,10 +141,11 @@ describe('RescheduleCancelRequests', () => {
   });
 
   it('renders completed activity as read-only appointment history', () => {
+    const occurredAt = '2026-12-25T16:35:18.000Z';
     render(
       <RescheduleCancelRequests
         requests={[]}
-        activities={[activity]}
+        activities={[{ ...activity, occurredAt }]}
         onApproveReschedule={vi.fn().mockResolvedValue(undefined)}
         onRejectRequest={vi.fn().mockResolvedValue(undefined)}
         onCancelAppointment={vi.fn().mockResolvedValue(undefined)}
@@ -155,6 +156,10 @@ describe('RescheduleCancelRequests', () => {
     const history = screen.getByRole('region', { name: 'Recent changes' });
     expect(within(history).getByText('Activity patient')).toBeInTheDocument();
     expect(within(history).getByText('Rescheduled')).toBeInTheDocument();
+    expect(within(history).getByText('25/12/2026, 10:05 pm')).toHaveAttribute(
+      'datetime',
+      occurredAt,
+    );
     expect(
       within(history).getByRole('button', { name: 'Edit patient name for Activity patient' }),
     ).toBeInTheDocument();
@@ -228,7 +233,7 @@ describe('RescheduleCancelRequests', () => {
     expect(screen.queryByText(/Exceeds 1 hr threshold/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Choose another slot' }));
-    expect(screen.getByLabelText('New date')).toHaveValue('2026-12-08');
+    expect(screen.getByLabelText('New date')).toHaveValue('08/12/2026');
     expect(screen.getByLabelText('New time')).toHaveValue('12:15');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Approve requested slot' }));
@@ -244,9 +249,7 @@ describe('RescheduleCancelRequests', () => {
   it('keeps missing original details explicit and does not invent an exact time from a preference', () => {
     render(
       <RescheduleCancelRequests
-        requests={[
-          { ...semanticTimeRescheduleRequest, originalDate: '', originalTime: '' },
-        ]}
+        requests={[{ ...semanticTimeRescheduleRequest, originalDate: '', originalTime: '' }]}
         activities={[]}
         onApproveReschedule={vi.fn()}
         onRejectRequest={vi.fn()}

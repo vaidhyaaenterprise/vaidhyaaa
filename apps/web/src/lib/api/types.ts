@@ -23,6 +23,11 @@ export type MeResponse = {
   session_expires_in_ms?: number;
 };
 
+export type PortalSession = MeResponse & {
+  session_id: string;
+  session_clinic?: Pick<MeClinicMembership, 'clinic_id' | 'role'>;
+};
+
 export type ApiClientError = {
   code: string;
   message: string;

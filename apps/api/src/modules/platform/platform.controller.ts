@@ -69,6 +69,7 @@ export class PlatformClinicsController {
         id: clinic.id,
         name: clinic.name,
         active: clinic.active,
+        timezone: clinic.timezone,
         onboarding_status: clinic.onboardingStatus,
         deleted_at: clinic.deletedAt?.toISOString() ?? null,
       })),

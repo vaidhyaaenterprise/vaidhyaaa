@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -78,19 +79,7 @@ async function mockClinicSetupApi(
   stage: 'new' | 'ready' = 'new',
   setupResponseGate?: Promise<void>,
 ) {
-  await page.addInitScript(
-    ({ clinicId, adminId }) => {
-      window.localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'onboarding-test-token',
-          profile: { userId: adminId, clinicId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, adminId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -101,6 +90,7 @@ async function mockClinicSetupApi(
 
     if (apiPath === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Responsive Clinic Admin',
@@ -150,6 +140,20 @@ async function mockClinicSetupApi(
           allow_doctor_service_edit: true,
           allow_patient_auto_cancel: false,
         },
+      };
+    } else if (apiPath.endsWith('/usage/today')) {
+      const now = new Date();
+      data = {
+        usage:
+          stage === 'ready'
+            ? {
+                date: now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }),
+                reset_at: new Date(now.getTime() + 60 * 60_000).toISOString(),
+                plan_name: 'Hospital plan',
+                included_voice_minutes: 30,
+                used_voice_seconds: 59.064943313598634,
+              }
+            : null,
       };
     } else if (apiPath.endsWith('/doctor-services')) {
       data = { doctor_services: stage === 'ready' ? doctorServices : [] };
@@ -233,6 +237,12 @@ async function mockClinicSetupApi(
       data = { action_requests: [] };
     } else if (apiPath.endsWith('/appointments/activity')) {
       data = { activities: [] };
+    } else if (apiPath.endsWith('/appointments/dashboard')) {
+      data = {
+        appointments: [],
+        has_appointments: false,
+        clinic_date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }),
+      };
     } else if (apiPath.endsWith('/appointments')) {
       data = { appointments: [] };
     } else if (apiPath.endsWith('/callback-requests')) {
@@ -350,6 +360,120 @@ for (const width of [1440, 390]) {
     await page.getByRole('button', { name: 'Add your first answers' }).click();
     await expect(page.getByRole('heading', { name: 'Manual Knowledge Template' })).toBeVisible();
     await expectNoPageOverflow(page);
+  });
+
+  test(`voice agent errors keep the Home controls in place at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await mockClinicSetupApi(page, 'ready');
+    await page.route(`**/api/backend/v1/clinics/${CLINIC_ID}/settings`, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      expect(route.request().postDataJSON()).toEqual({ agent_enabled: false });
+      await route.fulfill({
+        status: 502,
+        json: {
+          error: {
+            code: 'PROVIDER_FAILURE',
+            message: 'Voice agent update failed.',
+            request_id: 'agent-error-e2e',
+            details: { provider: 'sarvam_deployment', reason: 'not_found', outcomeUncertain: false },
+          },
+        },
+      });
+    });
+
+    await page.goto('/');
+    const status = page.getByLabel('AI Voice Agent status');
+    const toggle = page.getByRole('switch', { name: 'AI Voice Agent' });
+    const usage = page.getByText('0.98 of 30 min used today', { exact: true });
+    const booking = page.getByRole('button', { name: 'Add manual booking' });
+    const dashboard = page.getByRole('heading', {
+      name: 'Vaidhyaa dashboard for Responsive Clinic Admin',
+    });
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await expect(usage).toBeVisible();
+    await expect(dashboard).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const positions = () =>
+      Promise.all([usage, status, toggle, booking, dashboard].map((item) => item.boundingBox()));
+    const before = await positions();
+
+    await toggle.click();
+    const error = page.getByRole('alert').filter({ hasText: 'The linked voice agent deployment' });
+    await expect(error).toHaveText(
+      'The linked voice agent deployment could not be found. Please contact support.',
+    );
+    await expect(error).toBeInViewport();
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await settleResponsiveLayout(page);
+    expect(await positions()).toEqual(before);
+    await expectNoPageOverflow(page);
+
+    await booking.click({ trial: true });
+    await page.getByRole('button', { name: 'Dismiss voice agent error' }).click();
+    await expect(error).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    expect(await positions()).toEqual(before);
+
+    await booking.click();
+    await expect(page.getByRole('dialog', { name: 'New manual appointment' })).toBeVisible();
+  });
+
+  test(`Home locks the voice agent when the daily plan limit is reached at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await mockClinicSetupApi(page, 'ready');
+    await page.clock.install({ time: new Date('2026-12-30T18:29:00.000Z') });
+    let exhausted = true;
+    await page.route(`**/api/backend/v1/clinics/${CLINIC_ID}/usage/today`, (route) =>
+      route.fulfill({
+        json: success({
+          usage: {
+            date: exhausted ? '2026-12-30' : '2026-12-31',
+            reset_at: exhausted ? '2026-12-30T18:30:00.000Z' : '2026-12-31T18:30:00.000Z',
+            plan_name: 'Basic',
+            included_voice_minutes: 30,
+            used_voice_seconds: exhausted ? 1800 : 0,
+            agent_limit_reached: exhausted,
+          },
+        }),
+      }),
+    );
+    await page.route(`**/api/backend/v1/clinics/${CLINIC_ID}/settings`, (route) => {
+      if (exhausted) return route.fallback();
+      const enabling = route.request().method() === 'PATCH';
+      if (enabling) expect(route.request().postDataJSON()).toEqual({ agent_enabled: true });
+      return route.fulfill({
+        json: success({
+          settings: {
+            clinic_id: CLINIC_ID,
+            agent_enabled: enabling,
+            agent_limit_reached: false,
+            agent_number_required: false,
+          },
+        }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: 'Upgrade plan' })).toHaveAttribute(
+      'href',
+      '/pricing',
+    );
+    const toggle = page.getByRole('switch', { name: 'AI Voice Agent' });
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByRole('button', { name: 'Add manual booking' })).toBeEnabled();
+    await expectNoPageOverflow(page);
+
+    exhausted = false;
+    await page.clock.fastForward(61_000);
+    await expect(page.getByText('30 min left')).toBeVisible();
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
   });
 }
 

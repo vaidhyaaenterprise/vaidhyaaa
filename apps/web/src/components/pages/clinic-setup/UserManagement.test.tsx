@@ -346,7 +346,7 @@ describe('UserManagement', () => {
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Newly Added' },
     });
-    fireEvent.change(within(dialog).getByLabelText('Doctor mobile number'), {
+    fireEvent.change(within(dialog).getByLabelText('Doctor WhatsApp number'), {
       target: { value: '9876543210' },
     });
     fireEvent.change(within(dialog).getByLabelText('Password'), {
@@ -420,7 +420,27 @@ describe('UserManagement', () => {
     expect(within(dialog).getByRole('option', { name: 'Dr. Newly Added' })).toBeInTheDocument();
   });
 
-  it('prevents an access update from cancelling the Add login refresh', async () => {
+  it('lets the admin cancel a pending pause without changing clinic access', async () => {
+    render(<UserManagement />);
+    const pauseAccess = await screen.findByRole('button', {
+      name: 'Pause access for existing.1003',
+    });
+    pauseAccess.focus();
+    fireEvent.click(pauseAccess);
+
+    const confirmation = screen.getByRole('alertdialog', { name: 'Pause access?' });
+    const cancel = within(confirmation).getByRole('button', { name: 'Cancel' });
+    expect(confirmation).toHaveTextContent('existing.1003');
+    expect(cancel).toHaveFocus();
+    expect(mockedDisableClinicUser).not.toHaveBeenCalled();
+
+    fireEvent.click(cancel);
+    expect(screen.queryByRole('alertdialog', { name: 'Pause access?' })).not.toBeInTheDocument();
+    expect(mockedDisableClinicUser).not.toHaveBeenCalled();
+    expect(pauseAccess).toHaveFocus();
+  });
+
+  it('pauses access after confirmation and blocks Add login while the update is pending', async () => {
     let resolveDisable!: (value: { membership: unknown }) => void;
     const disableRequest = new Promise<{ membership: unknown }>((resolve) => {
       resolveDisable = resolve;
@@ -430,6 +450,12 @@ describe('UserManagement', () => {
     render(<UserManagement />);
     const addLogin = await screen.findByRole('button', { name: 'Add login' });
     fireEvent.click(screen.getByRole('button', { name: 'Pause access for existing.1003' }));
+    const confirmation = screen.getByRole('alertdialog', { name: 'Pause access?' });
+    expect(mockedDisableClinicUser).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Pause access' }));
+    expect(mockedDisableClinicUser).toHaveBeenCalledWith(CLINIC_ID, DOCTOR_MEMBERSHIP_ID);
+    expect(mockedDisableClinicUser).toHaveBeenCalledTimes(1);
+    expect(within(confirmation).getByRole('button', { name: 'Pausing…' })).toBeDisabled();
 
     await waitFor(() => expect(addLogin).toBeDisabled());
     fireEvent.click(addLogin);
@@ -440,9 +466,24 @@ describe('UserManagement', () => {
       await disableRequest;
     });
     await waitFor(() => expect(addLogin).toBeEnabled());
+    expect(screen.queryByRole('alertdialog', { name: 'Pause access?' })).not.toBeInTheDocument();
 
     fireEvent.click(addLogin);
     expect(await screen.findByRole('dialog', { name: 'Add a new login' })).toBeInTheDocument();
+  });
+
+  it('shows a failed pause inside the confirmation and allows a retry', async () => {
+    mockedDisableClinicUser.mockRejectedValueOnce(new Error('Unable to pause access'));
+    render(<UserManagement />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause access for existing.1003' }));
+
+    const confirmation = screen.getByRole('alertdialog', { name: 'Pause access?' });
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Pause access' }));
+    expect(await within(confirmation).findByRole('alert')).toHaveTextContent('Unable to pause access');
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Pause access' }));
+
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument());
+    expect(mockedDisableClinicUser).toHaveBeenCalledTimes(2);
   });
 
   it('prevents row access changes while Add login is refreshing', async () => {
@@ -523,7 +564,7 @@ describe('UserManagement', () => {
     expect(within(dialog).getByLabelText('Username')).toHaveValue('dr.priya.kumar');
     expect(within(dialog).getByText('.1003')).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText('Doctor mobile number'), {
+    fireEvent.change(within(dialog).getByLabelText('Doctor WhatsApp number'), {
       target: { value: '9876543210' },
     });
 
@@ -551,6 +592,7 @@ describe('UserManagement', () => {
       await screen.findByRole('dialog', { name: 'Login created successfully' }),
     ).toHaveTextContent('priya.login.1003');
     expect(screen.getByRole('dialog')).toHaveTextContent('secure123');
+    expect(screen.getByRole('dialog')).toHaveTextContent('choose a new password on first sign-in');
     expect(
       screen.getByRole('button', { name: 'Edit credentials for priya.login.1003' }),
     ).toBeInTheDocument();
@@ -587,7 +629,7 @@ describe('UserManagement', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Add a new login' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Clinic admin' }));
-    expect(within(dialog).queryByLabelText('Doctor mobile number')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Doctor WhatsApp number')).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Username'), {
       target: { value: 'Front Desk Admin' },
     });
@@ -645,7 +687,7 @@ describe('UserManagement', () => {
     const usernameInput = within(dialog).getByLabelText('Username');
     expect(usernameInput).toHaveValue('existing');
     expect(within(dialog).getByText('.1003')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Doctor mobile number')).toHaveValue('8778758463');
+    expect(within(dialog).getByLabelText('Doctor WhatsApp number')).toHaveValue('8778758463');
 
     fireEvent.change(usernameInput, { target: { value: 'Doctor Updated' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
@@ -663,11 +705,11 @@ describe('UserManagement', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit credentials for existing.1003' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Edit login credentials' });
-    const phoneInput = within(dialog).getByLabelText('Doctor mobile number');
+    const phoneInput = within(dialog).getByLabelText('Doctor WhatsApp number');
     fireEvent.change(phoneInput, { target: { value: '12345' } });
     expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
     fireEvent.submit(phoneInput.closest('form')!);
-    expect(within(dialog).getByText('Enter a valid 10-digit doctor mobile number.')).toBeVisible();
+    expect(within(dialog).getByText('Enter a valid 10-digit WhatsApp number.')).toBeVisible();
 
     fireEvent.change(phoneInput, { target: { value: '9988776655' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));

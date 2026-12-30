@@ -10,7 +10,7 @@ const userId = '30000000-0000-4000-8000-000000000001';
 const targetId = '40000000-0000-4000-8000-000000000001';
 const auth: AuthContext = { clinicRole: 'doctor', clinicId, doctorId, userId };
 const activity = (i = 1) => ({ id: `50000000-0000-4000-8000-${String(i).padStart(12, '0')}`, action: 'manual_activity_added', summary: 'A manual activity', source: 'manual' as const, createdAt: new Date('2026-11-21T04:30:00.000Z') });
-function setup() {
+function setup(activityLogVisibleDays?: number) {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-21T10:30:00.000Z'));
   const repository = { list: vi.fn().mockResolvedValue([]), insert: vi.fn().mockResolvedValue([activity()]) };
@@ -18,7 +18,16 @@ function setup() {
   const patients = { findById: vi.fn().mockResolvedValue([{ id: targetId, name: 'Asha' }]) };
   const appointments = { findAppointmentById: vi.fn().mockResolvedValue([{ id: targetId, doctorId, patientName: 'Asha', appointmentStart: '2026-11-21 10:00:00' }]) };
   const service = new DoctorActivityService({ db: {} } as DatabaseConnection);
-  (service as unknown as { repos: Repositories }).repos = { doctorActivity: repository, clinics, patients, appointmentLifecycle: appointments } as unknown as Repositories;
+  const platform = {
+    findClinicSubscription: vi.fn().mockResolvedValue([{ activityLogVisibleDays }]),
+  };
+  (service as unknown as { repos: Repositories }).repos = {
+    doctorActivity: repository,
+    clinics,
+    patients,
+    platform,
+    appointmentLifecycle: appointments,
+  } as unknown as Repositories;
   return { service, repository, clinics, patients, appointments };
 }
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -70,15 +79,27 @@ describe('Doctor activity scope and saved-change policy', () => {
 });
 
 describe('Doctor activity range and pagination', () => {
-  it('defaults to newest 30 entries in the strict three-calendar-month window', async () => {
+  it('defaults to newest 30 entries in the 60-day window', async () => {
     const { service, repository } = setup();
     repository.list.mockResolvedValueOnce(Array.from({ length: 31 }, (_, i) => activity(i + 1)));
     const result = await service.list(auth, clinicId, {});
-    expect(repository.list).toHaveBeenCalledWith({ clinicId, doctorId, actorUserId: userId }, {
-      cutoff: new Date('2026-08-21T10:30:00.000Z'), toExclusive: new Date('2026-11-21T18:30:00.000Z'), order: 'desc', limit: 31,
-    });
+    expect(repository.list).toHaveBeenCalledWith(
+      { clinicId, doctorId, actorUserId: userId },
+      {
+        cutoff: new Date('2026-09-22T10:30:00.000Z'),
+        toExclusive: new Date('2026-11-21T18:30:00.000Z'),
+        order: 'desc',
+        limit: 31,
+      },
+    );
     expect(result.entries).toHaveLength(30);
-    expect(result).toMatchObject({ timezone: 'Asia/Kolkata', earliestDate: '2026-08-21', todayDate: '2026-11-21', nextCursor: expect.any(String) });
+    expect(result).toMatchObject({
+      timezone: 'Asia/Kolkata',
+      earliestDate: '2026-09-22',
+      todayDate: '2026-11-21',
+      nextCursor: expect.any(String),
+      visibleDays: 60,
+    });
     await service.list(auth, clinicId, { cursor: result.nextCursor });
     expect(repository.list).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ cursor: { id: activity(30).id, createdAt: '2026-11-21T04:30:00.000Z' } }));
     await expect(service.list(auth, clinicId, { cursor: result.nextCursor, order: 'asc' })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
@@ -98,10 +119,31 @@ describe('Doctor activity range and pagination', () => {
     expect(repository.list).not.toHaveBeenCalled();
   });
 
-  it('clamps the three-month cutoff at month end, preserves time and supports leap years', () => {
-    expect(doctorActivityCutoff(new Date('2026-05-31T23:59:42.123Z')).toISOString()).toBe('2026-02-28T23:59:42.123Z');
-    expect(doctorActivityCutoff(new Date('2024-05-31T23:59:42.123Z')).toISOString()).toBe('2024-02-29T23:59:42.123Z');
-    expect(doctorActivityCutoff(new Date('2026-01-31T00:00:00.000Z')).toISOString()).toBe('2025-10-31T00:00:00.000Z');
+  it('limits a doctor on Basic to the most recent 30 days', async () => {
+    const { service, repository } = setup(30);
+    await expect(service.list(auth, clinicId, {})).resolves.toMatchObject({
+      visibleDays: 30,
+      earliestDate: '2026-10-22',
+    });
+    expect(repository.list).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ cutoff: new Date('2026-10-22T10:30:00.000Z') }),
+    );
+    await expect(service.list(auth, clinicId, { from: '2026-10-21' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+  });
+
+  it('applies exact day retention across month boundaries', () => {
+    expect(doctorActivityCutoff(new Date('2026-05-31T23:59:42.123Z')).toISOString()).toBe(
+      '2026-04-01T23:59:42.123Z',
+    );
+    expect(doctorActivityCutoff(new Date('2024-05-31T23:59:42.123Z')).toISOString()).toBe(
+      '2024-04-01T23:59:42.123Z',
+    );
+    expect(doctorActivityCutoff(new Date('2026-01-31T00:00:00.000Z')).toISOString()).toBe(
+      '2025-12-02T00:00:00.000Z',
+    );
   });
 
   it('uses actual local day boundaries on a daylight-saving transition', () => {

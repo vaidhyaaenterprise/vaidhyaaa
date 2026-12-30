@@ -2,7 +2,6 @@ import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useActiveClinicId, useIsPlatformAdmin } from '@/hooks/useActiveClinicId';
-import { DEV_AUTH_STORAGE_KEY } from '@/lib/dev-auth/constants';
 
 const authMock = vi.hoisted(() => ({
   status: 'authenticated',
@@ -55,7 +54,7 @@ describe('useActiveClinicId', () => {
   });
   it('prefers the authenticated clinic over an stale tab-stored seed profile', () => {
     window.sessionStorage.setItem(
-      DEV_AUTH_STORAGE_KEY,
+      'vaidya_dev_auth',
       JSON.stringify({
         userId: '00000000-0000-0000-0000-000000000102',
         clinicId: '00000000-0000-0000-0000-000000000001',

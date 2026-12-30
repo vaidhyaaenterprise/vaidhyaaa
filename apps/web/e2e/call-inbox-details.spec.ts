@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -9,24 +10,13 @@ async function mockCallInbox(page: Page) {
     if (/\/(?:doctor-activity|activity-log)\/events(?:\?|$)/.test(request.url()))
       activityRequests.push(request.url());
   });
-  await page.addInitScript(
-    ({ clinicId, userId }) => {
-      localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'call-inbox-test-token',
-          profile: { clinicId, userId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, userId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
   await page.route('**/api/backend/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown;
     if (path.endsWith('/me')) {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Clinic Admin',
@@ -105,7 +95,7 @@ for (const width of [1440, 390]) {
     await expect(panel.getByRole('button', { name: 'Close call details' })).toBeFocused();
     await expect(panel.getByText('Patient 28', { exact: true })).toBeVisible();
     expect(activityRequests).toEqual([]);
-    await expect(panel.getByText('28 Oct 2026 at 9:30 AM')).toBeVisible();
+    await expect(panel.getByText('28/10/2026 at 9:30 AM')).toBeVisible();
     const bounds = await panel.boundingBox();
     expect(bounds?.y).toBe(0);
     expect(bounds?.height).toBeLessThanOrEqual(800);
@@ -127,7 +117,7 @@ for (const width of [1440, 390]) {
     await detailsBody.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await expect(panel.getByText('28 Oct 2026 at 9:30 AM')).toBeInViewport();
+    await expect(panel.getByText('28/10/2026 at 9:30 AM')).toBeInViewport();
     await expect(panel.getByRole('button', { name: 'Close call details' })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,

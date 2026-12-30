@@ -2,7 +2,7 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { replaceDoctorSchedulesSchema } from '@vaidya/shared';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -17,10 +17,12 @@ import {
   replaceAllDoctorSchedules,
 } from '@/lib/api/clinic-clinical';
 import { conflictsFromApiError } from '@/lib/api/conflict-helpers';
-import { dayLabel, dayNumber } from '@/lib/clinic-scheduling';
+import { dayLabel, getNewWorkingHoursTimes, toWorkingHoursWindows } from '@/lib/clinic-scheduling';
+import type { ClinicSetupSnapshot } from '@/lib/clinic-setup-status';
+import { ClinicSetupSnapshotContext } from './ClinicSetupSnapshotContext';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
-import { notifyClinicSetupUpdated } from './clinicSetupEvents';
+import { notifyClinicSetupUpdated, useClinicDoctorDetailsRefresh } from './clinicSetupEvents';
 
 type DoctorScheduleSlot = {
   id: string;
@@ -46,6 +48,7 @@ export function DoctorSchedule() {
   const { effectiveRole, me } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
+  const readSetupSnapshot = useContext(ClinicSetupSnapshotContext);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,11 +69,22 @@ export function DoctorSchedule() {
     [clinicId, me],
   );
   const currentDoctorId = isAdmin ? selectedDoctorId : authenticatedDoctorId;
+  const hasDoctorSelection = doctors.some(
+    (doctor) => currentDoctorId === 'all' || doctor.id === currentDoctorId,
+  );
+  const editingSchedules = tempSchedules.filter((slot) => slot.doctorId === currentDoctorId);
+  const windows = toWorkingHoursWindows(editingSchedules);
+  const draft = isEditing
+    ? replaceDoctorSchedulesSchema.safeParse({
+        windows: windows.filter((window) => window.start_time && window.end_time),
+      })
+    : null;
+  const editorError = error ?? (draft?.success === false ? draft.error.issues[0]?.message : null);
   const { beginLoad, cancelLoad, isActive } = useAbortableLoad(
     JSON.stringify([clinicId, isAdmin, authenticatedDoctorId]),
   );
 
-  const loadSchedules = useCallback(async () => {
+  const loadSchedules = useCallback(async (preserveDraft = false, snapshot?: ClinicSetupSnapshot) => {
     const request = beginLoad();
     if (!request) {
       return;
@@ -87,13 +101,15 @@ export function DoctorSchedule() {
     setLoading(true);
     setError(null);
     try {
-      const scheduleRequest = isAdmin
-        ? fetchAllDoctorSchedules(clinicId, request.signal)
-        : authenticatedDoctorId
-          ? fetchDoctorSchedules(clinicId, authenticatedDoctorId, request.signal)
-          : Promise.resolve([]);
+      const scheduleRequest = snapshot?.schedules ?? (
+        isAdmin
+          ? fetchAllDoctorSchedules(clinicId, request.signal)
+          : authenticatedDoctorId
+            ? fetchDoctorSchedules(clinicId, authenticatedDoctorId, request.signal)
+            : []
+      );
       const [doctorRows, scheduleRows] = await Promise.all([
-        fetchDoctors(clinicId, request.signal),
+        snapshot?.doctors ?? fetchDoctors(clinicId, request.signal),
         scheduleRequest,
       ]);
       if (!request.isCurrent()) {
@@ -116,7 +132,7 @@ export function DoctorSchedule() {
           active: row.active,
         }));
       setSchedules(mapped);
-      setTempSchedules(mapped);
+      if (!preserveDraft) setTempSchedules(mapped);
     } catch (err) {
       if (!request.isCurrent() || isAbortError(err)) {
         return;
@@ -138,9 +154,18 @@ export function DoctorSchedule() {
     setError(null);
     setSaving(false);
     setNotice(null);
-    void loadSchedules();
+    void loadSchedules(false, readSetupSnapshot());
     return cancelLoad;
-  }, [cancelLoad, loadSchedules]);
+  }, [cancelLoad, loadSchedules, readSetupSnapshot]);
+
+  useClinicDoctorDetailsRefresh(isAdmin ? clinicId : null, loadSchedules, saving);
+
+  useEffect(() => {
+    if (!isAdmin || hasDoctorSelection) return;
+    setSelectedDoctorId('all');
+    setIsEditing(false);
+    setConflicts([]);
+  }, [hasDoctorSelection, isAdmin, selectedDoctorId]);
 
   const handleEdit = () => {
     setTempSchedules(
@@ -166,31 +191,23 @@ export function DoctorSchedule() {
       return;
     }
     const doctorId = currentDoctorId;
-    if (!doctorId || doctors.length === 0) {
+    if (!doctorId || !hasDoctorSelection) {
       return;
     }
 
-    const windows = tempSchedules
-      .filter((slot) => slot.doctorId === doctorId && slot.active)
-      .map((slot) => ({
-        day_of_week: dayNumber(slot.day),
-        start_time: slot.startTime,
-        end_time: slot.endTime,
-        active: true,
-      }));
+    const parsed = replaceDoctorSchedulesSchema.safeParse({ windows });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Check the doctor working hours.');
+      return;
+    }
 
     setSaving(true);
     setError(null);
     try {
-      const parsed = replaceDoctorSchedulesSchema.safeParse({ windows });
-      if (!parsed.success) {
-        setError(parsed.error.issues[0]?.message ?? 'Check the doctor working hours.');
-        return;
-      }
       const updatedRows =
         doctorId === 'all'
-          ? await replaceAllDoctorSchedules(clinicId, windows)
-          : await replaceDoctorSchedules(clinicId, doctorId, windows);
+          ? await replaceAllDoctorSchedules(clinicId, parsed.data.windows)
+          : await replaceDoctorSchedules(clinicId, doctorId, parsed.data.windows);
       if (!isActive()) {
         return;
       }
@@ -237,17 +254,19 @@ export function DoctorSchedule() {
       return;
     }
 
-    const newSlot: DoctorScheduleSlot = {
-      id: `new-${Date.now()}`,
-      doctorId,
-      day,
-      startTime: '09:00',
-      endTime: '13:00',
-      active: true,
-    };
+    const id = crypto.randomUUID();
     setConflicts([]);
     setError(null);
-    setTempSchedules([...tempSchedules, newSlot]);
+    setTempSchedules((slots) => [
+      ...slots,
+      {
+        id,
+        doctorId,
+        day,
+        ...getNewWorkingHoursTimes(day, slots.filter((slot) => slot.doctorId === doctorId)),
+        active: true,
+      },
+    ]);
   };
 
   const removeScheduleSlot = (id: string) => {
@@ -266,15 +285,9 @@ export function DoctorSchedule() {
     return schedules.filter((s) => s.doctorId === doctorId && s.active);
   };
 
-  const getTempScheduleForDoctor = (doctorId: string) => {
-    return tempSchedules.filter((s) => s.doctorId === doctorId);
-  };
-
   const getHoursForDay = (doctorId: string, day: string) => {
     return schedules.filter((s) => s.doctorId === doctorId && s.day === day && s.active);
   };
-
-  const editingDoctorId = currentDoctorId ?? '';
 
   if (loading) {
     return (
@@ -307,7 +320,7 @@ export function DoctorSchedule() {
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-bold text-slate-900">Doctor schedules</h2>
-        {!isEditing && (isAdmin || authenticatedDoctorId) && (
+        {!isEditing && hasDoctorSelection && (
           <button
             onClick={handleEdit}
             className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
@@ -412,9 +425,12 @@ export function DoctorSchedule() {
               cancel and select that doctor first.
             </p>
           )}
-          {error && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
-              {error}
+          {editorError && (
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"
+            >
+              {editorError}
             </p>
           )}
           <ScheduleConflictPanel
@@ -424,9 +440,7 @@ export function DoctorSchedule() {
 
           <div className="space-y-3">
             {DAYS.map((day) => {
-              const daySlots = getTempScheduleForDoctor(editingDoctorId).filter(
-                (s) => s.day === day,
-              );
+              const daySlots = editingSchedules.filter((slot) => slot.day === day);
 
               return (
                 <div key={day} className="border-b border-slate-200 px-1 pb-3 last:border-0">

@@ -331,7 +331,6 @@ describe('KnowledgeBasePageContent first use', () => {
   });
 
   it('opens the existing answer form from the configured clinic empty state', async () => {
-    mockedFetchEmbeddingStatus.mockRejectedValue(new Error('Optional status unavailable'));
     render(<KnowledgeBasePageContent />);
     expect(
       await screen.findByRole('heading', { name: 'Give your voice assistant clinic answers' }),
@@ -379,11 +378,23 @@ describe('KnowledgeBasePageContent first use', () => {
   });
 
   it('keeps required knowledge load failures separate from first-use guidance', async () => {
-    mockedFetchEntries.mockRejectedValue(new Error('Knowledge unavailable'));
+    const entry = knowledgeRow('recovered-draft');
+    mockedFetchEntries
+      .mockRejectedValueOnce(new Error('Knowledge unavailable'))
+      .mockResolvedValueOnce([entry]);
     render(<KnowledgeBasePageContent />);
     expect(await screen.findByText('Could not load knowledge base')).toBeInTheDocument();
     expect(screen.queryByText('Give your voice assistant clinic answers')).not.toBeInTheDocument();
     expect(useSetupStatus.mock.calls.some(([enabled]) => enabled)).toBe(false);
+
+    const refresh = mockedSubscribe.mock.calls[0]?.[0];
+    vi.useFakeTimers();
+    act(() => refresh?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(screen.getByText(entry.question)).toBeInTheDocument();
+    expect(screen.queryByText('Could not load knowledge base')).not.toBeInTheDocument();
   });
 });
 
@@ -399,22 +410,32 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
     expect(mockedSubscribe).not.toHaveBeenCalled();
   });
 
-  it('loads Q&A entries when the supplementary embedding status request fails', async () => {
+  it('uses the returned entries to show answer readiness from one read', async () => {
     const approved = {
       ...knowledgeRow('00000000-0000-0000-0000-000000000200'),
       status: 'approved',
       qa_approved: true,
+      embedding_status: 'generated',
     };
-    mockedFetchEntries.mockResolvedValue([approved]);
-    mockedFetchEmbeddingStatus.mockRejectedValue(new Error('Embedding status unavailable'));
+    mockedFetchEntries.mockResolvedValue([
+      approved,
+      {
+        ...knowledgeRow('approved-pending'),
+        status: 'approved',
+        qa_approved: true,
+        embedding_status: 'pending',
+      },
+      knowledgeRow('unapproved-draft'),
+    ]);
 
     render(<KnowledgeBasePageContent />);
 
     expect(await screen.findByText(approved.question)).toBeInTheDocument();
-    expect(screen.queryByText('Could not load knowledge base')).not.toBeInTheDocument();
     expect(
-      screen.getByText('Review and approve the clinic answers your voice assistant can share.'),
+      screen.getByText('1 of 2 approved answers are ready for your voice assistant.'),
     ).toBeInTheDocument();
+    expect(mockedFetchEntries).toHaveBeenCalledOnce();
+    expect(mockedFetchEmbeddingStatus).not.toHaveBeenCalled();
   });
 
   it('shows the manual-template category names in the review queue', async () => {
@@ -508,6 +529,33 @@ describe('KnowledgeBasePageContent bulk refresh behavior', () => {
       await vi.advanceTimersByTimeAsync(350);
     });
     expect(mockedFetchEntries).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the initial read finish when an automatic refresh arrives mid-load', async () => {
+    const firstRead = deferred<KnowledgeEntryApiRow[]>();
+    const entry = knowledgeRow('initial-draft');
+    mockedFetchEntries
+      .mockReturnValueOnce(firstRead.promise)
+      .mockRejectedValueOnce(new Error('Replacement request timed out'));
+    vi.useFakeTimers();
+
+    render(<KnowledgeBasePageContent />);
+    const firstSignal = mockedFetchEntries.mock.calls[0]?.[0];
+    const refresh = mockedSubscribe.mock.calls[0]?.[0];
+    expect(firstSignal).toBeDefined();
+    expect(refresh).toBeDefined();
+    act(() => refresh?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(firstSignal?.aborted).toBe(false);
+    expect(mockedFetchEntries).toHaveBeenCalledOnce();
+    await act(async () => firstRead.resolve([entry]));
+    expect(screen.getByText(entry.question)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Loading knowledge base' }),
+    ).not.toBeInTheDocument();
   });
 
   it('aborts the previous clinic load and ignores its stale response after a clinic switch', async () => {

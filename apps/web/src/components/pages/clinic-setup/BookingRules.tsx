@@ -2,7 +2,7 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { MIN_SLOT_DURATION_MINUTES } from '@vaidya/shared';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -20,9 +20,12 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { previewBookingRuleChange } from '@/lib/api/clinic-subscription';
 import { conflictsFromApiError, formatScheduleConflicts } from '@/lib/api/conflict-helpers';
+import type { ClinicSetupSnapshot } from '@/lib/clinic-setup-status';
+import { formatCalendarDate, parseCalendarDate } from '@/lib/clinic-time';
+import { ClinicSetupSnapshotContext } from './ClinicSetupSnapshotContext';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
-import { notifyClinicSetupUpdated } from './clinicSetupEvents';
+import { notifyClinicSetupUpdated, useClinicDoctorDetailsRefresh } from './clinicSetupEvents';
 import { SlotUpdateStatus } from './SlotUpdateStatus';
 
 type DoctorScopedBookingRules = {
@@ -77,17 +80,11 @@ function normalizeClinicLocalTimestamp(value: string): string {
 
 function formatImplementFromLabel(value: string): string {
   const normalized = normalizeClinicLocalTimestamp(value);
-  const [datePart, timePart = '00:00:00'] = normalized.split(' ');
-  const timestamp = `${datePart}T${timePart.slice(0, 8)}`;
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) {
+  const [datePart = '', timePart = '00:00:00'] = normalized.split(' ');
+  if (!parseCalendarDate(datePart)) {
     return normalized.slice(0, 16);
   }
-  return `${date.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })} ${timePart.slice(0, 5)}`;
+  return `${formatCalendarDate(datePart)} ${timePart.slice(0, 5)}`;
 }
 
 function buildRulePatch(
@@ -120,6 +117,7 @@ export function BookingRules() {
   const { effectiveRole, me } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = effectiveRole === 'admin';
+  const readSetupSnapshot = useContext(ClinicSetupSnapshotContext);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -195,7 +193,7 @@ export function BookingRules() {
     JSON.stringify([clinicId, isAdmin, myDoctorId]),
   );
 
-  const loadRules = useCallback(async () => {
+  const loadRules = useCallback(async (snapshot?: ClinicSetupSnapshot) => {
     const request = beginLoad();
     if (!request) {
       return;
@@ -213,10 +211,12 @@ export function BookingRules() {
     setError(null);
 
     try {
-      const [bookingRules, doctors] = await Promise.all([
-        fetchBookingRules(clinicId, request.signal),
-        fetchDoctors(clinicId, request.signal),
-      ]);
+      const [bookingRules, doctors] = snapshot
+        ? [snapshot.rules, snapshot.doctors]
+        : await Promise.all([
+            fetchBookingRules(clinicId, request.signal),
+            fetchDoctors(clinicId, request.signal),
+          ]);
       if (!request.isCurrent()) {
         return;
       }
@@ -244,18 +244,18 @@ export function BookingRules() {
     setError(null);
     setSaving(false);
     setApplyingImplementFrom(false);
-    void loadRules();
+    void loadRules(readSetupSnapshot());
     return cancelLoad;
-  }, [cancelLoad, loadRules]);
+  }, [cancelLoad, loadRules, readSetupSnapshot]);
+
+  const refreshRules = useCallback(() => loadRules(), [loadRules]);
+  useClinicDoctorDetailsRefresh(
+    isAdmin ? clinicId : null,
+    refreshRules,
+    saving || applyingImplementFrom,
+  );
 
   useEffect(() => {
-    if (availableDoctors.length === 0) {
-      setSelectedDoctorId('');
-      setRules(null);
-      setTempRules(null);
-      return;
-    }
-
     const availableDoctorIds = new Set(availableDoctors.map((doctor) => doctor.id));
     const preferredDoctorId = isAdmin
       ? availableDoctorIds.has(selectedDoctorId)
@@ -267,6 +267,11 @@ export function BookingRules() {
 
     if (preferredDoctorId !== selectedDoctorId) {
       setSelectedDoctorId(preferredDoctorId);
+      setIsEditing(false);
+      setConflicts([]);
+      setConflictModal(null);
+      setRules(null);
+      setTempRules(null);
       return;
     }
 
@@ -512,7 +517,7 @@ export function BookingRules() {
     );
   }
 
-  if (!rules || !tempRules) {
+  if (!rules || !tempRules || !availableDoctors.some((doctor) => doctor.id === selectedDoctorId)) {
     return (
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="mb-3 text-lg font-bold text-slate-900">Booking rules</h2>
@@ -598,7 +603,7 @@ export function BookingRules() {
             <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
               <span className="text-sm font-semibold text-slate-600">Effective from</span>
               <span className="min-w-0 break-words text-sm font-bold text-slate-900 sm:text-right">
-                {rules.effectiveFrom ?? 'Today'}
+                {rules.effectiveFrom ? formatCalendarDate(rules.effectiveFrom) : 'Today'}
               </span>
             </div>
           </div>

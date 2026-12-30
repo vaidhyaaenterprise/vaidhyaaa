@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000301';
@@ -16,19 +17,7 @@ test('View patient history opens the appointment patient automatically when a fa
   const unexpectedRequests: string[] = [];
   const writes: string[] = [];
 
-  await page.addInitScript(
-    ({ clinicId, adminId }) => {
-      localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'appointment-history-test-token',
-          profile: { userId: adminId, clinicId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, adminId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -39,6 +28,7 @@ test('View patient history opens the appointment patient automatically when a fa
 
     if (path === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Clinic Manager',

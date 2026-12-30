@@ -7,6 +7,8 @@ import { BrowserErrorMonitor } from '@/components/observability/BrowserErrorMoni
 
 import './globals.css';
 
+export const dynamic = 'force-dynamic';
+
 const inter = localFont({
   src: './fonts/inter.woff2',
   variable: '--font-inter',

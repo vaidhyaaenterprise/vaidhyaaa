@@ -131,6 +131,28 @@ describe('parseApiEnv', () => {
     );
   });
 
+  it('accepts a complete optional phone verification fallback', () => {
+    const primary = {
+      EVOLUTION_ENABLED: 'true',
+      EVOLUTION_API_URL: 'https://evolution.example.test',
+      EVOLUTION_API_KEY: 'test-key',
+      EVOLUTION_INSTANCE: 'clinic',
+    };
+    const fallback = {
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_URL: 'https://fallback.example.test',
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_KEY: 'test-fallback-key',
+      EVOLUTION_PHONE_VERIFICATION_FALLBACK_INSTANCE: 'backup',
+    };
+    expect(parseApiEnv({ ...validApiEnv, ...primary, ...fallback })).toMatchObject(fallback);
+    expect(() =>
+      parseApiEnv({
+        ...validApiEnv,
+        ...primary,
+        EVOLUTION_PHONE_VERIFICATION_FALLBACK_INSTANCE: 'backup',
+      }),
+    ).toThrow('EVOLUTION_PHONE_VERIFICATION_FALLBACK_API_URL is required');
+  });
+
   it.each([
     { EVOLUTION_API_URL: 'ftp://evolution.example.test' },
     { EVOLUTION_API_URL: 'https://user:private-value@evolution.example.test' },

@@ -1,3 +1,5 @@
+import type { ClinicPlanLimits, ClinicSubscriptionPlan } from '@vaidya/shared';
+
 export type BookingMode = 'pending_confirmation' | 'auto_confirm';
 export type AgentLanguage = 'ta_tanglish' | 'english';
 export type NotificationChannel = 'whatsapp' | 'sms' | 'email' | 'none';
@@ -8,10 +10,12 @@ export type SubscriptionStatus =
   | 'manual_free'
   | 'expired'
   | 'past_due'
-  | 'canceled';
+  | 'canceled'
+  | 'cancelled';
 
 export interface AgentSettings {
   agentEnabled: boolean;
+  agentLimitReached?: boolean;
   agentPhoneNumber: string | null;
   agentNumberRequired: boolean;
   agentNumberRequestedAt: string | null;
@@ -41,6 +45,8 @@ export interface SubscriptionUsage {
 
 export interface SubscriptionPlan {
   planKey: string;
+  subscriptionPlan?: ClinicSubscriptionPlan | null;
+  limits?: ClinicPlanLimits | null;
   planName: string;
   status: SubscriptionStatus;
   includedVoiceMinutes: number;
@@ -68,6 +74,7 @@ export interface PlatformSubscriptionChange {
   status: SubscriptionStatus;
   trialEnd?: string;
   notes?: string;
+  limits?: ClinicPlanLimits;
 }
 
 export interface TemplateCoverage {

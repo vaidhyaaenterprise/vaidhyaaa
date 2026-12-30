@@ -5,6 +5,7 @@ export type PlatformClinicRow = {
   id: string;
   name: string;
   active: boolean;
+  timezone?: string;
   onboarding_status: string;
   deleted_at?: string | null;
 };

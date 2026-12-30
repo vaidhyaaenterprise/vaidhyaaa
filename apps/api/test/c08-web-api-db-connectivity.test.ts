@@ -7,7 +7,11 @@ import {
   combineDateAndTime,
   formatDateInTimezone,
 } from '@vaidya/db';
-import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
+import {
+  apiErrorBodySchema,
+  apiSuccessBodySchema,
+  type DashboardAppointmentsResponse,
+} from '@vaidya/shared';
 
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp, waitForRequestWindow } from './test-app';
@@ -500,6 +504,30 @@ describe('C08 web API to DB connectivity', () => {
     expect(scheduleCount?.count).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['PUT', 'hours'],
+    ['POST', 'hours/preview'],
+    ['PUT', 'doctor-schedules'],
+    ['PUT', `doctors/${SEED.DOCTOR_MURUGAN_ID}/schedules`],
+  ] as const)('rejects duplicate hours on %s %s', async (method, path) => {
+    const response = await app.inject({
+      method,
+      url: `/v1/clinics/${SEED.CLINIC_ID}/${path}`,
+      headers: adminHeaders,
+      payload: {
+        windows: [
+          { day_of_week: 1, start_time: '09:00', end_time: '13:00' },
+          { day_of_week: 1, start_time: '09:00:00', end_time: '13:00:00' },
+        ],
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(apiErrorBodySchema.parse(response.json()).error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: expect.stringContaining('must not overlap'),
+    });
+  });
+
   it('4. holiday create/preview/patch/list endpoints are DB-backed', async () => {
     const today = formatDateInTimezone(new Date(), TIMEZONE);
     const holidayDate = addDays(today, 30, TIMEZONE);
@@ -641,6 +669,26 @@ describe('C08 web API to DB connectivity', () => {
     };
     const pendingAppointmentId = createPendingAppointmentBody.appointment.id;
     expect(createPendingAppointmentBody.appointment.status).toBe('pending_confirmation');
+
+    const dashboardUrl = `/v1/clinics/${SEED.CLINIC_ID}/appointments/dashboard`;
+    const [adminDashboard, doctorDashboard] = await Promise.all([
+      app.inject({ method: 'GET', url: dashboardUrl, headers: adminHeaders }),
+      app.inject({ method: 'GET', url: dashboardUrl, headers: doctorHeaders }),
+    ]);
+    expect(adminDashboard.statusCode).toBe(200);
+    expect(doctorDashboard.statusCode).toBe(200);
+    const dashboard = apiSuccessBodySchema.parse(adminDashboard.json())
+      .data as DashboardAppointmentsResponse;
+    const doctorView = apiSuccessBodySchema.parse(doctorDashboard.json())
+      .data as DashboardAppointmentsResponse;
+    // A future visit booked on the current clinic day belongs in Today's action.
+    const bookedToday = dashboard.appointments.find((row) => row.id === pendingAppointmentId);
+    expect(bookedToday).toMatchObject({
+      patient_name: 'C08 Pending Patient',
+      status: 'pending_confirmation',
+    });
+    expect(bookedToday).not.toHaveProperty('has_history');
+    expect(doctorView.appointments.some((row) => row.id === pendingAppointmentId)).toBe(false);
 
     const listPendingAppointmentsResponse = await app.inject({
       method: 'GET',

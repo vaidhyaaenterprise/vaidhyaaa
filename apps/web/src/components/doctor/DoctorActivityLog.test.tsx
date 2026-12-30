@@ -59,10 +59,12 @@ describe('DoctorActivityLog', () => {
       expect.any(AbortSignal),
     );
     expect(screen.getByText('1 entry shown · 30 per page')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '22 Nov 2026' })).toBeInTheDocument();
-    expect(screen.getByText('22 Nov 2026, 12:05 am')).toBeInTheDocument();
-    expect(screen.getByLabelText('From')).toHaveAttribute('min', '2026-08-21');
-    expect(screen.getByLabelText('To')).toHaveAttribute('max', '2026-11-22');
+    expect(screen.getByRole('heading', { name: '22/11/2026' })).toBeInTheDocument();
+    expect(screen.getByText('22/11/2026, 12:05 am')).toBeInTheDocument();
+    const startCalendar = screen.getByLabelText('From').parentElement?.querySelector('input[type="date"]');
+    const endCalendar = screen.getByLabelText('To').parentElement?.querySelector('input[type="date"]');
+    expect(startCalendar).toHaveAttribute('min', '2026-08-21');
+    expect(endCalendar).toHaveAttribute('max', '2026-11-22');
     expect(
       screen.queryByRole('button', { name: /edit|add activity|save activity/i }),
     ).not.toBeInTheDocument();
@@ -135,13 +137,26 @@ describe('DoctorActivityLog', () => {
     render(<DoctorActivityLog />);
     await screen.findByText('Marked an appointment as visited.');
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-08-20' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('within the last three months');
+    expect(screen.getByRole('alert')).toHaveTextContent('within the last 60 days');
+    expect(screen.getByLabelText('From')).toHaveValue('20/08/2026');
     expect(fetchDoctorActivity).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-21' } });
     await waitFor(() => expect(fetchDoctorActivity).toHaveBeenCalledTimes(2));
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-20' } });
     expect(screen.getByRole('alert')).toHaveTextContent('From date must be on or before To date.');
+    expect(screen.getByLabelText('To')).toHaveValue('20/11/2026');
     expect(fetchDoctorActivity).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByLabelText('From')).toHaveValue('');
+    expect(screen.getByLabelText('To')).toHaveValue('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchDoctorActivity).toHaveBeenLastCalledWith(
+        'clinic-1',
+        { order: 'desc' },
+        expect.any(AbortSignal),
+      ),
+    );
   });
 
   it('aborts a stale filter request and keeps the newest selection visible', async () => {

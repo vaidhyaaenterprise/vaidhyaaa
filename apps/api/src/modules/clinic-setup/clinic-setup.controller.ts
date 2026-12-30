@@ -177,11 +177,17 @@ export class ClinicSettingsController {
   ) {}
 
   private async settingsResponse(settings: Awaited<ReturnType<ClinicSettingsService['getSettings']>>) {
-    const [agentNumber, guide] = await Promise.all([
+    const [agentNumber, guide, agentLimitReached] = await Promise.all([
       this.agentNumbers.status(settings),
       this.settingsService.getSetupGuide(settings.clinicId),
+      this.settingsService.getAgentLimitReached(settings.clinicId),
     ]);
-    return { settings: mapSettingsResponse(settings, agentNumber, guide.bookingRulesConfirmed) };
+    return {
+      settings: {
+        ...mapSettingsResponse(settings, agentNumber, guide.bookingRulesConfirmed),
+        agent_limit_reached: agentLimitReached,
+      },
+    };
   }
 
   @Get()
@@ -270,6 +276,7 @@ export class ClinicUsersController {
     return {
       users: mapClinicUserRows(result.users),
       clinic_login_number: String(result.clinicLoginNumber ?? deriveLoginNumber(clinicId)),
+      doctor_login_limit: result.doctorLoginLimit,
     };
   }
 
@@ -423,6 +430,7 @@ export class ClinicUsersLegacyController {
     return {
       users: mapClinicUserRows(result.users),
       clinic_login_number: String(result.clinicLoginNumber ?? deriveLoginNumber(clinicId)),
+      doctor_login_limit: result.doctorLoginLimit,
     };
   }
 

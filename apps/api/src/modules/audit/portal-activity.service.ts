@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
-import { AppError, type AuthContext } from '@vaidya/shared';
+import { AppError, PORTAL_ACTIVITY_RETENTION_DAYS, type AuthContext } from '@vaidya/shared';
 import { z } from 'zod';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { parseDoctorActivityInput } from './doctor-activity.schemas';
@@ -49,9 +49,10 @@ export class PortalActivityService {
   async list(auth: AuthContext, clinicId: string, input: unknown) {
     const scope = requireClinicActivityScope(auth, clinicId);
     const query = parseDoctorActivityInput(portalActivityQuerySchema, input);
-    const [[clinic], doctorRows] = await Promise.all([
+    const [[clinic], doctorRows, [subscription]] = await Promise.all([
       this.repos.clinics.findClinicById(scope.clinicId),
       this.repos.clinical.listDoctors(scope.clinicId),
+      this.repos.platform.findClinicSubscription(scope.clinicId),
     ]);
     if (!clinic) throw new AppError('NOT_FOUND', 'Clinic not found.');
     if (query.doctor_id && !doctorRows.some((doctor) => doctor.id === query.doctor_id)) {
@@ -59,7 +60,8 @@ export class PortalActivityService {
     }
     const timezone = clinic.timezone;
     const now = new Date();
-    const cutoff = doctorActivityCutoff(now);
+    const visibleDays = subscription?.activityLogVisibleDays ?? PORTAL_ACTIVITY_RETENTION_DAYS;
+    const cutoff = doctorActivityCutoff(now, visibleDays);
     const earliestDate = activityDateInTimezone(cutoff, timezone);
     const todayDate = activityDateInTimezone(now, timezone);
     for (const date of [query.from, query.to]) {
@@ -89,7 +91,15 @@ export class PortalActivityService {
     })).toString('base64url') : null;
     const doctors = doctorRows.map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    return { entries: page.map((row) => present(row)), doctors, nextCursor, timezone, earliestDate, todayDate };
+    return {
+      entries: page.map((row) => present(row)),
+      doctors,
+      nextCursor,
+      timezone,
+      earliestDate,
+      todayDate,
+      visibleDays,
+    };
   }
 
   async recordAutomatic(auth: AuthContext, entry: {

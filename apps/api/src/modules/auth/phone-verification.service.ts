@@ -1,12 +1,23 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
-import { ADAPTER_TOKENS, AppError, type AuthContext, type MessagingProvider } from '@vaidya/shared';
+import {
+  ADAPTER_TOKENS,
+  AppError,
+  isValidPhoneVerificationNumber,
+  PHONE_VERIFICATION_VALIDATION_MESSAGE,
+  type AuthContext,
+  type MessagingProvider,
+} from '@vaidya/shared';
 import type { ApiEnv } from '@vaidya/config';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { API_ENV } from '../../config/api-config.module';
 import { generateOtp, hashAccountOtp, matchesOtpHash } from '../../common/crypto/otp';
 import { normalizeWhatsAppRecipient } from '../../common/adapters/whatsapp-message-templates';
-import { isDefiniteOtpDeliveryFailure, sendWhatsAppOtp } from './otp-delivery';
+import {
+  isDefiniteOtpDeliveryFailure,
+  isWhatsAppRecipientRejected,
+  sendWhatsAppOtp,
+} from './otp-delivery';
 
 @Injectable()
 export class PhoneVerificationService {
@@ -23,6 +34,9 @@ export class PhoneVerificationService {
   async request(auth: AuthContext, rawPhone: string) {
     const [user] = await this.repos.auth.findUserById(auth.userId);
     if (!user?.active) throw new AppError('UNAUTHORIZED', 'An active account is required.');
+    if (!isValidPhoneVerificationNumber(rawPhone, this.env.WHATSAPP_DEFAULT_COUNTRY_CODE)) {
+      throw new AppError('VALIDATION_ERROR', PHONE_VERIFICATION_VALIDATION_MESSAGE);
+    }
     if (!this.env.EVOLUTION_ENABLED)
       throw new AppError('PROVIDER_FAILURE', 'WhatsApp messaging is not enabled.', {
         channel: 'whatsapp',
@@ -52,6 +66,12 @@ export class PhoneVerificationService {
         } catch {
           this.logger.warn('A rejected phone verification code could not be invalidated.');
         }
+      }
+      if (isWhatsAppRecipientRejected(error)) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'That number could not be verified on WhatsApp. Check the number and try again.',
+        );
       }
       throw error;
     }

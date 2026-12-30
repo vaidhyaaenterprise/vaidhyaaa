@@ -1,5 +1,11 @@
 import { apiGet, apiPost, apiPut } from '@/lib/api/client';
-import type { ScheduleConflictItem } from '@vaidya/shared';
+import type {
+  ClinicDailyVoiceUsageResponse,
+  ClinicPlanLimits,
+  ClinicSubscriptionPlan,
+  ClinicUsageResponse,
+  ScheduleConflictItem,
+} from '@vaidya/shared';
 
 function clinicPath(clinicId: string, suffix: string) {
   return `/v1/clinics/${clinicId}${suffix}`;
@@ -13,6 +19,8 @@ export type ConflictPreview = {
 
 export type ClinicSubscriptionApi = {
   plan_key: string;
+  subscription_plan?: ClinicSubscriptionPlan | null;
+  limits?: ClinicPlanLimits | null;
   plan_name: string;
   status: string;
   included_voice_minutes: number;
@@ -23,12 +31,7 @@ export type ClinicSubscriptionApi = {
   notes?: string | null;
 };
 
-export type ClinicUsageApi = {
-  month: string;
-  used_voice_minutes: number;
-  included_voice_minutes: number;
-  voice_call_count: number;
-};
+export type ClinicUsageApi = ClinicUsageResponse;
 
 export type ClinicLanguagesApi = {
   default_language_code: string;
@@ -56,6 +59,14 @@ export async function fetchClinicSubscription(clinicId: string, signal?: AbortSi
 export async function fetchClinicUsage(clinicId: string, signal?: AbortSignal) {
   const data = await apiGet<{ usage: ClinicUsageApi }>(
     clinicPath(clinicId, '/usage/current-month'),
+    signal,
+  );
+  return data.usage;
+}
+
+export async function fetchTodayVoiceUsage(clinicId: string, signal?: AbortSignal) {
+  const data = await apiGet<{ usage: ClinicDailyVoiceUsageResponse | null }>(
+    clinicPath(clinicId, '/usage/today'),
     signal,
   );
   return data.usage;
@@ -107,6 +118,7 @@ export async function changeClinicSubscription(
     status: string;
     trial_end?: string | null;
     notes?: string | null;
+    limits?: ClinicPlanLimits;
   },
 ) {
   return apiPost<{ subscription: { plan_key: string; plan_name: string; status: string } }>(

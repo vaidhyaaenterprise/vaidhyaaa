@@ -27,6 +27,7 @@ import {
 import { DATABASE_CONNECTION } from '../database/database.module';
 import type { DatabaseConnection } from '@vaidya/db';
 import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
+import { agentMinutesExhausted } from './clinic-subscription.service';
 
 export type AgentReadinessResult = {
   ready: boolean;
@@ -69,6 +70,11 @@ export class ClinicSettingsService {
       throw new AppError('NOT_FOUND', 'Clinic settings not found.', { clinic_id: clinicId });
     }
     return settings;
+  }
+
+  async getAgentLimitReached(clinicId: string) {
+    const [quota] = await this.repos.platform.findAgentQuota(clinicId);
+    return Boolean(quota && agentMinutesExhausted(quota, quota.timezone, quota.deploymentId));
   }
 
   async getClinicProfile(clinicId: string) {

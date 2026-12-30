@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const API_ERROR_CODES = [
   'UNAUTHORIZED',
   'FORBIDDEN',
+  'PASSWORD_CHANGE_REQUIRED',
   'CLINIC_NOT_FOUND',
   'DOCTOR_NOT_OWNER',
   'SLOT_NOT_AVAILABLE',
@@ -74,6 +75,7 @@ export function statusCodeForErrorCode(code: ApiErrorCode): number {
     case 'UNAUTHORIZED':
       return 401;
     case 'FORBIDDEN':
+    case 'PASSWORD_CHANGE_REQUIRED':
     case 'DOCTOR_NOT_OWNER':
       return 403;
     case 'NOT_FOUND':

@@ -20,6 +20,7 @@ import {
 import { scheduleBackgroundWork } from '../../common/jobs/background-work';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { NotificationOutboxService } from '../notification/notification-outbox.service';
+import { agentMinutesExhausted, ClinicSubscriptionService } from './clinic-subscription.service';
 
 type Settings = typeof clinicSettings.$inferSelect;
 type SettingsPatch = Partial<typeof clinicSettings.$inferInsert>;
@@ -62,19 +63,54 @@ export class ClinicAgentDeploymentService {
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
     @Inject(SarvamDeploymentProvider) private readonly provider: SarvamDeploymentProvider,
     @Inject(NotificationOutboxService) private readonly outbox: NotificationOutboxService,
+    @Inject(ClinicSubscriptionService) private readonly subscriptions: ClinicSubscriptionService,
   ) {
     this.repos = createRepositories(connection.db);
+  }
+
+  async syncVoiceUsage(clinicId: string, managedOnly = false) {
+    const usage = await this.subscriptions.getTodayVoiceUsage(clinicId, managedOnly);
+    if (usage?.agent_limit_reached) {
+      scheduleBackgroundWork(async () => {
+        try {
+          await this.apply(clinicId, false, {}, null);
+        } catch {
+          this.logger.warn('Could not pause a voice agent after it used its daily minutes.');
+        }
+      });
+    }
+    return usage;
   }
 
   async apply(
     clinicId: string,
     enabled: boolean,
     patch: SettingsPatch,
-    actorUserId: string,
+    actorUserId: string | null,
     finalize?: FinalizeSettings,
   ): Promise<Settings> {
-    const clinic = enabled ? await this.dbService.findClinicById(clinicId) : null;
-    const plan = await this.prepare(clinicId, enabled, patch, actorUserId, finalize);
+    const clinic =
+      enabled || actorUserId === null ? await this.dbService.findClinicById(clinicId) : null;
+    if (enabled && clinic) {
+      const [subscription] = await this.repos.platform.findClinicSubscription(clinicId);
+      if (subscription?.dailyAgentMinutesLimit != null) {
+        const deployment = await this.repos.sarvamDeployments.find(clinicId);
+        if (
+          deployment?.deploymentId &&
+          !agentMinutesExhausted(subscription, clinic.timezone, deployment.deploymentId)
+        ) {
+          await this.subscriptions.getTodayVoiceUsage(clinicId, true);
+        }
+      }
+    }
+    const plan = await this.prepare(
+      clinicId,
+      enabled,
+      patch,
+      actorUserId,
+      clinic?.timezone,
+      finalize,
+    );
     if (plan.kind === 'saved') return plan.settings;
     if (plan.kind === 'uncertain') throw uncertain('outcome_uncertain');
     let confirmed = false;
@@ -185,13 +221,31 @@ export class ClinicAgentDeploymentService {
     clinicId: string,
     enabled: boolean,
     patch: SettingsPatch,
-    actorUserId: string,
+    actorUserId: string | null,
+    timezone?: string,
     finalize?: FinalizeSettings,
   ): Promise<Plan> {
     return this.dbService.withTransaction(async (tx): Promise<Plan> => {
       const current = await this.dbService.lockClinicSettings(clinicId, tx);
-      const repository = createRepositories(tx).sarvamDeployments;
+      const repos = createRepositories(tx);
+      const repository = repos.sarvamDeployments;
       const row = await repository.find(clinicId);
+      if (timezone) {
+        const [subscription] = await repos.platform.findClinicSubscription(clinicId);
+        const exhausted = agentMinutesExhausted(subscription, timezone, row?.deploymentId ?? null);
+        if (enabled && exhausted) {
+          throw new AppError(
+            'CONFLICT',
+            'Daily call limit reached. Upgrade your plan to answer patient calls again.',
+            {
+              reason: 'agent_minutes_exhausted',
+            },
+          );
+        }
+        if (actorUserId === null && (!exhausted || !current.agentEnabled)) {
+          return { kind: 'saved', settings: current };
+        }
+      }
       const now = Date.now();
       if (
         row?.operationToken &&
@@ -281,7 +335,7 @@ export class ClinicAgentDeploymentService {
     current: Settings,
     patch: SettingsPatch,
     enabled: boolean,
-    actorUserId: string,
+    actorUserId: string | null,
     created = false,
   ): Promise<Settings> {
     const [updated] = await tx
@@ -294,7 +348,7 @@ export class ClinicAgentDeploymentService {
       await tx.insert(auditLogs).values({
         clinicId: current.clinicId,
         actorUserId,
-        actorType: 'clinic_admin',
+        actorType: actorUserId ? 'clinic_admin' : 'system',
         eventType: enabled ? 'clinic.agent.enabled' : 'clinic.agent.disabled',
         entityType: 'clinic_settings',
         entityId: current.clinicId,

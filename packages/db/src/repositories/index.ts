@@ -1,4 +1,15 @@
-import { eq, desc, and, isNull, isNotNull, inArray, or, sql, getTableColumns } from 'drizzle-orm';
+import {
+  eq,
+  desc,
+  and,
+  lte,
+  isNull,
+  isNotNull,
+  inArray,
+  or,
+  sql,
+  getTableColumns,
+} from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -14,6 +25,7 @@ import {
   doctorServices,
   doctors,
   messageTemplates,
+  clinicAgentDeployments,
   subscriptionPlans,
   supportedLanguages,
   users,
@@ -518,16 +530,31 @@ export class UsersRepository {
     return this.db.select().from(users).where(eq(users.id, userId)).limit(1);
   }
 
-  updatePasswordHash(userId: string, input: { hash: string; salt: string }) {
+  updatePasswordHash(
+    userId: string,
+    input: { hash: string; salt: string; expectedTemporaryPasswordVersion?: number },
+  ) {
     return this.db
       .update(users)
       .set({
         passwordHash: input.hash,
         passwordSalt: input.salt,
+        passwordChangeRequired: false,
         sessionVersion: sql`${users.sessionVersion} + 1`,
         updatedAt: new Date(),
       })
-      .where(and(eq(users.id, userId), eq(users.active, true)))
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.active, true),
+          input.expectedTemporaryPasswordVersion === undefined
+            ? undefined
+            : and(
+                eq(users.passwordChangeRequired, true),
+                eq(users.sessionVersion, input.expectedTemporaryPasswordVersion),
+              ),
+        ),
+      )
       .returning();
   }
 }
@@ -547,12 +574,86 @@ export class PlatformRepository {
       .limit(1);
   }
 
+  private currentSubscriptionId(clinicId: string) {
+    return this.db
+      .select({ id: clinicSubscriptions.id })
+      .from(clinicSubscriptions)
+      .where(eq(clinicSubscriptions.clinicId, clinicId))
+      .orderBy(desc(clinicSubscriptions.createdAt), desc(clinicSubscriptions.id))
+      .limit(1);
+  }
+
   findClinicSubscription(clinicId: string) {
     return this.db
       .select()
       .from(clinicSubscriptions)
-      .where(eq(clinicSubscriptions.clinicId, clinicId))
-      .limit(1);
+      .where(eq(clinicSubscriptions.id, this.currentSubscriptionId(clinicId)));
+  }
+
+  findClinicSubscriptionWithPlan(clinicId: string) {
+    return this.db
+      .select({
+        ...getTableColumns(clinicSubscriptions),
+        planKey: subscriptionPlans.planKey,
+        planName: subscriptionPlans.name,
+        includedVoiceMinutes: subscriptionPlans.includedVoiceMinutes,
+      })
+      .from(clinicSubscriptions)
+      .leftJoin(subscriptionPlans, eq(subscriptionPlans.id, clinicSubscriptions.subscriptionPlanId))
+      .where(eq(clinicSubscriptions.id, this.currentSubscriptionId(clinicId)));
+  }
+
+  findAgentQuota(clinicId: string) {
+    return this.db
+      .select({
+        dailyAgentMinutesLimit: clinicSubscriptions.dailyAgentMinutesLimit,
+        currentAgentMinutes: clinicSubscriptions.currentAgentMinutes,
+        agentUsageOn: clinicSubscriptions.agentUsageOn,
+        agentUsageDeploymentId: clinicSubscriptions.agentUsageDeploymentId,
+        timezone: clinics.timezone,
+        deploymentId: clinicAgentDeployments.deploymentId,
+      })
+      .from(clinicSubscriptions)
+      .innerJoin(clinics, eq(clinics.id, clinicSubscriptions.clinicId))
+      .leftJoin(clinicAgentDeployments, eq(clinicAgentDeployments.clinicId, clinics.id))
+      .where(eq(clinicSubscriptions.id, this.currentSubscriptionId(clinicId)));
+  }
+
+  saveDailyAgentUsage(input: {
+    clinicId: string;
+    deploymentId: string;
+    date: string;
+    minutes: number;
+    checkedAt: Date;
+  }) {
+    return this.db
+      .update(clinicSubscriptions)
+      .set({
+        currentAgentMinutes: sql<number>`case
+        when ${clinicSubscriptions.agentUsageOn} = ${input.date}
+          and ${clinicSubscriptions.agentUsageDeploymentId} = ${input.deploymentId}
+        then greatest(${clinicSubscriptions.currentAgentMinutes}, ${input.minutes})
+        else ${input.minutes}
+      end`,
+        agentUsageOn: input.date,
+        agentUsageDeploymentId: input.deploymentId,
+        agentUsageCheckedAt: input.checkedAt,
+      })
+      .where(
+        and(
+          eq(clinicSubscriptions.id, this.currentSubscriptionId(input.clinicId)),
+          or(
+            isNull(clinicSubscriptions.agentUsageCheckedAt),
+            lte(clinicSubscriptions.agentUsageCheckedAt, input.checkedAt),
+          ),
+          sql`exists (
+        select 1 from ${clinicAgentDeployments}
+        where ${clinicAgentDeployments.clinicId} = ${input.clinicId}
+          and ${clinicAgentDeployments.deploymentId} = ${input.deploymentId}
+      )`,
+        ),
+      )
+      .returning();
   }
 
   listClinicLanguages(clinicId: string) {
@@ -611,7 +712,7 @@ export class PlatformRepository {
     return this.db
       .update(clinicSubscriptions)
       .set({ ...values, updatedAt: new Date() })
-      .where(eq(clinicSubscriptions.clinicId, clinicId))
+      .where(eq(clinicSubscriptions.id, this.currentSubscriptionId(clinicId)))
       .returning();
   }
 

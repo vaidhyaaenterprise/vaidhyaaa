@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -74,19 +75,7 @@ function success(data: unknown) {
 }
 
 async function mockClinicSetupApi(page: Page) {
-  await page.addInitScript(
-    ({ clinicId, adminId }) => {
-      window.localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'clinic-responsive-test-token',
-          profile: { userId: adminId, clinicId, role: 'clinic_admin' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, adminId: ADMIN_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -95,6 +84,7 @@ async function mockClinicSetupApi(page: Page) {
 
     if (apiPath === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: ADMIN_ID,
           name: 'Responsive Clinic Admin',
@@ -341,6 +331,23 @@ test('clinic and doctor schedule editors stack their controls without page overf
   page,
 }) => {
   await mockClinicSetupApi(page);
+  const sharedResources = [
+    'doctors',
+    'services',
+    'doctor-services',
+    'hours',
+    'doctor-schedules',
+    'booking-rules',
+  ];
+  const resourceReads: string[] = [];
+  const clinicPath = `/api/backend/v1/clinics/${CLINIC_ID}/`;
+  page.on('response', (response) => {
+    if (!response.ok() || response.request().method() !== 'GET') return;
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith(clinicPath)) {
+      resourceReads.push(path.slice(clinicPath.length));
+    }
+  });
   await page.goto('/clinic-setup');
 
   for (const width of [320, 390, 640, 1024, 1148, 1440]) {
@@ -355,6 +362,10 @@ test('clinic and doctor schedule editors stack their controls without page overf
       await expectControlsContained(card);
       await card.getByRole('button', { name: 'Cancel' }).click();
     }
+  }
+
+  for (const resource of sharedResources) {
+    expect(resourceReads.filter((read) => read === resource), resource).toHaveLength(1);
   }
 });
 
@@ -448,7 +459,7 @@ test('shows clear clinic conflicts and restricts manual patient phones to ten di
   await clinicHours.getByRole('button', { name: 'Save', exact: true }).click();
   const panel = clinicHours.getByRole('alert', { name: 'Schedule conflicts' });
   await expect(panel).toContainText(
-    'Kamal has booked an appointment on 20 Oct 2026 at 9:30 AM with Dr. Meenakshi Subramanian.',
+    'Kamal has booked an appointment on 20/10/2026 at 9:30 AM with Dr. Meenakshi Subramanian.',
   );
   await expect(panel).toContainText('Holiday setup');
   for (const width of [390, 1440]) {
@@ -574,10 +585,12 @@ test('shared doctor hours reject overlaps and save every active doctor through t
     'Saving replaces the existing weekly schedules of all 4 active doctors',
   );
   await card.getByRole('button', { name: '+ Add slot', exact: true }).first().click();
+  const inputs = card.locator('input[type="time"]');
+  await inputs.nth(2).fill('09:00');
+  await inputs.nth(3).fill('13:00');
   await card.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(card).toContainText('Working hours for the same doctor must not overlap');
   expect(bulkSaves).toBe(0);
-  const inputs = card.locator('input[type="time"]');
   await inputs.nth(2).fill('17:00');
   await inputs.nth(3).fill('18:00');
   await card.getByRole('button', { name: 'Save', exact: true }).click();

@@ -138,8 +138,9 @@ function harness(role: 'clinic_admin' | 'doctor' = 'doctor', active = true) {
   );
   install(service, 'assertUsernameAvailable', vi.fn().mockResolvedValue(undefined));
   install(service, 'assertNotLastActiveAdmin', vi.fn().mockResolvedValue(undefined));
+  const invalidateActiveOtpChallenges = vi.fn().mockResolvedValue(undefined);
   install(service, 'repos', {
-    auth: { listClinicUsers: vi.fn().mockResolvedValue([]) },
+    auth: { listClinicUsers: vi.fn().mockResolvedValue([]), invalidateActiveOtpChallenges },
     clinics: { findClinicUniqueNumber: vi.fn().mockResolvedValue([{ uniqueNumber: 1000 }]) },
   });
   return {
@@ -150,6 +151,7 @@ function harness(role: 'clinic_admin' | 'doctor' = 'doctor', active = true) {
     tx,
     originalUser,
     originalMembership,
+    invalidateActiveOtpChallenges,
     queueTarget: () => selectRows.push([{ user: { ...user }, membership: { ...membership } }]),
     queueNoOtherMembership: () => selectRows.push([]),
   };
@@ -240,6 +242,10 @@ describe('explicit user-management email hooks', () => {
       h.originalUser.phone,
     );
     expect(h.writes.some((write) => write.table === users)).toBe(false);
+    expect(h.invalidateActiveOtpChallenges).toHaveBeenCalledWith(
+      `doctor_password_reset:${h.originalUser.id}`,
+      h.tx,
+    );
   });
 
   it('labels an administrator phone update without modifying a doctor notification phone', async () => {

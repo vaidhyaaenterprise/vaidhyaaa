@@ -7,7 +7,7 @@ import {
 } from '../src/common/adapters/whatsapp-message-templates';
 
 const appointment = {
-  clinic_name: 'Care Clinic',
+  clinic_name: 'Care',
   clinic_address: '12 Lake Road, Chennai, Tamil Nadu, 600097',
   patient_name: 'Rajan',
   doctor_name: 'Dr. Asha',
@@ -95,6 +95,15 @@ describe('fixed WhatsApp notification templates', () => {
     expect(renderWhatsAppMessage('whatsapp.confirmed.patient', appointment)).toBe(
       'Hi Rajan, your appointment with Dr. Asha in Care Clinic is confirmed for 01/12/2026 at 09:30 at 12 Lake Road, Chennai, Tamil Nadu, 600097.',
     );
+  });
+
+  it.each(['Care Clinic', 'Care CLINIC'])('preserves the existing suffix in %s', (clinicName) => {
+    expect(
+      renderWhatsAppMessage('whatsapp.confirmed.patient', {
+        ...appointment,
+        clinic_name: clinicName,
+      }),
+    ).toContain(`in ${clinicName} is confirmed for`);
   });
 
   it.each([
@@ -305,7 +314,7 @@ describe('fixed WhatsApp notification templates', () => {
 
   it('reports only operational digest totals and never estimates revenue from fees', () => {
     const result = renderWhatsAppMessage('whatsapp.digest.admin', {
-      clinic_name: 'Care Clinic',
+      clinic_name: 'Care',
       report_date: '2026-12-01',
       bookings: 10,
       cancellations: 2,
@@ -314,6 +323,7 @@ describe('fixed WhatsApp notification templates', () => {
       revenue_text: 'INR 5000',
       currency: 'INR',
     });
+    expect(result).toMatch(/^Care Clinic\nDaily clinic summary/);
     expect(result).toContain(
       'Bookings: 10\nCancellations: 2\nRevenue: Not recorded\nPending approvals: 3',
     );

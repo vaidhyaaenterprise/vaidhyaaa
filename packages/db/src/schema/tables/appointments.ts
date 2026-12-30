@@ -110,6 +110,8 @@ export const calls = pgTable(
     sarvamInteractionId: text('sarvam_interaction_id'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
+    startedAtLocal: timestamp('started_at_local', { withTimezone: false, mode: 'string' }),
+    endedAtLocal: timestamp('ended_at_local', { withTimezone: false, mode: 'string' }),
     durationSeconds: integer('duration_seconds'),
     outcome: text('outcome'),
     summary: text('summary'),

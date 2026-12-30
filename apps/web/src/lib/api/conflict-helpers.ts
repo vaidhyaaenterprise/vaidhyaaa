@@ -1,6 +1,7 @@
 import { ApiRequestError } from '@/lib/api/client';
 import { scheduleConflictItemSchema, type ScheduleConflictItem } from '@vaidya/shared';
 import { dayLabel } from '@/lib/clinic-scheduling';
+import { formatCalendarDate, parseCalendarDate } from '@/lib/clinic-time';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 function formatTime(time: string): string {
@@ -14,38 +15,18 @@ function formatClinicLocalTimestamp(value?: string): string | null {
   }
   const normalized = value.includes('T') ? value.replace('T', ' ') : value;
   const [datePart = '', timePart = '00:00:00'] = normalized.split(' ');
-  const [year = Number.NaN, month = Number.NaN, day = Number.NaN] = datePart
-    .split('-')
-    .map((piece) => Number.parseInt(piece, 10));
   const [hours = Number.NaN, minutes = Number.NaN] = timePart
     .split(':')
     .map((piece) => Number.parseInt(piece, 10));
   if (
-    Number.isNaN(year) ||
-    Number.isNaN(month) ||
-    Number.isNaN(day) ||
+    !parseCalendarDate(datePart) ||
     Number.isNaN(hours) ||
     Number.isNaN(minutes)
   ) {
     return normalized.slice(0, 16);
   }
 
-  const monthNames = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  const monthName = monthNames[month - 1] ?? String(month).padStart(2, '0');
-  return `${day} ${monthName} ${year} at ${formatTime(`${hours}:${minutes}`)}`;
+  return `${formatCalendarDate(datePart)} at ${formatTime(`${hours}:${minutes}`)}`;
 }
 
 function formatSlotRange(conflict: ScheduleConflictItem): string | null {

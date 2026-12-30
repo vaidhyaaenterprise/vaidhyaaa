@@ -57,6 +57,7 @@ function setup(enabled = true) {
     findUserById: vi.fn().mockImplementation(async () => [user]),
     findUserByIdentifier: vi.fn().mockImplementation(async () => [user]),
     findUserByEmail: vi.fn().mockImplementation(async () => [user]),
+    findUserForPasswordReset: vi.fn().mockImplementation(async () => [user]),
     listActiveClinicMemberships: vi.fn().mockResolvedValue([]),
     issueBoundOtpChallenge: vi.fn(
       async (input: Pick<Challenge, 'purpose' | 'identifier' | 'otpHash' | 'expiresAt'>) => {
@@ -310,6 +311,57 @@ describe('WhatsApp login codes', () => {
 });
 
 describe('authenticated phone verification', () => {
+  it.each([
+    '87787584612345',
+    '+91 87787584612',
+    '+1 415 555 013456',
+    '+44 7700 9001234',
+    '987654321',
+    '98765abc43211',
+  ])('rejects malformed numbers before creating or sending a challenge: %s', async (phone) => {
+    const h = setup();
+    await expect(h.phones.request({ userId }, phone)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+    });
+    expect(h.auth.issueBoundOtpChallenge).not.toHaveBeenCalled();
+    expect(h.messaging.sendWhatsApp).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 for an explicit recipient rejection and allows a corrected number immediately', async () => {
+    const h = setup();
+    h.messaging.sendWhatsApp.mockRejectedValueOnce(whatsappFailure('recipient_invalid'));
+    await expect(h.phones.request({ userId }, '9876543211')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+    });
+    expect(h.challenges[0]?.deleted).toBe(true);
+    const challenge = await h.phones.request({ userId }, '+91 98765 43212');
+    expect(h.messaging.sendWhatsApp).toHaveBeenLastCalledWith({
+      recipient: '+919876543212',
+      templateKey: 'whatsapp.otp',
+      payload: { otp: '482913', purpose: 'phone verification' },
+    });
+    await expect(h.phones.verify({ userId }, { ...challenge, otp: '482913' })).resolves.toEqual({
+      verified: true,
+      phone: '+919876543212',
+    });
+  });
+
+  it('keeps uncertain WhatsApp delivery as a 502 and preserves the existing resend cooldown', async () => {
+    const h = setup();
+    h.messaging.sendWhatsApp.mockRejectedValueOnce(whatsappFailure('provider_unavailable'));
+    await expect(h.phones.request({ userId }, '9876543211')).rejects.toMatchObject({
+      code: 'PROVIDER_FAILURE',
+      statusCode: 502,
+    });
+    expect(h.auth.invalidateOtpChallenge).not.toHaveBeenCalled();
+    await expect(h.phones.request({ userId }, '9876543211')).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+    });
+    expect(h.messaging.sendWhatsApp).toHaveBeenCalledOnce();
+  });
+
   it('does not create phone challenges while WhatsApp is disabled', async () => {
     const h = setup(false);
     await expect(h.phones.request({ userId }, '9876543211')).rejects.toMatchObject({

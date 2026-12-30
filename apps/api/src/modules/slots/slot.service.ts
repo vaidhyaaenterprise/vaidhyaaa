@@ -13,6 +13,7 @@ import type { DatabaseConnection } from '@vaidya/db';
 
 import { SlotHoldExpiryService } from './slot-hold-expiry.service';
 import { SlotHoldService, type HoldSlotInput } from './slot-hold.service';
+import { SLOT_DATE_ERROR, slotDateSchema } from './slot-input';
 import { SlotReconciliationService } from './slot-reconciliation.service';
 
 export type SlotAvailability = {
@@ -82,6 +83,12 @@ export class SlotService {
     clinicServiceId: string,
     date?: string,
   ) {
+    if (date !== undefined && !slotDateSchema.safeParse(date).success) {
+      throw new AppError('VALIDATION_ERROR', SLOT_DATE_ERROR, {
+        field: 'date',
+        reason: 'invalid_date',
+      });
+    }
     const slots = await this.repos.slots.listAvailableOpenSlots(
       clinicId,
       doctorId,
@@ -89,6 +96,7 @@ export class SlotService {
       date,
     );
     if (slots.length === 0) {
+      await this.validateSlotSelection(clinicId, doctorId, clinicServiceId);
       const status = await this.reconciliation.status(clinicId, doctorId, clinicServiceId);
       if (status.state !== 'ready') {
         throw new AppError(
@@ -147,6 +155,36 @@ export class SlotService {
     }
 
     return results;
+  }
+
+  private async validateSlotSelection(clinicId: string, doctorId: string, clinicServiceId: string) {
+    const [mapping] = await this.repos.clinicalSetup.findDoctorServiceMappingByDoctorAndService(
+      clinicId,
+      doctorId,
+      clinicServiceId,
+    );
+    if (mapping) return;
+
+    const [[doctor], services] = await Promise.all([
+      this.repos.doctors.findDoctorById(clinicId, doctorId),
+      this.repos.clinical.listServices(clinicId),
+    ]);
+    if (!doctor) {
+      throw new AppError('NOT_FOUND', 'Doctor was not found in this clinic.', {
+        field: 'doctor_id',
+        reason: 'doctor_not_found',
+      });
+    }
+    if (!services.some((service) => service.id === clinicServiceId)) {
+      throw new AppError('NOT_FOUND', 'Service was not found in this clinic.', {
+        field: 'clinic_service_id',
+        reason: 'service_not_found',
+      });
+    }
+    throw new AppError('VALIDATION_ERROR', 'The requested doctor does not offer this service.', {
+      field: 'clinic_service_id',
+      reason: 'doctor_service_mismatch',
+    });
   }
 
   async isSlotAvailable(clinicId: string, slotId: string): Promise<boolean> {

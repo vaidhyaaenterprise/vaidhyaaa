@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -9,6 +9,7 @@ import { ClinicHours } from '@/components/pages/clinic-setup/ClinicHours';
 import { HolidaySetup } from '@/components/pages/clinic-setup/HolidaySetup';
 import { DoctorSchedule } from '@/components/pages/clinic-setup/DoctorSchedule';
 import { BookingRules } from '@/components/pages/clinic-setup/BookingRules';
+import { ClinicSetupSnapshotContext } from '@/components/pages/clinic-setup/ClinicSetupSnapshotContext';
 import { UserManagement } from '@/components/pages/clinic-setup/UserManagement';
 import { LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
@@ -75,6 +76,11 @@ export function ClinicSetupPageContent() {
   const isAdmin = effectiveRole === 'admin';
   const clinicId = useActiveClinicId();
   const setup = useClinicSetupStatus(isAdmin);
+  const setupSnapshot = useRef(setup.snapshot);
+  const readSetupSnapshot = useCallback(() => setupSnapshot.current, []);
+  useLayoutEffect(() => {
+    setupSnapshot.current = setup.snapshot;
+  }, [setup.snapshot]);
   const [selection, setSelection] = useState<{
     clinicId: string | null;
     step: ClinicSetupStepId;
@@ -205,7 +211,7 @@ export function ClinicSetupPageContent() {
   );
 
   return (
-    <>
+    <ClinicSetupSnapshotContext.Provider value={readSetupSnapshot}>
       <PageHeader
         title="Clinic setup"
         description={
@@ -309,6 +315,6 @@ export function ClinicSetupPageContent() {
           <BookingRules />
         </div>
       )}
-    </>
+    </ClinicSetupSnapshotContext.Provider>
   );
 }

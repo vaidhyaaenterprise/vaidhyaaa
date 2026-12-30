@@ -15,7 +15,6 @@ import { useClinicSetupStatus } from '@/hooks/useClinicSetupStatus';
 import { ApiRequestError } from '@/lib/api/client';
 import {
   bulkApproveKnowledgeEntriesInChunks,
-  fetchKnowledgeEmbeddingStatus,
   fetchKnowledgeEntries,
   patchKnowledgeEntry,
   type BulkKnowledgeApprovalSkippedEntry,
@@ -25,12 +24,6 @@ import { watchKnowledgeRefresh } from '@/lib/knowledge-refresh';
 import type { KnowledgeEntry } from '@/components/pages/knowledge-base/types';
 
 const AUTOMATIC_RELOAD_DEBOUNCE_MS = 350;
-
-function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
-  );
-}
 
 function mapEntry(row: KnowledgeEntryApiRow): KnowledgeEntry {
   const normalizedStatus =
@@ -48,6 +41,7 @@ function mapEntry(row: KnowledgeEntryApiRow): KnowledgeEntry {
     category: row.category ?? 'general',
     alternativePhrases: row.alternative_phrases_json ?? [],
     status: normalizedStatus,
+    embeddingStatus: row.embedding_status,
     uiStatus:
       row.applicable === false
         ? 'inactive'
@@ -94,7 +88,6 @@ export function KnowledgeBasePageContent() {
   const [loadedEntries, setLoadedEntries] = useState<{ clinicId: string; count: number } | null>(
     null,
   );
-  const [embeddingStatus, setEmbeddingStatus] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionWarning, setActionWarning] = useState<string | null>(null);
   const bulkUpdateInProgressRef = useRef(false);
@@ -104,8 +97,9 @@ export function KnowledgeBasePageContent() {
   const activeLoadControllerRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
   const mountedRef = useRef(false);
-  const loadContextRef = useRef({ clinicId, isAdmin });
-  loadContextRef.current = { clinicId, isAdmin };
+  const loadContext = { clinicId, isAdmin, loadedClinicId: loadedEntries?.clinicId };
+  const loadContextRef = useRef(loadContext);
+  loadContextRef.current = loadContext;
   const isKnowledgeEmpty = Boolean(
     isAdmin &&
     clinicId &&
@@ -175,46 +169,28 @@ export function KnowledgeBasePageContent() {
           setPendingEntries([]);
           setApprovedEntries([]);
           setLoadedEntries(null);
-          setEmbeddingStatus(null);
           setLoading(false);
           activeLoadControllerRef.current = null;
         }
         return;
       }
-      if (showLoading) {
+      const isForegroundLoad = showLoading || loadContextRef.current.loadedClinicId !== clinicId;
+      if (isForegroundLoad) {
         setLoading(true);
         setError(null);
       }
       try {
-        // Q&A entries are the page's required data. Embedding statistics are
-        // supplementary and must never prevent administrators from managing
-        // otherwise available knowledge entries.
         const entries = await fetchKnowledgeEntries(controller.signal);
         if (!isCurrentLoad()) {
           return;
         }
         const mapped = entries.map(mapEntry);
+        setError(null);
         setLoadedEntries({ clinicId, count: entries.length });
         setPendingEntries(mapped.filter(isAnsweredReviewEntry));
         setApprovedEntries(mapped.filter(isApprovedEntry));
-        setLoading(false);
-
-        try {
-          const status = await fetchKnowledgeEmbeddingStatus(controller.signal);
-          if (isCurrentLoad()) {
-            setEmbeddingStatus(
-              status && status.approved_total > 0
-                ? `${status.generated_count} of ${status.approved_total} approved answers are ready for your voice assistant.`
-                : null,
-            );
-          }
-        } catch (statusError) {
-          if (isCurrentLoad() && !isAbortError(statusError)) {
-            setEmbeddingStatus(null);
-          }
-        }
       } catch (err) {
-        if (showLoading && isCurrentLoad() && !isAbortError(err)) {
+        if (isForegroundLoad && isCurrentLoad()) {
           setError(
             err instanceof ApiRequestError
               ? err.apiError.message
@@ -268,7 +244,10 @@ export function KnowledgeBasePageContent() {
     automaticReloadTimerRef.current = setTimeout(() => {
       automaticReloadTimerRef.current = null;
       automaticReloadPendingRef.current = false;
-      void loadEntries(false);
+      // A focus or timer refresh can share the read already in progress.
+      if (!activeLoadControllerRef.current) {
+        void loadEntries(false);
+      }
     }, AUTOMATIC_RELOAD_DEBOUNCE_MS);
   }, [loadEntries]);
 
@@ -581,14 +560,21 @@ export function KnowledgeBasePageContent() {
     }
   };
 
+  const readyAnswers = approvedEntries.filter(
+    (entry) => entry.embeddingStatus === 'generated',
+  ).length;
+
   return (
     <>
       <PageHeader
         title="Knowledge base"
         description="Review and approve the clinic answers your voice assistant can share."
       />
-      {!isKnowledgeEmpty && embeddingStatus ? (
-        <p className="mb-4 text-sm text-slate-500">{embeddingStatus}</p>
+      {approvedEntries.length > 0 ? (
+        <p className="mb-4 text-sm text-slate-500">
+          {readyAnswers} of {approvedEntries.length} approved answers are ready for your voice
+          assistant.
+        </p>
       ) : null}
 
       <div className="mb-4 flex justify-end">

@@ -42,6 +42,7 @@ function mapSettingsToAgent(
 ): AgentSettingsType {
   return {
     agentEnabled: settings.agent_enabled,
+    agentLimitReached: settings.agent_limit_reached ?? false,
     agentPhoneNumber: settings.agent_phone_number ?? null,
     agentNumberRequired:
       settings.agent_number_required ?? (!settings.agent_phone_number && !settings.agent_enabled),
@@ -263,6 +264,8 @@ export function SettingsPageContent() {
       if (subscriptionRow) {
         setSubscription({
           planKey: subscriptionRow.plan_key,
+          subscriptionPlan: subscriptionRow.subscription_plan ?? null,
+          limits: subscriptionRow.limits ?? null,
           planName: subscriptionRow.plan_name,
           status: subscriptionRow.status as SubscriptionPlan['status'],
           includedVoiceMinutes: subscriptionRow.included_voice_minutes,
@@ -378,6 +381,7 @@ export function SettingsPageContent() {
       status: change.status,
       trial_end: change.trialEnd ?? null,
       notes: change.notes ?? null,
+      ...(change.limits ? { limits: change.limits } : {}),
     });
     if (!mountedRef.current || activeClinicIdRef.current !== targetClinicId) {
       return;
@@ -403,6 +407,8 @@ export function SettingsPageContent() {
     }
     setSubscription((previous) => ({
       planKey: saved.plan_key,
+      subscriptionPlan: saved.subscription_plan ?? null,
+      limits: saved.limits ?? null,
       planName: saved.plan_name,
       status: saved.status as SubscriptionPlan['status'],
       includedVoiceMinutes: saved.included_voice_minutes,

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EDITABLE_APPOINTMENT_STATUSES } from '@vaidya/shared';
 
 import { useAuth } from '@/components/auth/AuthProvider';
+import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import {
@@ -13,6 +14,8 @@ import {
 } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
 import { updateAppointmentStatus, type EditableAppointmentStatus } from '@/lib/api/appointments';
+import { CLINIC_DATE_OPTIONS, formatClinicDateTime } from '@/lib/clinic-time';
+import { DateInput } from '@/components/ui/DateInput';
 import { formatDoctorName } from '@/lib/doctor-name';
 import type { PatientHistoryLookup } from '@/lib/patient-history-navigation';
 
@@ -32,6 +35,8 @@ function appointmentIdForHistory(row: PatientHistoryItemApiRow): string | null {
 }
 
 function statusLabel(status: string): string {
+  if (status === 'pending_confirmation') return 'Pending confirmation';
+  if (status === 'not_confirmed') return 'Not confirmed';
   return (
     STATUS_OPTIONS.find((option) => option.value === status)?.label ?? status.replaceAll('_', ' ')
   );
@@ -44,16 +49,9 @@ type HistoryFilter = {
   date: string;
 };
 
-function formatDateTime(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-
-  return parsed.toLocaleString('en-IN', {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
+function formatDateTime(row: PatientHistoryItemApiRow, timezone: string): string {
+  return formatClinicDateTime(row.at_local ?? row.at, timezone, {
+    ...CLINIC_DATE_OPTIONS,
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -68,13 +66,13 @@ function hasClinicalDetails(row: PatientHistoryItemApiRow): boolean {
   return Boolean(row.examination_notes?.trim() || row.diagnosis?.trim() || row.advice?.trim());
 }
 
-function latestVisitedAt(history: PatientHistoryItemApiRow[]): string | null {
+function latestVisitedAt(history: PatientHistoryItemApiRow[], timezone: string): string | null {
   const latestVisit = history.find(
     (row) =>
       row.status === 'visited' ||
       (row.kind === 'visit' && !row.appointment_request_id && !row.status),
   );
-  return latestVisit ? formatDateTime(latestVisit.at) : null;
+  return latestVisit ? formatDateTime(latestVisit, timezone) : null;
 }
 
 export function DoctorPatientHistory({
@@ -83,6 +81,7 @@ export function DoctorPatientHistory({
   initialLookup?: PatientHistoryLookup | undefined;
 } = {}) {
   const { effectiveRole, clinicRole } = useAuth();
+  const clinicTimezone = useClinicTimezone();
   const clinicId = useActiveClinicId();
   const currentDoctorId =
     effectiveRole === 'doctor' && clinicRole?.role === 'doctor' && clinicRole.active
@@ -382,19 +381,17 @@ export function DoctorPatientHistory({
             />
           </label>
 
-          <label
-            className="text-xs font-bold uppercase tracking-wide text-slate-500"
-            htmlFor="history-date"
-          >
-            Date
-            <input
+          <div className="min-w-0">
+            <label className="text-xs font-bold uppercase tracking-wide text-slate-500" htmlFor="history-date">
+              Date
+            </label>
+            <DateInput
               id="history-date"
-              type="date"
               value={filter.date}
-              onChange={(e) => setFilter((prev) => ({ ...prev, date: e.target.value }))}
-              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
+              onValueChange={(date) => setFilter((prev) => ({ ...prev, date }))}
+              className="mt-1.5 w-full rounded-[12px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/20"
             />
-          </label>
+          </div>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -432,7 +429,7 @@ export function DoctorPatientHistory({
       {!loading && !error && patients.length > 0 ? (
         <div className="grid gap-3">
           {patients.map((patient) => {
-            const latestVisit = latestVisitedAt(patient.history);
+            const latestVisit = latestVisitedAt(patient.history, clinicTimezone);
 
             return (
               <button
@@ -460,7 +457,7 @@ export function DoctorPatientHistory({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-600">
-                      {patient.history.length} records
+                      {patient.history.length} {patient.history.length === 1 ? 'record' : 'records'}
                     </span>
                     <span className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-700">
                       View details
@@ -496,7 +493,8 @@ export function DoctorPatientHistory({
               </div>
               <div className="flex items-center gap-2">
                 <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-600">
-                  {selectedPatient.history.length} records
+                  {selectedPatient.history.length}{' '}
+                  {selectedPatient.history.length === 1 ? 'record' : 'records'}
                 </span>
                 <button
                   type="button"
@@ -562,7 +560,7 @@ export function DoctorPatientHistory({
                       {selectedPatient.history.map((row) => (
                         <tr key={`${row.kind}-${row.id}`} className="group even:bg-slate-50">
                           <td className="px-2 py-2 text-sm text-slate-700">
-                            {formatDateTime(row.at)}
+                            {formatDateTime(row, clinicTimezone)}
                           </td>
                           <td className="whitespace-nowrap px-2 py-2 text-sm text-slate-700">
                             {selectedPatient.phone ?? 'No phone'}
@@ -599,7 +597,7 @@ export function DoctorPatientHistory({
                               </div>
                             ) : (
                               <span className="text-xs font-semibold text-slate-400">
-                                Captured after visit
+                                No examination recorded
                               </span>
                             )}
                           </td>
@@ -608,7 +606,7 @@ export function DoctorPatientHistory({
                               <div className="min-w-[160px] space-y-2">
                                 <select
                                   autoFocus
-                                  aria-label={`Appointment status for ${formatDateTime(row.at)}`}
+                                  aria-label={`Appointment status for ${formatDateTime(row, clinicTimezone)}`}
                                   value={draftStatus}
                                   disabled={savingStatus}
                                   onChange={(event) =>
@@ -649,7 +647,7 @@ export function DoctorPatientHistory({
                                 {canEditStatus(row) ? (
                                   <button
                                     type="button"
-                                    aria-label={`Edit appointment status for ${formatDateTime(row.at)}`}
+                                    aria-label={`Edit appointment status for ${formatDateTime(row, clinicTimezone)}`}
                                     title="Edit appointment status"
                                     disabled={savingStatus}
                                     onClick={() => startStatusEdit(row)}

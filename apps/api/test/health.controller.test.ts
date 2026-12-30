@@ -44,7 +44,7 @@ describe('API database pool', () => {
     expect(controller.getHealth()).toEqual({
       status: 'ok',
       service: 'vaidya-api',
-      ...(environment === 'preview' && limit === 10 ? { database_pool_limit: 10 } : {}),
+      ...(limit === 10 ? { database_pool_limit: 10 } : {}),
     });
   });
 });

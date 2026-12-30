@@ -1,32 +1,21 @@
-import { apiErrorBodySchema, toApiSuccessBody } from '@vaidya/shared';
+import { apiErrorBodySchema, toApiErrorBody, toApiSuccessBody } from '@vaidya/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiRequestError, apiGet, apiPost, getApiBaseUrl } from '@/lib/api/client';
+import { loginWithUsernamePassword } from '@/lib/api/auth';
 import { reportBrowserError } from '@/lib/observability/browser-errors';
 
 vi.mock('@/lib/observability/browser-errors', () => ({ reportBrowserError: vi.fn() }));
 import {
-  clearDevAuthProfile,
-  initializeTabSession,
-  writeAuthSession,
-  writeAccessToken,
-  writeDevAuthProfile,
-} from '@/lib/dev-auth/storage';
-
-vi.mock('@/lib/dev-auth/storage', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/dev-auth/storage')>()),
-  initializeTabSession: vi.fn().mockResolvedValue(undefined),
-}));
-import {
-  AUTH_TOKEN_STORAGE_KEY,
-  DEV_AUTH_STORAGE_KEY,
-  DEV_AUTH_PRESETS,
-} from '@/lib/dev-auth/constants';
+  getPortalSessionId,
+  publishPortalSessionChange,
+  SESSION_ID_HEADER,
+  setPortalSessionId,
+} from '@/lib/portal-session';
 
 describe('api client', () => {
-  it('rejects a response from a logged-out session even if the next login has an identical token', async () => {
-    writeAccessToken('same-token');
-    writeDevAuthProfile(DEV_AUTH_PRESETS.doctor.profile);
+  it('rejects a response from a logged-out session even if the next login has an identical session ID', async () => {
+    publishPortalSessionChange('same-session');
     let finish!: (response: Response) => void;
     const fetchMock = vi.fn(
       () =>
@@ -40,16 +29,15 @@ describe('api client', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(fetchMock).toHaveBeenCalledOnce();
-    clearDevAuthProfile();
-    writeAccessToken('same-token');
-    writeDevAuthProfile(DEV_AUTH_PRESETS.doctor.profile);
+    publishPortalSessionChange(null);
+    publishPortalSessionChange('same-session');
     finish(new Response(JSON.stringify(toApiSuccessBody({ private: 'old-session' }, 'req_old'))));
     await rejected;
   });
 
   afterEach(() => {
     vi.mocked(reportBrowserError).mockClear();
-    vi.mocked(initializeTabSession).mockReset().mockResolvedValue(undefined);
+    setPortalSessionId(null);
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -63,146 +51,31 @@ describe('api client', () => {
     expect(getApiBaseUrl()).toBe('/api/backend');
   });
 
-  it('uses the API proxy and dev auth headers', async () => {
-    window.sessionStorage.setItem(
-      DEV_AUTH_STORAGE_KEY,
-      JSON.stringify(DEV_AUTH_PRESETS.clinic_admin.profile),
+  it('sends cookies to the same-origin proxy with only a non-secret session ID header', async () => {
+    setPortalSessionId('clinic-admin-session');
+    window.sessionStorage.setItem('vaidya_dev_auth', '{"role":"clinic_admin"}');
+    window.sessionStorage.setItem('vaidya_access_token', 'old-bearer-token');
+    const fetchMock = vi.fn(async () =>
+      Response.json(toApiSuccessBody({ ok: true }, 'req_session')),
     );
-
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () =>
-        toApiSuccessBody(
-          {
-            user: { id: 'user-1', name: 'Admin', active: true },
-            clinics: [],
-          },
-          'req_test',
-        ),
-    }));
     vi.stubGlobal('fetch', fetchMock);
 
     await apiGet('/v1/me');
 
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
-    expect(calls[0]).toBeDefined();
-    const [url, options] = calls[0]!;
-    expect(url).toContain('/v1/me');
-    expect(options.headers).toMatchObject({
-      'x-dev-user-id': DEV_AUTH_PRESETS.clinic_admin.profile.userId,
-      'x-dev-user-role': 'clinic_admin',
-      'x-dev-clinic-id': DEV_AUTH_PRESETS.clinic_admin.profile.clinicId,
-    });
+    const [url, options] = (fetchMock.mock.calls as unknown as Array<[string, RequestInit]>)[0]!;
+    const headers = new Headers(options.headers);
+    expect(url).toBe('/api/backend/v1/me');
     expect(options.cache).toBe('no-store');
     expect(options.credentials).toBe('include');
-  });
-
-  it('does not invent a seed clinic header when the saved profile has no clinic', async () => {
-    window.sessionStorage.setItem(
-      DEV_AUTH_STORAGE_KEY,
-      JSON.stringify({
-        userId: '00000000-0000-0000-0000-000000000101',
-        role: 'platform_admin',
-      }),
-    );
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => toApiSuccessBody({ ok: true }, 'req_no_clinic'),
-    }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await apiGet('/v1/no-clinic-header');
-
-    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
-    expect(calls[0]?.[1].headers).toMatchObject({
-      'x-dev-user-id': '00000000-0000-0000-0000-000000000101',
-      'x-dev-user-role': 'platform_admin',
-    });
-    expect(calls[0]?.[1].headers).not.toHaveProperty('x-dev-clinic-id');
-  });
-
-  it('adds the saved bearer token to production-compatible requests', async () => {
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'access-token');
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => toApiSuccessBody({ ok: true }, 'req_token'),
-    }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await apiGet('/v1/token-check');
-
-    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
-    expect(calls[0]?.[1].headers).toMatchObject({ Authorization: 'Bearer access-token' });
-  });
-
-  it('bootstraps API credentials from the shared session in a manually opened tab', async () => {
-    writeAuthSession('shared-admin-token', DEV_AUTH_PRESETS.clinic_admin.profile);
-    window.sessionStorage.clear();
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => toApiSuccessBody({ ok: true }, 'req_shared_tab'),
-    }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await apiGet('/v1/shared-tab');
-
-    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
-    expect(calls[0]?.[1].headers).toMatchObject({
-      Authorization: 'Bearer shared-admin-token',
-      'x-dev-user-id': DEV_AUTH_PRESETS.clinic_admin.profile.userId,
-      'x-dev-user-role': 'clinic_admin',
-      'x-dev-clinic-id': DEV_AUTH_PRESETS.clinic_admin.profile.clinicId,
-    });
-  });
-
-  it('waits for tab session ownership before reading credentials or sending a request', async () => {
-    let finishInitialization!: () => void;
-    vi.mocked(initializeTabSession).mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishInitialization = resolve;
-        }),
-    );
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => toApiSuccessBody({ ok: true }, 'req_initialized'),
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const request = apiGet('/v1/initialized');
-    expect(fetchMock).not.toHaveBeenCalled();
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'owned-tab-token');
-    finishInitialization();
-    await expect(request).resolves.toEqual({ ok: true });
-    expect(fetchMock.mock.calls[0]?.[1].headers.Authorization).toBe('Bearer owned-tab-token');
-  });
-
-  it('never uses a legacy shared profile when this tab has a different bearer login', async () => {
-    window.localStorage.setItem(
-      DEV_AUTH_STORAGE_KEY,
-      JSON.stringify(DEV_AUTH_PRESETS.clinic_admin.profile),
-    );
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'doctor-tab-token');
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => toApiSuccessBody({ ok: true }, 'req_tab_only'),
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    await apiGet('/v1/tab-only');
-    const headers = fetchMock.mock.calls[0]?.[1].headers;
-    expect(headers.Authorization).toBe('Bearer doctor-tab-token');
-    expect(headers).not.toHaveProperty('x-dev-user-id');
-    expect(headers).not.toHaveProperty('x-dev-user-role');
+    expect(headers.get(SESSION_ID_HEADER)).toBe('clinic-admin-session');
+    expect(headers.has('authorization')).toBe(false);
+    expect(headers.has('x-dev-user-role')).toBe(false);
+    expect(headers.has('x-dev-user-id')).toBe(false);
+    expect(headers.has('x-dev-clinic-id')).toBe(false);
   });
 
   it('discards a response body if logout or a new login occurs while it is being decoded', async () => {
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'first-login');
+    setPortalSessionId('first-login');
     let finishBody!: (body: unknown) => void;
     let bodyStarted!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -223,27 +96,27 @@ describe('api client', () => {
     );
     const request = apiGet('/v1/old-account');
     await started;
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'replacement-login');
+    setPortalSessionId('replacement-login');
     finishBody(toApiSuccessBody({ private: 'first-account-data' }, 'req_old_account'));
     await expect(request).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('does not resend old credentials after the session changes during a retry delay', async () => {
     vi.useFakeTimers();
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'old-login');
+    setPortalSessionId('old-login');
     const fetchMock = vi.fn().mockRejectedValue(new TypeError('temporary network failure'));
     vi.stubGlobal('fetch', fetchMock);
     const request = apiGet('/v1/retry-old-account');
     const rejected = expect(request).rejects.toMatchObject({ name: 'AbortError' });
     await vi.advanceTimersByTimeAsync(0);
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'new-login');
+    setPortalSessionId('new-login');
     await vi.advanceTimersByTimeAsync(200);
     await rejected;
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('ignores an old unauthorized response after a new login', async () => {
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'old-account');
+    setPortalSessionId('old-account');
     let finishResponse!: (response: Response) => void;
     const fetchMock = vi.fn(
       () =>
@@ -254,7 +127,7 @@ describe('api client', () => {
     vi.stubGlobal('fetch', fetchMock);
     const request = apiGet('/v1/late-auth-error');
     await Promise.resolve();
-    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'new-account');
+    setPortalSessionId('new-account');
     finishResponse({
       ok: false,
       status: 401,
@@ -263,7 +136,7 @@ describe('api client', () => {
       }),
     } as Response);
     await expect(request).rejects.toMatchObject({ name: 'AbortError' });
-    expect(window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('new-account');
+    expect(getPortalSessionId()).toBe('new-account');
   });
 
   it('retries a transient GET network failure once', async () => {
@@ -360,26 +233,11 @@ describe('api client', () => {
       } as Response;
     });
     vi.stubGlobal('fetch', fetchMock);
-    const sharedIdentity = {
-      userId: '00000000-0000-0000-0000-000000000555',
-      clinicId: '00000000-0000-0000-0000-000000000001',
-    };
-
-    window.sessionStorage.setItem(
-      DEV_AUTH_STORAGE_KEY,
-      JSON.stringify({ ...sharedIdentity, role: 'clinic_admin' }),
-    );
+    setPortalSessionId('clinic-admin-session');
     const adminRequest = apiGet('/v1/role-scoped');
     await Promise.resolve();
 
-    window.sessionStorage.setItem(
-      DEV_AUTH_STORAGE_KEY,
-      JSON.stringify({
-        ...sharedIdentity,
-        role: 'doctor',
-        doctorId: '00000000-0000-0000-0000-000000000202',
-      }),
-    );
+    setPortalSessionId('doctor-session');
     const doctorRequest = apiGet('/v1/role-scoped');
     releaseResponses?.();
 
@@ -599,6 +457,26 @@ describe('api client', () => {
       },
     });
     expect(reportBrowserError).not.toHaveBeenCalled();
+  });
+
+  it('surfaces the password login wait time without retrying a 429', async () => {
+    const message = 'Too many sign-in attempts. Try again in 42 seconds.';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json(
+          toApiErrorBody('RATE_LIMITED', message, 'req_limit', { retry_after_seconds: 42 }),
+          { status: 429, headers: { 'retry-after': '42' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      loginWithUsernamePassword('admin', 'test-password', 'clinic_admin'),
+    ).rejects.toMatchObject({
+      apiError: { code: 'RATE_LIMITED', message, details: { retry_after_seconds: 42 } },
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('does not expose a structured server error message or details', async () => {

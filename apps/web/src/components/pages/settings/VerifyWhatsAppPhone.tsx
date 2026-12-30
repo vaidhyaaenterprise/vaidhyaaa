@@ -1,6 +1,10 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  PHONE_VERIFICATION_VALIDATION_MESSAGE,
+  isValidPhoneVerificationNumber,
+} from '@vaidya/shared';
 import { ApiRequestError } from '@/lib/api/client';
 import {
   requestPhoneVerification,
@@ -29,6 +33,9 @@ export function VerifyWhatsAppPhone({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const busy = pending !== null;
+  const trimmedNumber = number.trim();
+  const validNumber = isValidPhoneVerificationNumber(trimmedNumber);
+  const invalidNumber = Boolean(trimmedNumber) && !validNumber;
 
   useEffect(() => {
     active.current = true;
@@ -73,7 +80,7 @@ export function VerifyWhatsAppPhone({
   };
 
   const send = async () => {
-    if (operation.current || !number.trim()) return;
+    if (operation.current || !validNumber) return;
     const token = Symbol('phone-code');
     const originPhone = currentPhone.current;
     operation.current = token;
@@ -84,11 +91,11 @@ export function VerifyWhatsAppPhone({
     setNotice(null);
     setOtp('');
     try {
-      const result = await requestPhoneVerification(number.trim());
+      const result = await requestPhoneVerification(trimmedNumber);
       if (!isCurrent()) return;
       if (!result.challenge_id) throw new Error('Missing phone verification challenge.');
       setChallenge(result.challenge_id);
-      setNotice(`Enter the verification code sent to ${number.trim()}.`);
+      setNotice(`Enter the verification code sent to ${trimmedNumber}.`);
     } catch (cause) {
       if (isCurrent()) {
         setChallenge(null);
@@ -211,6 +218,8 @@ export function VerifyWhatsAppPhone({
               maxLength={64}
               required
               disabled={busy}
+              aria-invalid={invalidNumber || undefined}
+              aria-describedby={`${inputId}-hint`}
               placeholder="+91 98765 43210"
               onChange={(event) => {
                 setNumber(event.target.value);
@@ -221,6 +230,14 @@ export function VerifyWhatsAppPhone({
               }}
               className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/10 disabled:bg-slate-50"
             />
+            <p
+              id={`${inputId}-hint`}
+              className={
+                invalidNumber ? 'mt-1 text-xs text-red-700' : 'mt-1 text-xs text-slate-500'
+              }
+            >
+              {PHONE_VERIFICATION_VALIDATION_MESSAGE}
+            </p>
           </div>
           {challenge && (
             <div>
@@ -243,7 +260,7 @@ export function VerifyWhatsAppPhone({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              disabled={busy || !number.trim() || Boolean(challenge && otp.length !== 6)}
+              disabled={busy || !validNumber || Boolean(challenge && otp.length !== 6)}
               className="rounded-xl bg-brand-700 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {pending === 'verify'

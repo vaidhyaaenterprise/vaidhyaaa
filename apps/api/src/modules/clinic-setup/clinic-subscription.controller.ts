@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Put } from '@nestjs/common';
+import { Body, Controller, Get, Header, Inject, Param, Put } from '@nestjs/common';
 
 import {
   AppError,
@@ -10,6 +10,7 @@ import { ClinicScoped } from '../../common/decorators/clinic-scoped.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 
 import { ClinicSubscriptionService } from './clinic-subscription.service';
+import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
 
 @Controller('clinics/:clinicId')
 @ClinicScoped()
@@ -17,6 +18,8 @@ export class ClinicSubscriptionController {
   constructor(
     @Inject(ClinicSubscriptionService)
     private readonly subscriptionService: ClinicSubscriptionService,
+    @Inject(ClinicAgentDeploymentService)
+    private readonly agentDeployment: ClinicAgentDeploymentService,
   ) {}
 
   @Get('subscription')
@@ -30,6 +33,14 @@ export class ClinicSubscriptionController {
   @Roles('clinic_admin', 'doctor')
   async getCurrentMonthUsage(@Param('clinicId') clinicId: string) {
     const usage = await this.subscriptionService.getCurrentMonthUsage(clinicId);
+    return { usage };
+  }
+
+  @Get('usage/today')
+  @ClinicAdmin()
+  @Header('Cache-Control', 'private, no-store')
+  async getTodayVoiceUsage(@Param('clinicId') clinicId: string) {
+    const usage = await this.agentDeployment.syncVoiceUsage(clinicId);
     return { usage };
   }
 

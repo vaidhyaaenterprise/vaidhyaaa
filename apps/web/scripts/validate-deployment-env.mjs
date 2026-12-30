@@ -74,6 +74,10 @@ export function validateDeploymentEnvironment(environment) {
   if (webHostnames.includes(hostname)) {
     throw new Error('API_BASE_URL must point to the API project, not back to the web project.');
   }
+
+  if ((environment.PORTAL_LOGIN_PROXY_SECRET?.trim().length ?? 0) < 32) {
+    throw new Error('PORTAL_LOGIN_PROXY_SECRET must contain at least 32 characters.');
+  }
 }
 
 function run() {

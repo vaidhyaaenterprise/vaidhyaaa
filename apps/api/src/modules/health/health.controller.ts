@@ -19,9 +19,7 @@ export class HealthController {
       status: 'ok',
       service: 'vaidya-api',
       // Lets Preview smoke tests confirm the web proxy reached this deployment.
-      ...(process.env.VERCEL_ENV === 'preview' && databasePoolLimit === 10
-        ? { database_pool_limit: databasePoolLimit }
-        : {}),
+      ...(databasePoolLimit === 10 ? { database_pool_limit: databasePoolLimit } : {}),
     };
   }
 

@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
-import { AppError, type AuthContext } from '@vaidya/shared';
+import { AppError, PORTAL_ACTIVITY_RETENTION_DAYS, type AuthContext } from '@vaidya/shared';
 import { z } from 'zod';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import {
@@ -44,11 +44,15 @@ export class DoctorActivityService {
   async list(auth: AuthContext, clinicId: string, input: unknown) {
     const scope = requireDoctorActivityScope(auth, clinicId);
     const query = parseDoctorActivityInput(doctorActivityQuerySchema, input);
-    const [clinic] = await this.repos.clinics.findClinicById(scope.clinicId);
+    const [[clinic], [subscription]] = await Promise.all([
+      this.repos.clinics.findClinicById(scope.clinicId),
+      this.repos.platform.findClinicSubscription(scope.clinicId),
+    ]);
     if (!clinic) throw new AppError('NOT_FOUND', 'Clinic not found.');
     const timezone = clinic.timezone;
     const now = new Date();
-    const cutoff = doctorActivityCutoff(now);
+    const visibleDays = subscription?.activityLogVisibleDays ?? PORTAL_ACTIVITY_RETENTION_DAYS;
+    const cutoff = doctorActivityCutoff(now, visibleDays);
     const earliestDate = activityDateInTimezone(cutoff, timezone);
     const todayDate = activityDateInTimezone(now, timezone);
     for (const date of [query.from, query.to]) {
@@ -70,12 +74,26 @@ export class DoctorActivityService {
     });
     const page = rows.slice(0, PAGE_SIZE);
     const last = page.at(-1);
-    const nextCursor = rows.length > PAGE_SIZE && last
-      ? Buffer.from(JSON.stringify({
-        id: last.id, createdAt: last.createdAt.toISOString(),
-        from: query.from ?? null, to: query.to ?? null, order: query.order,
-      })).toString('base64url') : null;
-    return { entries: page.map(present), nextCursor, timezone, earliestDate, todayDate };
+    const nextCursor =
+      rows.length > PAGE_SIZE && last
+        ? Buffer.from(
+            JSON.stringify({
+              id: last.id,
+              createdAt: last.createdAt.toISOString(),
+              from: query.from ?? null,
+              to: query.to ?? null,
+              order: query.order,
+            }),
+          ).toString('base64url')
+        : null;
+    return {
+      entries: page.map(present),
+      nextCursor,
+      timezone,
+      earliestDate,
+      todayDate,
+      visibleDays,
+    };
   }
 
   async recordAutomatic(auth: AuthContext, entry: {

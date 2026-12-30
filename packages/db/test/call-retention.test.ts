@@ -25,8 +25,13 @@ describe('Call inbox retention queries', () => {
     expect(query.sql).toContain(`${occurredAtSql} <=`);
     expect(query.sql).toContain(`order by ${occurredAtSql} desc`);
     expect(query.sql).not.toContain('now()');
-    expect(query.params[0]).toBe(clinicId);
-    expect(query.params).toEqual([clinicId, cutoff.toISOString(), '2026-10-24T12:00:00.000Z', 500]);
+    expect(query.params).toEqual([
+      '[redacted]',
+      clinicId,
+      cutoff.toISOString(),
+      '2026-10-24T12:00:00.000Z',
+      500,
+    ]);
     expect(query.params.some((value) => value instanceof Date)).toBe(false);
   });
 
@@ -44,6 +49,7 @@ describe('Call inbox retention queries', () => {
       })
       .toSQL();
     expect(query.params).toEqual([
+      '[redacted]',
       clinicId,
       ...(from ? [from.toISOString()] : []),
       ...(to ? [to.toISOString()] : []),

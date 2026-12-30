@@ -7,6 +7,8 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { fetchAvailableAppointmentSlots } from '@/lib/api/appointments';
 import { isAbortError } from '@/lib/api/client';
+import { DateInput } from '@/components/ui/DateInput';
+import { formatCalendarDate } from '@/lib/clinic-time';
 import { EditablePatientName } from './EditablePatientName';
 import type { Appointment } from './types';
 
@@ -295,7 +297,9 @@ export function AppointmentCard({
             <p className="text-lg font-bold text-slate-900">
               {formatTime(appointment.appointmentTime)}
             </p>
-            <p className="text-xs text-slate-500">{appointment.appointmentDate}</p>
+            <time dateTime={appointmentDate} className="block text-xs text-slate-500">
+              {formatCalendarDate(appointmentDate)}
+            </time>
           </div>
           {getStatusBadge()}
         </div>
@@ -419,22 +423,25 @@ export function AppointmentCard({
       {isEditingTime && canEditTime && (
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="mb-2 grid gap-2 sm:grid-cols-2">
-            <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Appointment date
-              <input
-                type="date"
+            <div>
+              <label htmlFor={`appointment-date-${appointment.id}`} className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Appointment date
+              </label>
+              <DateInput
+                id={`appointment-date-${appointment.id}`}
                 min={minimumEditDate}
                 value={editedDate}
-                onChange={(e) => {
-                  setEditedDate(e.target.value);
+                clearOnInvalid
+                onValueChange={(date) => {
+                  setEditedDate(date);
                   setEditedTime('');
                   setSlotResult(null);
                   setEditTimeError(null);
                 }}
                 disabled={isSavingTime}
-                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold normal-case tracking-normal text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold text-slate-900 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/12"
               />
-            </label>
+            </div>
             <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Appointment time
               <select

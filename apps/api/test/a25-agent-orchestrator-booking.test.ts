@@ -7,6 +7,7 @@ import { addDays, formatDateInTimezone } from '@vaidya/db';
 import { apiSuccessBodySchema, type LlmChatMessage, type LlmChatRequest } from '@vaidya/shared';
 
 import { AppModule } from '../src/app.module';
+import { ApiIpRateLimitGuard } from '../src/common/guards/api-ip-rate-limit.guard';
 import {
   RECEPTIONIST_AGENT_LLM_PORT,
   type ReceptionistAgentLlmPort,
@@ -259,6 +260,8 @@ describe('A25 agent orchestrator booking integration', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     })
+      .overrideProvider(ApiIpRateLimitGuard)
+      .useValue({ canActivate: () => true })
       .overrideProvider(RECEPTIONIST_AGENT_LLM_PORT)
       .useValue({ chat: llmChat })
       .compile();

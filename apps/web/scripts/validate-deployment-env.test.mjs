@@ -8,6 +8,7 @@ function vercelEnvironment(overrides = {}) {
     VERCEL_URL: 'web-preview.example.test',
     VERCEL_PROJECT_PRODUCTION_URL: 'web.example.test',
     API_BASE_URL: 'https://api.example.test',
+    PORTAL_LOGIN_PROXY_SECRET: 'preview-login-proxy-test-secret-with-at-least-32-characters',
     ...overrides,
   };
 }
@@ -19,6 +20,12 @@ describe('web deployment environment validation', () => {
 
   it('does not enforce Vercel settings during ordinary local builds', () => {
     expect(() => validateDeploymentEnvironment({})).not.toThrow();
+  });
+
+  it('requires the server-only proxy secret for hosted sign-in', () => {
+    expect(() =>
+      validateDeploymentEnvironment(vercelEnvironment({ PORTAL_LOGIN_PROXY_SECRET: '' })),
+    ).toThrow('PORTAL_LOGIN_PROXY_SECRET');
   });
 
   it.each([

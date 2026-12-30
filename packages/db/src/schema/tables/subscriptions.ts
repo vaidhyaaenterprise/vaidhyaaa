@@ -1,4 +1,16 @@
-import { boolean, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  date,
+  doublePrecision,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 export const subscriptionPlans = pgTable('subscription_plans', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -22,6 +34,14 @@ export const clinicSubscriptions = pgTable(
     subscriptionPlanId: uuid('subscription_plan_id'),
     status: text('status').notNull(),
     planSnapshotJson: jsonb('plan_snapshot_json').notNull().default({}),
+    subscriptionPlan: text('subscription_plan').$type<'basic' | 'pro' | 'custom'>(),
+    doctorLoginLimit: integer('doctor_login_limit'),
+    dailyAgentMinutesLimit: integer('daily_agent_minutes_limit'),
+    activityLogVisibleDays: integer('activity_log_visible_days'),
+    currentAgentMinutes: doublePrecision('current_agent_minutes').notNull().default(0),
+    agentUsageOn: date('agent_usage_on'),
+    agentUsageDeploymentId: text('agent_usage_deployment_id'),
+    agentUsageCheckedAt: timestamp('agent_usage_checked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

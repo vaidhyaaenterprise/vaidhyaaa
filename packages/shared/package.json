@@ -40,6 +40,15 @@
       "require": "./dist/templates/index.js",
       "import": "./dist/templates/index.js",
       "default": "./dist/templates/index.js"
+    },
+    "./server/request-source": {
+      "types": "./dist/server/request-source.d.ts",
+      "default": "./dist/server/request-source.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "server/request-source": ["dist/server/request-source.d.ts"]
     }
   },
   "scripts": {

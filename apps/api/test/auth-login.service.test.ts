@@ -54,7 +54,6 @@ describe('AuthService password login', () => {
       {} as MessagingProvider,
     );
     (service as unknown as { repos: Repositories }).repos = {
-      portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) },
       auth: {
         findUserByUsernameOrEmail,
         takePasswordAttempt: vi.fn().mockResolvedValue(true),
@@ -180,7 +179,6 @@ describe('role-specific password sessions', () => {
     );
     (service as unknown as { repos: Repositories }).repos = {
       auth,
-      portalActivity: { insertAuthEvent: vi.fn().mockResolvedValue([]) },
     } as unknown as Repositories;
     return { service, auth };
   }

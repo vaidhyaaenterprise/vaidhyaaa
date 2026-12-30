@@ -1,7 +1,10 @@
+import type { DashboardAppointmentRow } from '@vaidya/shared';
+
 import type {
   Appointment,
   AppointmentActionRequest,
   AppointmentActivity,
+  DashboardAppointment,
 } from '@/components/pages/appointments/types';
 import type {
   AppointmentActionRequestApiRow,
@@ -24,7 +27,7 @@ function splitStart(value: string): { date: string; time: string } {
   return { date, time: timePart.slice(0, 5) };
 }
 
-export function mapAppointmentRow(row: AppointmentApiRow): Appointment {
+export function mapDashboardAppointmentRow(row: DashboardAppointmentRow): DashboardAppointment {
   const { date, time } = splitStart(row.appointment_start);
   return {
     id: row.id,
@@ -32,16 +35,22 @@ export function mapAppointmentRow(row: AppointmentApiRow): Appointment {
     patientPhone: row.patient_phone ?? '',
     doctorId: row.doctor_id,
     doctorName: row.doctor_name,
-    serviceId: row.clinic_service_id,
     serviceName: row.service_name,
     appointmentDate: date,
     appointmentTime: time,
     reasonForVisit: row.reason_for_visit,
+    status: row.status as Appointment['status'],
+    bookedAt: row.created_at,
+  };
+}
+
+export function mapAppointmentRow(row: AppointmentApiRow): Appointment {
+  return {
+    ...mapDashboardAppointmentRow(row),
+    serviceId: row.clinic_service_id,
     visitType: row.visit_type,
     routingSource: (row.routing_source ?? 'voice_bot') as Appointment['routingSource'],
     source: row.source as Appointment['source'],
-    status: row.status as Appointment['status'],
-    bookedAt: row.created_at,
     hasHistory: row.has_history,
   };
 }

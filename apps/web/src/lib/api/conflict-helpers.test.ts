@@ -31,7 +31,7 @@ describe('formatScheduleConflicts', () => {
 
     expect(message).toContain('Asha Patient');
     expect(message).toContain(
-      'Asha Patient has booked an appointment on 21 Sep 2026 at 9:30 AM with Dr. Test.',
+      'Asha Patient has booked an appointment on 21/09/2026 at 9:30 AM with Dr. Test.',
     );
     expect(message).toContain(expectedEnding);
     expect(message).not.toContain('00000000-0000-0000-0000-000000000123');
@@ -61,7 +61,7 @@ describe('formatScheduleConflicts', () => {
       },
     ]);
 
-    expect(message).toContain('21 Sep 2026 at 11:00 AM - 11:30 AM');
+    expect(message).toContain('21/09/2026 at 11:00 AM - 11:30 AM');
     expect(message).not.toContain('00000000-0000-0000-0000-000000000456');
   });
 

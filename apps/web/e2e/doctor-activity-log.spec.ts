@@ -1,3 +1,4 @@
+import { getPortalCookie, seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000301';
@@ -30,19 +31,7 @@ async function mockActivityApi(page: Page) {
     occurredAt: '2026-11-21T08:00:00.000Z',
   };
 
-  await page.addInitScript(
-    ({ clinicId, doctorId, userId }) => {
-      localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'doctor-activity-test-token',
-          profile: { userId, clinicId, doctorId, role: 'doctor' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, doctorId: DOCTOR_ID, userId: USER_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -50,7 +39,7 @@ async function mockActivityApi(page: Page) {
     const path = url.pathname.replace('/api/backend', '');
     const method = request.method();
     let data: unknown;
-    if (!request.headers().authorization) {
+    if (!(await getPortalCookie(request))) {
       await route.fulfill({
         status: 401,
         json: {
@@ -65,6 +54,7 @@ async function mockActivityApi(page: Page) {
     }
     if (path === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: USER_ID,
           name: 'Dr. Activity Test',
@@ -145,8 +135,8 @@ test('doctor activity navigation, latest 30, pagination and immediate date filte
   const log = page.getByRole('region', { name: 'Recorded activity' });
   await expect(log.getByRole('article')).toHaveCount(30);
   await expect(log.getByRole('button', { name: /edit|delete|remove/i })).toHaveCount(0);
-  await expect(page.getByLabel('From', { exact: true })).toHaveAttribute('min', '2026-08-22');
-  await expect(page.getByLabel('To', { exact: true })).toHaveAttribute('max', '2026-11-22');
+  await expect(page.locator('input[type="date"]').first()).toHaveAttribute('min', '2026-08-22');
+  await expect(page.locator('input[type="date"]').last()).toHaveAttribute('max', '2026-11-22');
 
   await page.getByRole('button', { name: 'Load more', exact: true }).click();
   await expect(log.getByRole('article')).toHaveCount(35);

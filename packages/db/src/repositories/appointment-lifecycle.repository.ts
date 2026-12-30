@@ -1,4 +1,8 @@
-import { and, desc, eq, exists, getTableColumns, gt, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, getTableColumns, gt, inArray, or, sql, type SQL } from 'drizzle-orm';
+import {
+  APPOINTMENT_ACTIVITY_RETENTION_DAYS,
+  DASHBOARD_NEXT_APPOINTMENTS_LIMIT,
+} from '@vaidya/shared';
 
 import type { Database } from '../client';
 import {
@@ -7,6 +11,7 @@ import {
   appointmentRequests,
   appointmentSlots,
   callbackRequests,
+  clinics,
   clinicServices,
   doctors,
   emergencyIncidents,
@@ -133,8 +138,7 @@ export class AppointmentLifecycleRepository {
   constructor(private readonly db: Database) {}
 
   async markPastConfirmedNoShows(clinicId?: string, doctorId?: string): Promise<number> {
-    // Appointment timestamps are clinic-local wall clocks, not UTC instants.
-    // Only dates before clinic-today qualify; an elapsed slot today stays confirmed.
+    // Compare the scheduled end and the current time in the clinic's timezone.
     // One statement makes the status change, audit event and stale request closure
     // atomic. The status predicate is rechecked after concurrent row updates.
     const rows = await this.db.execute<{ updated_count: number }>(sql`
@@ -145,14 +149,14 @@ export class AppointmentLifecycleRepository {
         WHERE a.clinic_id = c.id
           AND c.deleted_at IS NULL
           AND a.status = 'confirmed'
-          AND a.appointment_start < (now() AT TIME ZONE c.timezone)::date
+          AND a.appointment_end <= (now() AT TIME ZONE c.timezone)
           AND NOT EXISTS (
             SELECT 1 FROM appointment_events AS e
             WHERE e.clinic_id = a.clinic_id AND e.appointment_request_id = a.id
               AND e.event_type = 'appointment.status_corrected'
               AND e.new_values_json->>'status' = 'confirmed'
               AND (e.new_values_json->>'appointment_start')::timestamp = a.appointment_start
-              AND (e.created_at AT TIME ZONE c.timezone)::date > a.appointment_start::date
+              AND (e.created_at AT TIME ZONE c.timezone) >= a.appointment_end
               AND NOT EXISTS (
                 SELECT 1 FROM appointment_events AS later
                 WHERE later.clinic_id = a.clinic_id AND later.appointment_request_id = a.id
@@ -455,6 +459,90 @@ export class AppointmentLifecycleRepository {
       )
       .where(and(...filters))
       .orderBy(desc(appointmentRequests.appointmentStart));
+  }
+
+  async getDashboardAppointments(input: { clinicId: string; doctorId?: string; now: Date }) {
+    const appointment = appointmentRequests;
+    const scope = and(
+      eq(appointment.clinicId, input.clinicId),
+      input.doctorId ? eq(appointment.doctorId, input.doctorId) : undefined,
+    );
+    const dashboardStatuses = [...ACTIVE_APPOINTMENT_STATUSES, 'visited'];
+    const timezone = sql`(SELECT c.timezone FROM clinics c WHERE c.id = ${input.clinicId})`;
+    const today = sql`(${input.now.toISOString()}::timestamptz AT TIME ZONE ${timezone})::date`;
+    const tomorrow = sql`(${today} + 1)`;
+    const selectIds = (filter: SQL | undefined) =>
+      this.db.select({ id: appointment.id }).from(appointment).where(and(scope, filter));
+
+    const pending = selectIds(
+      and(
+        eq(appointment.status, 'pending_confirmation'),
+        sql`${appointment.appointmentStart} >= ${today} - ${APPOINTMENT_ACTIVITY_RETENTION_DAYS}::integer`,
+        sql`${appointment.appointmentStart} < ${tomorrow}`,
+      ),
+    );
+    const next = selectIds(
+      and(
+        inArray(appointment.status, [...ACTIVE_APPOINTMENT_STATUSES]),
+        sql`${appointment.appointmentStart} >= ${today}`,
+        sql`${appointment.appointmentStart} < ${tomorrow}`,
+      ),
+    )
+      .orderBy(sql`date_trunc('minute', ${appointment.appointmentStart})`, appointment.id)
+      .limit(DASHBOARD_NEXT_APPOINTMENTS_LIMIT);
+    const bookedToday = selectIds(
+      and(
+        inArray(appointment.status, dashboardStatuses),
+        sql`${appointment.createdAt} >= (${today})::timestamp AT TIME ZONE ${timezone}`,
+        sql`${appointment.createdAt} < ${tomorrow}::timestamp AT TIME ZONE ${timezone}`,
+      ),
+    );
+    const visibleIds = this.db
+      .$with('dashboard_appointment_ids')
+      .as(pending.union(next).union(bookedToday));
+
+    const [appointments, [summary]] = await Promise.all([
+      this.db
+        .with(visibleIds)
+        .select({
+          id: appointment.id,
+          patientName: appointment.patientName,
+          patientPhone: appointment.patientPhone,
+          doctorId: appointment.doctorId,
+          doctorName: doctors.name,
+          serviceName: clinicServices.serviceName,
+          appointmentStart: appointment.appointmentStart,
+          reasonForVisit: appointment.reasonForVisit,
+          status: appointment.status,
+          createdAt: appointment.createdAt,
+        })
+        .from(visibleIds)
+        .innerJoin(appointment, eq(appointment.id, visibleIds.id))
+        .leftJoin(
+          doctors,
+          and(eq(doctors.id, appointment.doctorId), eq(doctors.clinicId, appointment.clinicId)),
+        )
+        .leftJoin(
+          clinicServices,
+          and(
+            eq(clinicServices.id, appointment.clinicServiceId),
+            eq(clinicServices.clinicId, appointment.clinicId),
+          ),
+        ),
+      this.db
+        .select({
+          clinicDate: sql<string>`(${today})::text`,
+          hasAppointments: sql<boolean>`EXISTS (${selectIds(inArray(appointment.status, dashboardStatuses))})`,
+        })
+        .from(clinics)
+        .where(eq(clinics.id, input.clinicId)),
+    ]);
+
+    return {
+      clinicDate: summary?.clinicDate ?? null,
+      hasAppointments: appointments.length > 0 || summary?.hasAppointments === true,
+      appointments,
+    };
   }
 
   async getDoctorAnalytics(clinicId: string, doctorId: string): Promise<DoctorAnalyticsResult> {

@@ -4,12 +4,15 @@ import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useState } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
+import { DateInput } from '@/components/ui/DateInput';
 import {
   APPOINTMENT_ACTIVITY_RETENTION_DAYS,
   exactTimeInputValue,
   getRequestedRescheduleSlot,
   latestAppointmentActivities,
 } from '@/lib/appointment-filters';
+import { formatCalendarDate, formatClinicDateTime } from '@/lib/clinic-time';
 import { EditablePatientName } from './EditablePatientName';
 import type { AppointmentActionRequest, AppointmentActivity } from './types';
 
@@ -145,11 +148,6 @@ export function RescheduleCancelRequests({
   );
 }
 
-function formatActivityDate(date: string) {
-  const [year, month, day] = date.split('-');
-  return year && month && day ? `${day}/${month}/${year}` : date;
-}
-
 function formatActivityTime(time: string) {
   const [hours, minutes] = time.split(':');
   const hour = Number.parseInt(hours ?? '0', 10);
@@ -164,11 +162,12 @@ function ActivityCard({
   activity: AppointmentActivity;
   onEditPatientName: (appointmentId: string, patientName: string) => Promise<void>;
 }) {
+  const clinicTimezone = useClinicTimezone();
   const previousStart = activity.previousAppointmentDate
-    ? `${formatActivityDate(activity.previousAppointmentDate)} at ${formatActivityTime(activity.previousAppointmentTime)}`
+    ? `${formatCalendarDate(activity.previousAppointmentDate)} at ${formatActivityTime(activity.previousAppointmentTime)}`
     : '';
   const currentStart = activity.appointmentDate
-    ? `${formatActivityDate(activity.appointmentDate)} at ${formatActivityTime(activity.appointmentTime)}`
+    ? `${formatCalendarDate(activity.appointmentDate)} at ${formatActivityTime(activity.appointmentTime)}`
     : '';
 
   return (
@@ -209,7 +208,7 @@ function ActivityCard({
             {activity.actionType === 'reschedule' ? 'Rescheduled' : 'Cancelled'}
           </span>
           <time dateTime={activity.occurredAt} className="text-xs text-slate-500">
-            {new Date(activity.occurredAt).toLocaleString()}
+            {formatClinicDateTime(activity.occurredAt, clinicTimezone)}
           </time>
         </div>
       </div>
@@ -324,7 +323,7 @@ export function AppointmentRequestCard({
             </dt>
             <dd className="mt-1.5 text-sm font-semibold text-slate-800">
               {request.originalDate
-                ? formatActivityDate(request.originalDate)
+                ? formatCalendarDate(request.originalDate)
                 : 'Slot details unavailable'}
             </dd>
             {request.originalDate && (
@@ -338,7 +337,7 @@ export function AppointmentRequestCard({
               Requested slot
             </dt>
             <dd className="mt-1.5 text-sm font-semibold text-slate-800">
-              {requestedDate ? formatActivityDate(requestedDate) : 'Date not specified'}
+              {requestedDate ? formatCalendarDate(requestedDate) : 'Date not specified'}
             </dd>
             <dd className="mt-0.5 text-sm text-slate-600">
               {requestedTime
@@ -401,12 +400,12 @@ export function AppointmentRequestCard({
               >
                 New date
               </label>
-              <input
+              <DateInput
                 id={`reschedule-date-${request.id}`}
-                type="date"
                 value={newDate}
-                onChange={(e) => setNewDate(e.target.value)}
-                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
+                clearOnInvalid
+                onValueChange={setNewDate}
+                className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/12"
               />
             </div>
             <div>

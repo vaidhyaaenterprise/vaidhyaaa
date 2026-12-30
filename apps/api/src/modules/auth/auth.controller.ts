@@ -1,11 +1,19 @@
-import { Body, Controller, HttpCode, Post, Inject, Req } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, Inject, Req, SetMetadata } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { AppError, REQUEST_ID_HEADER } from '@vaidya/shared';
+import {
+  AppError,
+  changeTemporaryPasswordSchema,
+  REQUEST_ID_HEADER,
+  requestDoctorPasswordResetSchema,
+  resetDoctorPasswordSchema,
+  verifyDoctorPasswordResetCodeSchema,
+} from '@vaidya/shared';
 import { REQUEST_ID_CONTEXT_KEY } from '../../common/constants';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { PASSWORD_LOGIN_LIMIT } from '../../common/guards/api-ip-rate-limit.guard';
 import { getAuthContext } from '../../common/guards/auth.guard';
 import {
   forgotPasswordSchema,
@@ -61,6 +69,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @SetMetadata(PASSWORD_LOGIN_LIMIT, true)
   async loginWithUsernamePassword(@Body() body: unknown, @Req() request?: FastifyRequest) {
     const parsed = loginWithUsernamePasswordSchema.safeParse(body);
     if (!parsed.success) {
@@ -72,6 +81,27 @@ export class AuthController {
       parsed.data.password,
       parsed.data.role,
       ...signInRequestId(request),
+    );
+  }
+
+  @Public()
+  @Post('change-temporary-password')
+  @SetMetadata(PASSWORD_LOGIN_LIMIT, true)
+  async changeTemporaryPassword(@Body() body: unknown, @Req() request: FastifyRequest) {
+    const parsed = changeTemporaryPasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Enter a new password.',
+      );
+    }
+    const { username, password, new_password } = parsed.data;
+    return this.authService.loginWithUsernamePassword(
+      username,
+      password,
+      'doctor',
+      signInRequestId(request)[0],
+      new_password,
     );
   }
 
@@ -172,6 +202,37 @@ export class AuthController {
     }
 
     return this.authService.resetPassword(parsed.data);
+  }
+
+  @Public()
+  @Post('doctor-password-reset/request')
+  async requestDoctorPasswordReset(@Body() body: unknown) {
+    const parsed = requestDoctorPasswordResetSchema.safeParse(body);
+    if (!parsed.success)
+      throw new AppError('VALIDATION_ERROR', 'Enter your doctor username or email.');
+    return this.authService.requestDoctorPasswordReset(parsed.data.username);
+  }
+
+  @Public()
+  @Post('doctor-password-reset/verify')
+  async verifyDoctorPasswordResetCode(@Body() body: unknown) {
+    const parsed = verifyDoctorPasswordResetCodeSchema.safeParse(body);
+    if (!parsed.success)
+      throw new AppError('VALIDATION_ERROR', 'Enter your 6-digit verification code.');
+    return this.authService.verifyDoctorPasswordResetCode(parsed.data);
+  }
+
+  @Public()
+  @Post('doctor-password-reset/complete')
+  async resetDoctorPassword(@Body() body: unknown) {
+    const parsed = resetDoctorPasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Enter a new password.',
+      );
+    }
+    return this.authService.resetDoctorPassword(parsed.data);
   }
 
   @Post('session/activity')

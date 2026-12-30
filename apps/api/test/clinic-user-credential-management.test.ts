@@ -1,9 +1,17 @@
+import { createHmac } from 'node:crypto';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { apiErrorBodySchema, apiSuccessBodySchema } from '@vaidya/shared';
+import type { ApiEnv } from '@vaidya/config';
+import {
+  ADAPTER_TOKENS,
+  apiErrorBodySchema,
+  apiSuccessBodySchema,
+  type MessagingProvider,
+} from '@vaidya/shared';
 
+import { API_ENV } from '../src/config/api-config.module';
 import { prepareTestDatabase } from './db-setup';
 import { createTestApp, waitForRequestWindow } from './test-app';
 import { devAuthHeaders, SEED } from './test-constants';
@@ -14,12 +22,22 @@ describe('clinic user credential management', () => {
   let clinicAdminMembershipId: string;
   let doctorMembershipId: string;
   let doctorUserId: string;
+  let firstDoctorSession: string;
+  const sendWhatsApp = vi.fn<MessagingProvider['sendWhatsApp']>().mockResolvedValue({
+    providerMessageId: 'mock-doctor-reset-message',
+  });
 
   beforeAll(async () => {
     process.env.DATABASE_URL =
       process.env.TEST_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5433/vaidya_test';
     await prepareTestDatabase();
     app = await createTestApp();
+    vi.spyOn(
+      app.get<MessagingProvider>(ADAPTER_TOKENS.MessagingProvider),
+      'sendWhatsApp',
+    ).mockImplementation(sendWhatsApp);
+    app.get<ApiEnv>(API_ENV).EVOLUTION_ENABLED = true;
+    app.get<ApiEnv>(API_ENV).WHATSAPP_DEFAULT_COUNTRY_CODE = '91';
     sql = postgres(process.env.DATABASE_URL, { max: 1 });
 
     const [adminMembership] = await sql<{ id: string }[]>`
@@ -150,6 +168,64 @@ describe('clinic user credential management', () => {
     );
   });
 
+  it('requires a doctor to replace the initial password before issuing a session', async () => {
+    const credentials = { username: 'dr.kumar.1000', password: 'initialPass12', role: 'doctor' };
+    const temporarySignIn = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/login',
+      payload: credentials,
+    });
+    expect(temporarySignIn.statusCode).toBe(403);
+    expect(apiErrorBodySchema.parse(temporarySignIn.json()).error.code).toBe(
+      'PASSWORD_CHANGE_REQUIRED',
+    );
+    const [account] = await sql`
+      SELECT last_login_at, password_change_required FROM users WHERE id = ${doctorUserId}
+    `;
+    expect(account).toMatchObject({ last_login_at: null, password_change_required: true });
+    const sessions =
+      await sql`SELECT user_id FROM auth_portal_sessions WHERE user_id = ${doctorUserId}`;
+    expect(sessions).toHaveLength(0);
+
+    const samePassword = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/change-temporary-password',
+      payload: {
+        ...credentials,
+        new_password: credentials.password,
+        confirm_password: credentials.password,
+      },
+    });
+    expect(samePassword.statusCode).toBe(400);
+
+    const newPassword = 'doctorPrivatePass12';
+    const changed = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/change-temporary-password',
+      payload: { ...credentials, new_password: newPassword, confirm_password: newPassword },
+    });
+    expect(changed.statusCode).toBe(201);
+    firstDoctorSession = (
+      apiSuccessBodySchema.parse(changed.json()).data as { access_token: string }
+    ).access_token;
+    const me = await app.inject({
+      method: 'GET',
+      url: '/v1/me',
+      headers: { authorization: `Bearer ${firstDoctorSession}` },
+    });
+    expect(me.statusCode).toBe(200);
+    expect(apiSuccessBodySchema.parse(me.json()).data).toMatchObject({
+      clinics: [{ clinic_id: SEED.CLINIC_ID, role: 'doctor' }],
+    });
+
+    const oldPassword = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/login',
+      payload: credentials,
+    });
+    expect(oldPassword.statusCode).toBe(401);
+  });
+
   it('updates only the editable prefix and password', async () => {
     const response = await app.inject({
       method: 'PATCH',
@@ -194,6 +270,90 @@ describe('clinic user credential management', () => {
       method: 'POST',
       url: '/v1/auth/login',
       payload: { username: 'KUMAR.ORTHO.1000', password: 'updatedPass12' },
+    });
+    expect(newLogin.statusCode).toBe(403);
+    expect(apiErrorBodySchema.parse(newLogin.json()).error.code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+    const previousSession = await app.inject({
+      method: 'GET',
+      url: '/v1/me',
+      headers: { authorization: `Bearer ${firstDoctorSession}` },
+    });
+    expect(previousSession.statusCode).toBe(401);
+  });
+
+  it('resets the password with a one-time WhatsApp code bound to the saved number', async () => {
+    const username = 'kumar.ortho.1000';
+    async function requestCode() {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/doctor-password-reset/request',
+        payload: { username },
+      });
+      expect(response.statusCode).toBe(201);
+      const { challenge_id } = apiSuccessBodySchema.parse(response.json()).data as {
+        challenge_id: string;
+      };
+      const sent = sendWhatsApp.mock.lastCall?.[0];
+      expect(sent?.templateKey).toBe('whatsapp.otp');
+      const otp = sent?.payload.otp as string;
+      expect(otp).toMatch(/^\d{6}$/);
+      return { challenge_id, otp };
+    }
+    const original = await requestCode();
+    expect(sendWhatsApp.mock.lastCall?.[0].recipient).toBe('919876543211');
+    const verify = (payload: typeof original) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/doctor-password-reset/verify',
+        payload,
+      });
+    expect((await verify(original)).statusCode).toBe(201);
+
+    const updatedContact = await app.inject({
+      method: 'PATCH',
+      url: `/v1/clinics/${SEED.CLINIC_ID}/users/${doctorMembershipId}`,
+      headers: devAuthHeaders({
+        userId: SEED.CLINIC_ADMIN_ID,
+        clinicId: SEED.CLINIC_ID,
+        role: 'clinic_admin',
+      }),
+      payload: { phone: '9876543212' },
+    });
+    expect(updatedContact.statusCode).toBe(200);
+
+    const newPassword = 'recoveredDoctorPass12';
+    const reset = (code: typeof original) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/doctor-password-reset/complete',
+        payload: { ...code, new_password: newPassword, confirm_password: newPassword },
+      });
+    expect((await reset(original)).statusCode).toBe(400);
+    const tooSoon = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/doctor-password-reset/request',
+      payload: { username },
+    });
+    expect(tooSoon.statusCode).toBe(429);
+
+    const requestKey = createHmac('sha256', app.get<ApiEnv>(API_ENV).JWT_SECRET)
+      .update(`doctor-password-reset-request:${username}`)
+      .digest('hex');
+    await sql`UPDATE api_request_windows SET expires_at = now() - interval '1 second' WHERE request_key = ${requestKey}`;
+    await sql`UPDATE otp_challenges SET created_at = now() - interval '61 seconds' WHERE id = ${original.challenge_id}`;
+    const current = await requestCode();
+    expect(sendWhatsApp.mock.lastCall?.[0].recipient).toBe('919876543212');
+    const wrongCode = { ...current, otp: current.otp === '000000' ? '000001' : '000000' };
+    expect((await reset(wrongCode)).statusCode).toBe(400);
+    expect((await verify(current)).statusCode).toBe(201);
+    expect((await reset(current)).statusCode).toBe(201);
+    expect((await reset(current)).statusCode).toBe(400);
+
+    const newLogin = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/login',
+      payload: { username, password: newPassword, role: 'doctor' },
     });
     expect(newLogin.statusCode).toBe(201);
   });

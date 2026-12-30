@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DashboardAppointmentRow, DashboardAppointmentsResponse } from '@vaidya/shared';
 
 import { HomePageContent } from '@/components/pages/HomePageContent';
 import {
@@ -7,8 +8,7 @@ import {
   confirmAppointment,
   createManualAppointment,
   fetchAvailableAppointmentSlots,
-  fetchAppointments,
-  type AppointmentApiRow,
+  fetchDashboardAppointments,
 } from '@/lib/api/appointments';
 import {
   completeCallbackRequest,
@@ -113,7 +113,7 @@ vi.mock('@/components/clinic/ClinicProfileProvider', () => ({
 }));
 
 vi.mock('@/lib/api/appointments', () => ({
-  fetchAppointments: vi.fn(),
+  fetchDashboardAppointments: vi.fn(),
   fetchAvailableAppointmentSlots: vi.fn(),
   confirmAppointment: vi.fn(),
   cancelAppointment: vi.fn(),
@@ -156,24 +156,29 @@ function appointmentRow(
   time: string,
   status: string,
   createdAt = `${date}T03:30:00.000Z`,
-): AppointmentApiRow {
+): DashboardAppointmentRow {
   return {
     id,
     patient_name: patientName,
     patient_phone: '+919876543210',
     doctor_id: DOCTOR_ID,
     doctor_name: 'Dr. Test',
-    clinic_service_id: SERVICE_ID,
     service_name: 'General Consultation',
     created_at: createdAt,
     appointment_start: `${date} ${time}:00`,
-    appointment_end: `${date} ${time}:00`,
     reason_for_visit: 'Checkup',
-    visit_type: 'new',
-    routing_source: 'manual_booking',
-    source: 'manual',
     status,
-    has_history: false,
+  };
+}
+
+function dashboardResponse(
+  appointments: DashboardAppointmentRow[] = [],
+  clinicDate = getClinicDate(new Date(), 'Asia/Kolkata'),
+): DashboardAppointmentsResponse {
+  return {
+    clinic_date: clinicDate,
+    has_appointments: appointments.length > 0,
+    appointments,
   };
 }
 
@@ -201,7 +206,7 @@ function clinicDateInstant(date: string, time = '09:00'): string {
   return new Date(`${date}T${time}:00+05:30`).toISOString();
 }
 
-const mockedFetchAppointments = vi.mocked(fetchAppointments);
+const mockedFetchDashboardAppointments = vi.mocked(fetchDashboardAppointments);
 const mockedFetchAvailableAppointmentSlots = vi.mocked(fetchAvailableAppointmentSlots);
 const mockedConfirmAppointment = vi.mocked(confirmAppointment);
 const mockedCancelAppointment = vi.mocked(cancelAppointment);
@@ -250,7 +255,7 @@ beforeEach(() => {
   clinicProfileContext.status = 'ready';
   clinicProfileContext.refresh.mockReset();
   clinicProfileContext.updateProfile.mockReset();
-  mockedFetchAppointments.mockReset().mockResolvedValue([]);
+  mockedFetchDashboardAppointments.mockReset().mockImplementation(async () => dashboardResponse());
   mockedFetchAvailableAppointmentSlots.mockReset().mockResolvedValue([]);
   mockedConfirmAppointment.mockReset().mockResolvedValue({ appointment: {} });
   mockedCancelAppointment.mockReset().mockResolvedValue({ appointment: {} });
@@ -382,7 +387,6 @@ describe('HomePage dashboard', () => {
         available_count: 1,
       },
     ]);
-    mockedFetchAppointments.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 
     render(<HomePageContent />);
 
@@ -392,11 +396,14 @@ describe('HomePage dashboard', () => {
     expect(mockedFetchDoctorServices).not.toHaveBeenCalled();
     const manualBookingButton = screen.getByRole('button', { name: 'Add manual booking' });
     expect(manualBookingButton).toBeEnabled();
-    fireEvent.click(manualBookingButton);
+    await act(async () => {
+      fireEvent.click(manualBookingButton);
+    });
 
     const dialog = await screen.findByRole('dialog', { name: 'New manual appointment' });
     const patientNameInput = await within(dialog).findByPlaceholderText('Enter patient name');
     expect(mockedFetchDoctors).toHaveBeenCalledTimes(1);
+    expect(mockedFetchDoctors).toHaveBeenCalledWith(CLINIC_ID, expect.any(AbortSignal), 'manual-booking');
     expect(mockedFetchServices).toHaveBeenCalledTimes(1);
     expect(mockedFetchDoctorServices).toHaveBeenCalledTimes(1);
     await waitFor(() => {
@@ -422,10 +429,8 @@ describe('HomePage dashboard', () => {
       target: { value: 'Routine checkup' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: /^Select date/ }));
-    fireEvent.click(within(dialog).getByRole('button', { name: `Select ${appointmentDate}` }));
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 0));
-    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Select 11/12/2026' }));
+    expect(within(dialog).getByRole('button', { name: '11/12/2026' })).toBeInTheDocument();
     expect(phoneInput).toHaveValue('9876543210');
 
     await waitFor(
@@ -476,7 +481,7 @@ describe('HomePage dashboard', () => {
         screen.queryByRole('dialog', { name: 'New manual appointment' }),
       ).not.toBeInTheDocument();
     });
-    expect(mockedFetchAppointments).toHaveBeenCalledTimes(2);
+    expect(mockedFetchDashboardAppointments).toHaveBeenCalledTimes(2);
 
     fireEvent.click(manualBookingButton);
     const reopenedDialog = await screen.findByRole('dialog', { name: 'New manual appointment' });
@@ -491,14 +496,16 @@ describe('HomePage dashboard', () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
     const yesterday = shiftDate(today, -1);
     const tomorrow = shiftDate(today, 1);
-    mockedFetchAppointments.mockResolvedValue([
-      appointmentRow('today-pending', 'Today Pending', today, '09:30', 'pending_confirmation'),
-      appointmentRow('today-confirmed', 'Today Confirmed', today, '10:00', 'confirmed'),
-      appointmentRow('past-pending', 'Past Pending', yesterday, '11:00', 'pending_confirmation'),
-      appointmentRow('past-confirmed', 'Past Confirmed', yesterday, '12:00', 'confirmed'),
-      appointmentRow('future-pending', 'Future Pending', tomorrow, '09:00', 'pending_confirmation'),
-      appointmentRow('today-cancelled', 'Today Cancelled', today, '08:00', 'cancelled'),
-    ]);
+    mockedFetchDashboardAppointments.mockResolvedValue(
+      dashboardResponse([
+        appointmentRow('today-pending', 'Today Pending', today, '09:30', 'pending_confirmation'),
+        appointmentRow('today-confirmed', 'Today Confirmed', today, '10:00', 'confirmed'),
+        appointmentRow('past-pending', 'Past Pending', yesterday, '11:00', 'pending_confirmation'),
+        appointmentRow('past-confirmed', 'Past Confirmed', yesterday, '12:00', 'confirmed'),
+        appointmentRow('future-pending', 'Future Pending', tomorrow, '09:00', 'pending_confirmation'),
+        appointmentRow('today-cancelled', 'Today Cancelled', today, '08:00', 'cancelled'),
+      ]),
+    );
 
     render(<HomePageContent />);
 
@@ -513,7 +520,7 @@ describe('HomePage dashboard', () => {
     expect(within(missedActions).getByText('Past Pending')).toBeInTheDocument();
     expect(within(missedActions).getByRole('list')).toBeInTheDocument();
     expect(within(missedActions).getByText('General Consultation — Checkup')).toBeInTheDocument();
-    expect(within(missedActions).getByText('No action taken')).toBeInTheDocument();
+    expect(within(missedActions).getByText('Missed confirmation')).toBeInTheDocument();
     expect(
       within(missedActions).queryByRole('button', {
         name: 'Confirm appointment for Past Pending',
@@ -543,80 +550,81 @@ describe('HomePage dashboard', () => {
     expect(topCardGrid?.children[2]).toBe(nextAppointments);
     expect(missedActions.parentElement).not.toBe(topCardGrid);
 
-    expect(mockedFetchAppointments).toHaveBeenCalledWith(
+    expect(mockedFetchDashboardAppointments).toHaveBeenCalledWith(
       CLINIC_ID,
-      ['pending_confirmation', 'confirmed', 'visited'],
       expect.any(AbortSignal),
     );
   });
 
-  it("lists only non-cancelled appointments booked on the clinic's current day in the final block", async () => {
+  it("keeps non-cancelled appointments booked today available in Today's summary", async () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
     const yesterday = shiftDate(today, -1);
     const tomorrow = shiftDate(today, 1);
-    mockedFetchAppointments.mockResolvedValue([
-      appointmentRow(
-        'booked-later',
-        'Booked Later',
-        tomorrow,
-        '10:30',
-        'confirmed',
-        `${today}T06:00:00.000Z`,
-      ),
-      appointmentRow(
-        'booked-earlier',
-        'Booked Earlier',
-        today,
-        '09:30',
-        'pending_confirmation',
-        `${today}T04:00:00.000Z`,
-      ),
-      appointmentRow(
-        'booked-visited',
-        'Booked Visited',
-        yesterday,
-        '08:30',
-        'visited',
-        `${today}T05:00:00.000Z`,
-      ),
-      appointmentRow(
-        'booked-yesterday',
-        'Booked Yesterday',
-        today,
-        '11:00',
-        'confirmed',
-        `${yesterday}T04:00:00.000Z`,
-      ),
-      appointmentRow(
-        'cancelled-today',
-        'Cancelled Today',
-        today,
-        '12:00',
-        'cancelled',
-        `${today}T07:00:00.000Z`,
-      ),
-    ]);
+    mockedFetchDashboardAppointments.mockResolvedValue(
+      dashboardResponse([
+        appointmentRow(
+          'booked-later',
+          'Booked Later',
+          tomorrow,
+          '10:30',
+          'confirmed',
+          `${today}T06:00:00.000Z`,
+        ),
+        appointmentRow(
+          'booked-earlier',
+          'Booked Earlier',
+          today,
+          '09:30',
+          'pending_confirmation',
+          `${today}T04:00:00.000Z`,
+        ),
+        appointmentRow(
+          'booked-visited',
+          'Booked Visited',
+          yesterday,
+          '08:30',
+          'visited',
+          `${today}T05:00:00.000Z`,
+        ),
+        appointmentRow(
+          'booked-yesterday',
+          'Booked Yesterday',
+          today,
+          '11:00',
+          'confirmed',
+          `${yesterday}T04:00:00.000Z`,
+        ),
+        appointmentRow(
+          'cancelled-today',
+          'Cancelled Today',
+          today,
+          '12:00',
+          'cancelled',
+          `${today}T07:00:00.000Z`,
+        ),
+      ]),
+    );
 
     render(<HomePageContent />);
 
-    const todayActions = await screen.findByRole('region', { name: "Today's action" });
-    expect(within(todayActions).getByText('Booked Later')).toBeInTheDocument();
-    expect(within(todayActions).getByText('Booked Earlier')).toBeInTheDocument();
-    expect(within(todayActions).getByText('Booked Visited')).toBeInTheDocument();
-    expect(within(todayActions).queryByText('Booked Yesterday')).not.toBeInTheDocument();
-    expect(within(todayActions).queryByText('Cancelled Today')).not.toBeInTheDocument();
-    expect(within(todayActions).getByText('Visited')).toBeInTheDocument();
-    expect(within(todayActions).getByText('Booked Later').closest('li')).toHaveTextContent(
+    const summary = await screen.findByRole('region', { name: "Today's summary" });
+    fireEvent.click(within(summary).getByText('Appointments booked today'));
+    const bookedToday = within(within(summary).getByRole('list'));
+    expect(bookedToday.getByText('Booked Later')).toBeInTheDocument();
+    expect(bookedToday.getByText('Booked Earlier')).toBeInTheDocument();
+    expect(bookedToday.getByText('Booked Visited')).toBeInTheDocument();
+    expect(bookedToday.queryByText('Booked Yesterday')).not.toBeInTheDocument();
+    expect(bookedToday.queryByText('Cancelled Today')).not.toBeInTheDocument();
+    expect(bookedToday.getByText('Visited')).toBeInTheDocument();
+    expect(bookedToday.getByText('Booked Later').closest('li')).toHaveTextContent(
       `Appointment: ${formatTestDate(tomorrow)} at 10:30 AM`,
     );
 
-    const names = within(todayActions)
-      .getAllByRole('listitem')
-      .map((item) => item.textContent);
+    const names = bookedToday.getAllByRole('listitem').map((item) => item.textContent);
     expect(names[0]).toContain('Booked Later');
     expect(names[1]).toContain('Booked Visited');
     expect(names[2]).toContain('Booked Earlier');
-    expect(todayActions.parentElement?.lastElementChild).toBe(todayActions);
+    expect(screen.queryByRole('region', { name: "Today's action" })).not.toBeInTheDocument();
   });
 
   it('does not call admin-only settings or appointment actions for a doctor session', async () => {
@@ -628,9 +636,11 @@ describe('HomePage dashboard', () => {
       active: true,
     };
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
-    mockedFetchAppointments.mockResolvedValue([
-      appointmentRow('doctor-pending', 'Doctor Pending', today, '09:30', 'pending_confirmation'),
-    ]);
+    mockedFetchDashboardAppointments.mockResolvedValue(
+      dashboardResponse([
+        appointmentRow('doctor-pending', 'Doctor Pending', today, '09:30', 'pending_confirmation'),
+      ]),
+    );
 
     render(<HomePageContent />);
 
@@ -645,19 +655,22 @@ describe('HomePage dashboard', () => {
     expect(mockedConfirmAppointment).not.toHaveBeenCalled();
     expect(mockedCancelAppointment).not.toHaveBeenCalled();
     expect(mockedFetchCallbackRequests).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: 'Callback requests' })).not.toBeInTheDocument();
   });
 
   it('does not classify appointments when the clinic timezone cannot be loaded', async () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
-    mockedFetchAppointments.mockResolvedValue([
-      appointmentRow(
-        'unclassified',
-        'Must Not Be Classified',
-        today,
-        '09:30',
-        'pending_confirmation',
-      ),
-    ]);
+    mockedFetchDashboardAppointments.mockResolvedValue(
+      dashboardResponse([
+        appointmentRow(
+          'unclassified',
+          'Must Not Be Classified',
+          today,
+          '09:30',
+          'pending_confirmation',
+        ),
+      ]),
+    );
     clinicProfileContext.profile = null;
     clinicProfileContext.status = 'error';
 
@@ -668,6 +681,41 @@ describe('HomePage dashboard', () => {
     );
     expect(screen.queryByText('Must Not Be Classified')).not.toBeInTheDocument();
     expect(mockedFetchClinicProfile).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the scoped appointments when the clinic enters a new day', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-20T18:29:30.000Z'));
+    const firstDate = '2026-12-20';
+    const nextDate = '2026-12-21';
+    const previousDay = appointmentRow(
+      'prior',
+      'Prior day patient',
+      firstDate,
+      '09:00',
+      'pending_confirmation',
+    );
+    const nextDay = appointmentRow(
+      'new',
+      'New day patient',
+      nextDate,
+      '11:00',
+      'pending_confirmation',
+    );
+    mockedFetchDashboardAppointments
+      .mockResolvedValueOnce(dashboardResponse([previousDay], firstDate))
+      .mockResolvedValueOnce(dashboardResponse([previousDay, nextDay], nextDate));
+
+    render(<HomePageContent />);
+    const needsAction = await screen.findByRole('region', { name: 'Needs your action' });
+    expect(within(needsAction).getByText('Prior day patient')).toBeInTheDocument();
+
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(within(needsAction).getByText('New day patient')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Missed actions' })).getByText('Prior day patient'),
+    ).toBeInTheDocument();
+    expect(mockedFetchDashboardAppointments).toHaveBeenCalledTimes(2);
   });
 
   it('shows a retry state when lazy manual-booking reference data fails', async () => {
@@ -693,9 +741,9 @@ describe('HomePage dashboard', () => {
   it('aborts dashboard and lazy reference requests when Home unmounts', async () => {
     let dashboardSignal: AbortSignal | undefined;
     let referenceSignal: AbortSignal | undefined;
-    mockedFetchAppointments.mockImplementation((_clinicId, _statuses, signal) => {
+    mockedFetchDashboardAppointments.mockImplementation((_clinicId, signal) => {
       dashboardSignal = signal;
-      return new Promise<AppointmentApiRow[]>((_resolve, reject) => {
+      return new Promise<DashboardAppointmentsResponse>((_resolve, reject) => {
         signal?.addEventListener('abort', () =>
           reject(new DOMException('Request aborted', 'AbortError')),
         );
@@ -707,7 +755,7 @@ describe('HomePage dashboard', () => {
     firstRender.unmount();
     expect(dashboardSignal?.aborted).toBe(true);
 
-    mockedFetchAppointments.mockResolvedValue([]);
+    mockedFetchDashboardAppointments.mockResolvedValue(dashboardResponse());
     mockedFetchDoctors.mockImplementation((_clinicId, signal) => {
       referenceSignal = signal;
       return new Promise((_resolve, reject) => {
@@ -725,11 +773,19 @@ describe('HomePage dashboard', () => {
     expect(referenceSignal?.aborted).toBe(true);
   });
 
-  it('shows today callbacks as actions and moves older pending callbacks to missed actions', async () => {
+  it('lists only today’s pending callbacks in the Callback requests box above Missed actions', async () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
     const yesterday = shiftDate(today, -1);
+    mockedFetchDashboardAppointments.mockResolvedValue(
+      dashboardResponse([
+        appointmentRow('confirmed', 'Today Appointment', today, '09:30', 'confirmed'),
+      ]),
+    );
     mockedFetchCallbackRequests.mockResolvedValue([
       callbackRow('callback-today', 'Today Caller', clinicDateInstant(today, '10:15')),
+      callbackRow('callback-completed', 'Completed Caller', clinicDateInstant(today, '09:00'), {
+        status: 'completed',
+      }),
       callbackRow('callback-missed', 'Missed Caller', clinicDateInstant(yesterday, '16:30'), {
         patient_phone: '9123456780',
         reason: 'Please call about accepted insurance providers.',
@@ -738,27 +794,34 @@ describe('HomePage dashboard', () => {
 
     render(<HomePageContent />);
 
-    const needsAction = await screen.findByRole('region', { name: 'Needs your action' });
-    expect(within(needsAction).getByText('Today Caller')).toBeInTheDocument();
-    expect(within(needsAction).getByRole('link', { name: '9876543210' })).toHaveAttribute(
+    const callbackRequests = await screen.findByRole('region', { name: 'Callback requests' });
+    const callbacks = within(callbackRequests);
+    const needsAction = screen.getByRole('region', { name: 'Needs your action' });
+    expect(within(needsAction).queryByText('Today Caller')).not.toBeInTheDocument();
+    expect(callbacks.getByText('Today Caller')).toBeInTheDocument();
+    expect(callbacks.queryByText('Today Appointment')).not.toBeInTheDocument();
+    expect(callbacks.queryByText('Missed Caller')).not.toBeInTheDocument();
+    expect(callbacks.queryByText('Completed Caller')).not.toBeInTheDocument();
+    expect(callbacks.getByRole('link', { name: '9876543210' })).toHaveAttribute(
       'href',
       'tel:9876543210',
     );
-    expect(within(needsAction).getByText('Please explain the treatment cost.')).toBeInTheDocument();
+    expect(callbacks.getByText('Please explain the treatment cost.')).toBeInTheDocument();
     expect(
-      within(needsAction).getByRole('button', {
-        name: 'Mark callback completed for Today Caller',
+      callbacks.getByRole('button', {
+        name: 'Action taken for callback from Today Caller',
       }),
-    ).toHaveTextContent('Callback completed');
+    ).toHaveTextContent('Action taken');
 
     const missedActions = screen.getByRole('region', { name: 'Missed actions' });
+    expect(callbackRequests.nextElementSibling).toBe(missedActions);
     expect(within(missedActions).getByText('Missed Caller')).toBeInTheDocument();
     expect(within(missedActions).getByText('9123456780')).toBeInTheDocument();
     expect(
       within(missedActions).getByText('Please call about accepted insurance providers.'),
     ).toBeInTheDocument();
     expect(within(missedActions).getByText('Missed callback')).toBeInTheDocument();
-    expect(within(missedActions).getByText('No action taken')).toBeInTheDocument();
+    expect(within(missedActions).queryByText('No action taken')).not.toBeInTheDocument();
     expect(within(missedActions).queryAllByRole('button')).toHaveLength(0);
     expect(mockedFetchCallbackRequests).toHaveBeenCalledWith(
       CLINIC_ID,
@@ -771,21 +834,24 @@ describe('HomePage dashboard', () => {
     expect(screen.getByText(/1 missed request is listed below\./)).toBeInTheDocument();
   });
 
-  it('completes a callback once and removes it from needs your action', async () => {
+  it('completes only the selected callback once and removes it from Callback requests', async () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
     const callback = callbackRow(
       'callback-complete',
       'Completed Today Caller',
       clinicDateInstant(today, '11:00'),
     );
-    mockedFetchCallbackRequests.mockResolvedValueOnce([callback]).mockResolvedValueOnce([]);
+    const another = callbackRow('callback-other', 'Another Caller', clinicDateInstant(today, '12:00'));
+    mockedFetchCallbackRequests
+      .mockResolvedValueOnce([callback, another])
+      .mockResolvedValueOnce([another]);
     mockedCompleteCallbackRequest.mockResolvedValue({ ...callback, status: 'completed' });
 
     render(<HomePageContent />);
 
-    const needsAction = await screen.findByRole('region', { name: 'Needs your action' });
-    const complete = within(needsAction).getByRole('button', {
-      name: 'Mark callback completed for Completed Today Caller',
+    const callbacks = within(await screen.findByRole('region', { name: 'Callback requests' }));
+    const complete = callbacks.getByRole('button', {
+      name: 'Action taken for callback from Completed Today Caller',
     });
     fireEvent.click(complete);
     fireEvent.click(complete);
@@ -795,8 +861,9 @@ describe('HomePage dashboard', () => {
     );
     expect(mockedCompleteCallbackRequest).toHaveBeenCalledTimes(1);
     await waitFor(() =>
-      expect(within(needsAction).queryByText('Completed Today Caller')).not.toBeInTheDocument(),
+      expect(callbacks.queryByText('Completed Today Caller')).not.toBeInTheDocument(),
     );
+    expect(callbacks.getByRole('button', { name: 'Action taken for callback from Another Caller' })).toBeEnabled();
     expect(mockedFetchCallbackRequests).toHaveBeenCalledTimes(2);
   });
 
@@ -812,34 +879,36 @@ describe('HomePage dashboard', () => {
     render(<HomePageContent />);
 
     const complete = await screen.findByRole('button', {
-      name: 'Mark callback completed for Retry Caller',
+      name: 'Action taken for callback from Retry Caller',
     });
     fireEvent.click(complete);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Callback could not be completed.');
     expect(screen.getByText('Retry Caller')).toBeInTheDocument();
     expect(complete).toBeEnabled();
-    expect(complete).toHaveTextContent('Callback completed');
+    expect(complete).toHaveTextContent('Action taken');
     expect(mockedFetchCallbackRequests).toHaveBeenCalledTimes(1);
   });
 
   it('shows missed requests as read-only history and excludes them from pending staff actions', async () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
-    mockedFetchAppointments.mockResolvedValue([
-      appointmentRow(
-        'missed-pending',
-        'Missed Patient',
-        shiftDate(today, -1),
-        '09:00',
-        'pending_confirmation',
-      ),
-    ]);
+    mockedFetchDashboardAppointments.mockResolvedValue(
+      dashboardResponse([
+        appointmentRow(
+          'missed-pending',
+          'Missed Patient',
+          shiftDate(today, -1),
+          '09:00',
+          'pending_confirmation',
+        ),
+      ]),
+    );
 
     render(<HomePageContent />);
 
     const missedActions = await screen.findByRole('region', { name: 'Missed actions' });
     expect(within(missedActions).getByText('Missed Patient')).toBeInTheDocument();
-    expect(within(missedActions).getByText('No action taken')).toBeInTheDocument();
+    expect(within(missedActions).getByText('Missed confirmation')).toBeInTheDocument();
     expect(within(missedActions).queryAllByRole('button')).toHaveLength(0);
 
     const pendingActionsCounter = screen.getByText('pending staff actions').parentElement;
@@ -848,7 +917,7 @@ describe('HomePage dashboard', () => {
     expect(screen.getByText(/1 missed request is listed below\./)).toBeInTheDocument();
     expect(mockedConfirmAppointment).not.toHaveBeenCalled();
     expect(mockedCancelAppointment).not.toHaveBeenCalled();
-    expect(mockedFetchAppointments).toHaveBeenCalledTimes(1);
+    expect(mockedFetchDashboardAppointments).toHaveBeenCalledTimes(1);
   });
 
   it('keeps current-day requests actionable and prevents duplicate confirmation', async () => {
@@ -860,7 +929,9 @@ describe('HomePage dashboard', () => {
       '09:00',
       'pending_confirmation',
     );
-    mockedFetchAppointments.mockResolvedValueOnce([current]).mockResolvedValueOnce([]);
+    mockedFetchDashboardAppointments
+      .mockResolvedValueOnce(dashboardResponse([current]))
+      .mockResolvedValueOnce(dashboardResponse());
 
     render(<HomePageContent />);
 
@@ -885,7 +956,7 @@ describe('HomePage dashboard', () => {
     });
     expect(mockedConfirmAppointment).toHaveBeenCalledTimes(1);
     expect(mockedCancelAppointment).not.toHaveBeenCalled();
-    expect(mockedFetchAppointments).toHaveBeenCalledTimes(2);
+    expect(mockedFetchDashboardAppointments).toHaveBeenCalledTimes(2);
   });
 
   it('ignores an older dashboard reload that finishes after a newer action reload', async () => {
@@ -894,14 +965,14 @@ describe('HomePage dashboard', () => {
       appointmentRow('today-a', 'Today Patient A', today, '09:00', 'pending_confirmation'),
       appointmentRow('today-b', 'Today Patient B', today, '10:00', 'pending_confirmation'),
     ];
-    let resolveOlderReload: (appointments: AppointmentApiRow[]) => void = () => {};
-    const olderReload = new Promise<AppointmentApiRow[]>((resolve) => {
+    let resolveOlderReload: (response: DashboardAppointmentsResponse) => void = () => {};
+    const olderReload = new Promise<DashboardAppointmentsResponse>((resolve) => {
       resolveOlderReload = resolve;
     });
-    mockedFetchAppointments
-      .mockResolvedValueOnce(rows)
+    mockedFetchDashboardAppointments
+      .mockResolvedValueOnce(dashboardResponse(rows))
       .mockReturnValueOnce(olderReload)
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce(dashboardResponse());
 
     render(<HomePageContent />);
 
@@ -911,18 +982,18 @@ describe('HomePage dashboard', () => {
         name: 'Confirm appointment for Today Patient A',
       }),
     );
-    await waitFor(() => expect(mockedFetchAppointments).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockedFetchDashboardAppointments).toHaveBeenCalledTimes(2));
 
     fireEvent.click(
       within(needsAction).getByRole('button', {
         name: 'Confirm appointment for Today Patient B',
       }),
     );
-    await waitFor(() => expect(mockedFetchAppointments).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(mockedFetchDashboardAppointments).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.queryByText('Today Patient B')).not.toBeInTheDocument());
 
     await act(async () => {
-      resolveOlderReload(rows);
+      resolveOlderReload(dashboardResponse(rows));
       await olderReload;
     });
 
@@ -933,6 +1004,23 @@ describe('HomePage dashboard', () => {
 });
 
 describe('New clinic welcome', () => {
+  it('keeps the dashboard view when a clinic has bookings outside the visible window', async () => {
+    mockedFetchDashboardAppointments.mockResolvedValue({
+      ...dashboardResponse(),
+      has_appointments: true,
+    });
+    vi.mocked(useClinicSetupStatus).mockReturnValue({
+      status: 'ready',
+      data: emptySetup,
+      error: null,
+      refresh: refreshSetup,
+    });
+
+    render(<HomePageContent />);
+    expect(await screen.findByRole('heading', { name: /^Home$/ })).toBeInTheDocument();
+    expect(await screen.findByText('No appointments for today')).toBeInTheDocument();
+  });
+
   it('guides an unconfigured clinic from the home page', async () => {
     vi.mocked(useClinicSetupStatus).mockReturnValue({
       status: 'ready',
@@ -959,9 +1047,11 @@ describe('New clinic welcome', () => {
 
   it('shows the remaining setup step with existing bookings and enables directly after setup', async () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
-    mockedFetchAppointments.mockResolvedValue([
-      appointmentRow('existing', 'Existing patient', today, '09:00', 'confirmed'),
-    ]);
+    mockedFetchDashboardAppointments.mockResolvedValue(
+      dashboardResponse([
+        appointmentRow('existing', 'Existing patient', today, '09:00', 'confirmed'),
+      ]),
+    );
     const inactiveAgent = {
       ...(await mockedFetchClinicSettings(CLINIC_ID)),
       agent_phone_number: '+918000000001',

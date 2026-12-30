@@ -2,10 +2,11 @@
 
 import { formatDoctorName } from '@/lib/doctor-name';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { RemoveIconButton } from '@/components/ui/RemoveIconButton';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
+import { DateInput } from '@/components/ui/DateInput';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { ApiRequestError } from '@/lib/api/client';
@@ -14,10 +15,14 @@ import {
   fetchDoctors,
   fetchHolidays,
   patchHoliday,
+  type DoctorApiRow,
   type HolidayApiRow,
 } from '@/lib/api/clinic-clinical';
 import { conflictsFromApiError } from '@/lib/api/conflict-helpers';
+import { formatCalendarDate } from '@/lib/clinic-time';
 import { getClinicDate } from '@/lib/home-dashboard';
+import { ClinicSetupSnapshotContext } from './ClinicSetupSnapshotContext';
+import { useClinicDoctorDetailsRefresh } from './clinicSetupEvents';
 import { isAbortError, useAbortableLoad } from './useAbortableLoad';
 import { ScheduleConflictPanel } from './ScheduleConflictPanel';
 
@@ -85,6 +90,7 @@ export function HolidaySetup() {
   const clinicId = useActiveClinicId();
   const { profile, status: profileStatus, refresh: refreshProfile } = useClinicProfile();
   const isAdmin = effectiveRole === 'admin';
+  const readSetupSnapshot = useContext(ClinicSetupSnapshotContext);
   const authenticatedDoctorId = useMemo(
     () =>
       me?.clinics.find(
@@ -145,7 +151,7 @@ export function HolidaySetup() {
     [doctors],
   );
 
-  const loadHolidays = useCallback(async () => {
+  const loadHolidays = useCallback(async (preserveDraft = false, initialDoctors?: readonly DoctorApiRow[]) => {
     const request = beginLoad();
     if (!request) {
       return;
@@ -165,7 +171,7 @@ export function HolidaySetup() {
     try {
       const [holidayRows, doctorRows] = await Promise.all([
         fetchHolidays(clinicId, request.signal),
-        fetchDoctors(clinicId, request.signal),
+        initialDoctors ?? fetchDoctors(clinicId, request.signal),
       ]);
       if (!request.isCurrent()) {
         return;
@@ -189,7 +195,17 @@ export function HolidaySetup() {
 
       setDoctors(mappedDoctors);
       setHolidays(mappedHolidays);
-      setTempHolidays(mappedHolidays);
+      if (preserveDraft) {
+        const activeDoctorIds = new Set(mappedDoctors.map((doctor) => doctor.id));
+        setTempHolidays((current) =>
+          current.map((holiday) => ({
+            ...holiday,
+            doctorIds: holiday.doctorIds.filter((doctorId) => activeDoctorIds.has(doctorId)),
+          })),
+        );
+      } else {
+        setTempHolidays(mappedHolidays);
+      }
     } catch (err) {
       if (!request.isCurrent() || isAbortError(err)) {
         return;
@@ -208,9 +224,11 @@ export function HolidaySetup() {
     setConflicts([]);
     setError(null);
     setSaving(false);
-    void loadHolidays();
+    void loadHolidays(false, readSetupSnapshot()?.doctors);
     return cancelLoad;
-  }, [cancelLoad, loadHolidays]);
+  }, [cancelLoad, loadHolidays, readSetupSnapshot]);
+
+  useClinicDoctorDetailsRefresh(isAdmin ? clinicId : null, loadHolidays, saving);
 
   const handleEdit = () => {
     setNotice(null);
@@ -406,9 +424,11 @@ export function HolidaySetup() {
       return 'Whole clinic';
     }
     const names = normalizeDoctorIds(holiday.doctorIds)
-      .map((doctorId) => formatDoctorName(doctorNameById.get(doctorId), 'Unknown doctor'))
+      .map((doctorId) => doctorNameById.get(doctorId))
+      .filter((name): name is string => name !== undefined)
+      .map((name) => formatDoctorName(name))
       .join(', ');
-    return names ? `Doctors: ${names}` : 'Doctors: none selected';
+    return names ? `Doctors: ${names}` : 'No active doctors assigned';
   };
 
   if (!isAdmin && !authenticatedDoctorId) {
@@ -492,12 +512,7 @@ export function HolidaySetup() {
           {managedHolidays.map((holiday) => (
             <div key={holiday.id} className="text-sm text-slate-700">
               <p className="font-semibold">
-                {new Date(holiday.date).toLocaleDateString('en-IN', {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                  timeZone: 'UTC',
-                })}{' '}
+                {formatCalendarDate(holiday.date)}{' '}
                 · {holiday.reason || 'Holiday'}
               </p>
               <p className="text-xs text-slate-500">
@@ -523,12 +538,7 @@ export function HolidaySetup() {
               >
                 <div className="min-w-0 flex-1">
                   <p className="break-words font-bold text-slate-900">
-                    {new Date(holiday.date).toLocaleDateString('en-IN', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                      timeZone: 'UTC',
-                    })}
+                    {formatCalendarDate(holiday.date)}
                   </p>
                   <p className="break-words text-sm text-slate-500">
                     {holiday.reason || 'No reason set'}
@@ -565,12 +575,12 @@ export function HolidaySetup() {
             {tempHolidays.map((holiday) => (
               <div key={holiday.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <div className="mb-3 grid min-w-0 gap-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-end">
-                  <input
-                    type="date"
+                  <DateInput
                     value={holiday.date}
-                    onChange={(event) => updateHoliday(holiday.id, { date: event.target.value })}
+                    clearOnInvalid
+                    onValueChange={(date) => updateHoliday(holiday.id, { date })}
                     aria-label="Holiday date"
-                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
+                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/12"
                   />
                   <input
                     type="text"
@@ -582,7 +592,7 @@ export function HolidaySetup() {
                   />
                   <RemoveIconButton
                     onClick={() => removeHoliday(holiday.id)}
-                    label={`Remove holiday ${holiday.reason || holiday.date}`}
+                    label={`Remove holiday ${holiday.reason || formatCalendarDate(holiday.date)}`}
                   />
                 </div>
 

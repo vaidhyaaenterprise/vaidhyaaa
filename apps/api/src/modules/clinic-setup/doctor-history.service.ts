@@ -18,6 +18,7 @@ type HistoryTimelineItem = {
   kind: 'visit' | 'appointment';
   id: string;
   at: string;
+  at_local: string;
   doctor_id: string;
   doctor_name: string;
   clinic_service_id: string;
@@ -148,18 +149,32 @@ export class DoctorHistoryService {
       ),
     ]);
 
-    const visitsByPatient = new Map<string, HistoryTimelineItem[]>();
+    const historyByPatient = new Map(
+      patientIds.map((id) => [id, new Map<string, HistoryTimelineItem>()]),
+    );
     const appointmentById = new Map(appointments.map((row) => [row.id, row]));
+    const now = Date.now();
+
+    // Visits are ordered newest first. Keep the recorded encounter for a linked
+    // booking and use its appointment status so intentional corrections still show.
     for (const visit of visits) {
+      const history = historyByPatient.get(visit.patientId);
+      const key = visit.appointmentRequestId
+        ? `appointment:${visit.appointmentRequestId}`
+        : `visit:${visit.id}`;
+      if (!history || history.has(key)) continue;
+
       const linkedStatus =
         visit.appointmentStatus ??
         (visit.appointmentRequestId
           ? appointmentById.get(visit.appointmentRequestId)?.status
           : undefined);
-      const row: HistoryTimelineItem = {
+      const status = linkedStatus === 'pending_confirmation' ? 'visited' : linkedStatus;
+      history.set(key, {
         kind: 'visit',
         id: visit.id,
         at: visit.visitedAt.toISOString(),
+        at_local: visit.visitedAtLocal.replace(' ', 'T'),
         doctor_id: visit.doctorId,
         doctor_name: visit.doctorName,
         clinic_service_id: visit.clinicServiceId,
@@ -169,43 +184,40 @@ export class DoctorHistoryService {
         ...(visit.diagnosis ? { diagnosis: visit.diagnosis } : {}),
         ...(visit.advice ? { advice: visit.advice } : {}),
         appointment_request_id: visit.appointmentRequestId,
-        ...(linkedStatus ? { status: linkedStatus } : {}),
-      };
-
-      const list = visitsByPatient.get(visit.patientId) ?? [];
-      list.push(row);
-      visitsByPatient.set(visit.patientId, list);
+        ...(status ? { status } : {}),
+      });
     }
 
-    const appointmentsByPatient = new Map<string, HistoryTimelineItem[]>();
     for (const appointment of appointments) {
-      if (!appointment.patientId) {
-        continue;
-      }
+      if (!appointment.patientId) continue;
+      const history = historyByPatient.get(appointment.patientId);
+      const key = `appointment:${appointment.id}`;
+      if (!history || history.has(key)) continue;
 
-      const row: HistoryTimelineItem = {
+      const status =
+        appointment.status === 'pending_confirmation' &&
+        appointment.appointmentStartInstant.getTime() <= now
+          ? 'not_confirmed'
+          : appointment.status;
+      history.set(key, {
         kind: 'appointment',
         id: appointment.id,
-        at: new Date(appointment.appointmentStart).toISOString(),
+        at: appointment.appointmentStartInstant.toISOString(),
+        at_local: appointment.appointmentStart.replace(' ', 'T'),
         doctor_id: appointment.doctorId,
         doctor_name: appointment.doctorName,
         clinic_service_id: appointment.clinicServiceId,
         clinic_service_name: appointment.clinicServiceName,
         reason_for_visit: appointment.reasonForVisit,
-        status: appointment.status,
-      };
-
-      const list = appointmentsByPatient.get(appointment.patientId) ?? [];
-      list.push(row);
-      appointmentsByPatient.set(appointment.patientId, list);
+        status,
+      });
     }
 
     return {
       patients: patients.map((patient) => {
-        const timeline = [
-          ...(visitsByPatient.get(patient.id) ?? []),
-          ...(appointmentsByPatient.get(patient.id) ?? []),
-        ].sort((a, b) => b.at.localeCompare(a.at));
+        const timeline = [...(historyByPatient.get(patient.id)?.values() ?? [])].sort((a, b) =>
+          b.at.localeCompare(a.at),
+        );
 
         return {
           id: patient.id,

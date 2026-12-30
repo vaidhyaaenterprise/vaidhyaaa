@@ -32,6 +32,7 @@ export const users = pgTable('users', {
   username: text('username'),
   passwordHash: text('password_hash'),
   passwordSalt: text('password_salt'),
+  passwordChangeRequired: boolean('password_change_required').notNull().default(false),
   sessionVersion: integer('session_version').notNull().default(0),
   platformRole: text('platform_role'),
   active: boolean('active').notNull().default(true),

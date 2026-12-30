@@ -16,21 +16,31 @@ const DEFINITE_WHATSAPP_REJECTIONS = new Set([
   'authentication_failed',
   'instance_unavailable',
   'request_rejected',
+  'recipient_invalid',
 ]);
+
+function whatsappDeliveryReason(error: unknown): string | undefined {
+  if (!(error instanceof AppError) || error.code !== 'PROVIDER_FAILURE') return;
+  const details = error.details;
+  if (
+    details?.channel === 'whatsapp' &&
+    details.provider === 'evolution' &&
+    typeof details.reason === 'string'
+  )
+    return details.reason;
+}
+
+export function isWhatsAppRecipientRejected(error: unknown): boolean {
+  return whatsappDeliveryReason(error) === 'recipient_invalid';
+}
 
 /** Throttling and uncertain transport outcomes retain their active code and cooldown. */
 export function isDefiniteOtpDeliveryFailure(error: unknown): boolean {
   if (!(error instanceof AppError) || error.code !== 'PROVIDER_FAILURE') return false;
   const email = getSafeEmailProviderError(error.details);
   if (email) return DEFINITE_EMAIL_REJECTIONS.has(email.details.reason);
-  const details = error.details;
-  return (
-    !!details &&
-    details.channel === 'whatsapp' &&
-    details.provider === 'evolution' &&
-    typeof details.reason === 'string' &&
-    DEFINITE_WHATSAPP_REJECTIONS.has(details.reason)
-  );
+  const reason = whatsappDeliveryReason(error);
+  return reason !== undefined && DEFINITE_WHATSAPP_REJECTIONS.has(reason);
 }
 
 export async function sendWhatsAppOtp(

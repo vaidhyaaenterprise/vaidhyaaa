@@ -522,7 +522,7 @@ describe('database-backed doctor dashboard', () => {
         '2026-11-17',
       ),
     );
-    expect(screen.getByLabelText(/Appointment date/i)).toHaveValue('2026-11-17');
+    expect(screen.getByLabelText(/Appointment date/i)).toHaveValue('17/11/2026');
     expect(await screen.findByText(/0?3:00 PM – 0?5:30 PM/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: "Today's Queue" })).toBeInTheDocument();
     await act(async () => {

@@ -3,22 +3,18 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { DoctorAnalyticsPoint, DoctorAnalyticsTrendGroups } from '@/lib/api/doctor-analytics';
+import { formatCalendarDate } from '@/lib/clinic-time';
 
 type GroupBy = keyof DoctorAnalyticsTrendGroups;
-const FULL_DATE = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
 const LABEL_GAP = 12;
-const LABEL_WIDTH = { daily: 48, weekly: 76, monthly: 68 } satisfies Record<GroupBy, number>;
 
-export function formatTrendPeriod(point: DoctorAnalyticsPoint, groupBy: GroupBy) {
-  if (groupBy === 'monthly') return point.label;
-  const date = new Date(`${point.period_start}T00:00:00Z`);
-  if (Number.isNaN(+date)) return point.label;
-  const label = FULL_DATE.format(date);
+export function formatTrendPeriod(
+  point: Pick<DoctorAnalyticsPoint, 'period_start' | 'label'>,
+  groupBy: GroupBy,
+) {
+  const label = formatCalendarDate(point.period_start);
+  if (label === point.period_start) return point.label;
+  if (groupBy === 'monthly') return label.slice(3);
   return groupBy === 'weekly' ? `Week of ${label}` : label;
 }
 
@@ -80,9 +76,7 @@ export function TrendDateAxis({
     return () => observer.disconnect();
   }, []);
 
-  const crossesYears = data[0]?.period_start.slice(0, 4) !== data.at(-1)?.period_start.slice(0, 4);
-  const showYear = crossesYears && groupBy !== 'monthly';
-  const labelWidth = Math.min(width, showYear ? 84 : LABEL_WIDTH[groupBy]);
+  const labelWidth = Math.min(width, groupBy === 'monthly' ? 60 : 76);
   const ticks = selectTicks(data.length, width, labelWidth, groupBy === 'monthly' ? 12 : 11);
 
   return (
@@ -93,9 +87,7 @@ export function TrendDateAxis({
         const center = (position / 100) * width;
         const half = labelWidth / 2;
         const align = center < half ? 'left' : center > width - half ? 'right' : 'center';
-        const label = showYear
-          ? formatTrendPeriod(point, 'daily')
-          : point.label.replace(/^0(?=\d)/, '');
+        const label = formatTrendPeriod(point, groupBy === 'monthly' ? 'monthly' : 'daily');
 
         return (
           <span key={point.period_start}>

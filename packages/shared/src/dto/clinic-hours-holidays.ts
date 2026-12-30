@@ -7,6 +7,7 @@ import {
   timeSchema,
   uuidSchema,
 } from './common';
+import { validateWorkingHours, workingHoursInputSchema } from './working-hours';
 
 export const clinicHoursWindowSchema = z.object({
   id: uuidSchema,
@@ -19,16 +20,15 @@ export const clinicHoursWindowSchema = z.object({
 
 export const clinicHoursResponseSchema = clinicHoursWindowSchema.merge(auditTimestampsSchema);
 
-export const replaceClinicHoursSchema = z.object({
-  windows: z.array(
-    z.object({
-      day_of_week: dayOfWeekSchema,
-      start_time: timeSchema,
-      end_time: timeSchema,
-      active: z.boolean().default(true),
+export const replaceClinicHoursSchema = z
+  .object({ windows: z.array(workingHoursInputSchema) })
+  .superRefine(({ windows }, context) =>
+    validateWorkingHours(windows, context, {
+      overlapMessage:
+        'Clinic hours on the same day must not overlap. Adjust or remove the overlapping time.',
+      allowEndOfDay: true,
     }),
-  ),
-});
+  );
 
 export const addClinicHoursWindowSchema = z.object({
   day_of_week: dayOfWeekSchema,

@@ -5,6 +5,7 @@ import type { AgentNumberStatus, ClinicProfilePatchInput, ClinicProfileResponse 
 export type ClinicSettingsResponse = Partial<AgentNumberStatus> & {
   clinic_id: string;
   agent_enabled: boolean;
+  agent_limit_reached?: boolean;
   booking_rules_confirmed?: boolean;
   answering_mode: string;
   fallback_phone: string | null;
@@ -22,7 +23,7 @@ export type ClinicSettingsResponse = Partial<AgentNumberStatus> & {
 type SettingsListener = (clinicId: string, settings: ClinicSettingsResponse) => void;
 const settingsListeners = new Set<SettingsListener>();
 
-/** Share acknowledged changes between controls in this tab without caching auth data. */
+/** Share confirmed settings between controls in this tab without caching auth data. */
 export function subscribeClinicSettings(listener: SettingsListener): () => void {
   settingsListeners.add(listener);
   return () => {
@@ -36,6 +37,13 @@ export async function fetchClinicSettings(clinicId: string, signal?: AbortSignal
     signal,
   );
   return data.settings;
+}
+
+export async function refreshClinicSettings(clinicId: string, signal: AbortSignal) {
+  const settings = await fetchClinicSettings(clinicId, signal);
+  if (!signal.aborted) {
+    for (const listener of settingsListeners) listener(clinicId, settings);
+  }
 }
 
 export type ClinicProfile = ClinicProfileResponse;

@@ -1,6 +1,7 @@
 'use client';
 
 import { APPOINTMENT_ACTIVITY_RETENTION_DAYS } from '@/lib/appointment-filters';
+import { formatCalendarDate } from '@/lib/clinic-time';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -25,11 +26,6 @@ function formatTime(time: string) {
   const hour = Number.parseInt(hours ?? '0', 10);
   const suffix = hour >= 12 ? 'PM' : 'AM';
   return `${hour % 12 || 12}:${minutes ?? '00'} ${suffix}`;
-}
-
-function formatDate(date: string) {
-  const [year, month, day] = date.split('-');
-  return year && month && day ? `${day}/${month}/${year}` : date;
 }
 
 export function MissedAppointments({
@@ -60,14 +56,14 @@ export function MissedAppointments({
       <p className="mb-4 text-sm text-slate-500">
         {isNoShow
           ? dateLabel
-            ? `Confirmed appointments for ${dateLabel} that were not marked visited by the end of that day.`
+            ? `Confirmed appointments for ${dateLabel} without a visit recorded by their scheduled end time.`
             : `No-shows stay in this list for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the appointment date.`
           : visibleReschedules
             ? dateLabel
               ? `Unconfirmed appointments and missed reschedules for ${dateLabel}.`
               : `Missed actions stay here for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the appointment date, or after the requested date for reschedules.`
             : dateLabel
-              ? `Appointments for ${dateLabel} where no clinic-admin action was taken.`
+              ? `Unconfirmed appointments for ${dateLabel}.`
               : `Unconfirmed appointments stay here for ${APPOINTMENT_ACTIVITY_RETENTION_DAYS} days after the appointment date.`}
       </p>
 
@@ -115,7 +111,7 @@ export function MissedAppointments({
                 <p className="mt-0.5 text-xs text-slate-600">
                   {formatDoctorName(appointment.doctorName)} ·{' '}
                   {formatTime(appointment.appointmentTime)} ·{' '}
-                  {formatDate(appointment.appointmentDate)}
+                  {formatCalendarDate(appointment.appointmentDate)}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {appointment.serviceName}
@@ -124,11 +120,11 @@ export function MissedAppointments({
               </div>
               <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-end">
                 <span className="rounded-full border-2 border-rose-300 bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-700">
-                  {isNoShow ? 'No show' : 'Missed'}
+                  {isNoShow ? 'No show' : 'Missed confirmation'}
                 </span>
-                <span className="text-xs font-semibold text-slate-500">
-                  {isNoShow ? 'Not marked visited' : 'No action taken'}
-                </span>
+                {isNoShow && (
+                  <span className="text-xs font-semibold text-slate-500">Not marked visited</span>
+                )}
               </div>
             </li>
           ))}

@@ -1,5 +1,7 @@
 'use client';
 
+import { useClinicTimezone } from '@/components/clinic/ClinicProfileProvider';
+import { formatClinicDate } from '@/lib/clinic-time';
 import type { SubscriptionPlan, SubscriptionStatus } from './types';
 
 interface SubscriptionDisplayProps {
@@ -13,6 +15,7 @@ const STATUS_CONFIG: Record<SubscriptionStatus, { label: string; classes: string
   expired: { label: 'Expired', classes: 'bg-red-50 text-red-700 border-red-300' },
   past_due: { label: 'Past Due', classes: 'bg-amber-50 text-amber-700 border-amber-300' },
   canceled: { label: 'Canceled', classes: 'bg-red-50 text-red-700 border-red-300' },
+  cancelled: { label: 'Cancelled', classes: 'bg-red-50 text-red-700 border-red-300' },
 };
 
 function UsageBar({ used, included }: { used: number; included: number }) {
@@ -41,6 +44,7 @@ function UsageBar({ used, included }: { used: number; included: number }) {
 }
 
 export function SubscriptionDisplay({ subscription }: SubscriptionDisplayProps) {
+  const clinicTimezone = useClinicTimezone();
   const statusCfg = STATUS_CONFIG[subscription.status] ?? STATUS_CONFIG.active;
 
   return (
@@ -97,7 +101,7 @@ export function SubscriptionDisplay({ subscription }: SubscriptionDisplayProps) 
             <div className="flex items-center justify-between rounded-lg border border-slate-100 px-3.5 py-2.5">
               <span className="text-sm font-semibold text-slate-600">Trial ends</span>
               <span className="text-sm font-bold text-slate-900">
-                {new Date(subscription.trialEnd).toLocaleDateString()}
+                {formatClinicDate(subscription.trialEnd, clinicTimezone)}
               </span>
             </div>
           )}

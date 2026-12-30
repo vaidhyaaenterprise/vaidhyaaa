@@ -52,6 +52,7 @@ import { ClinicAgentNumberService } from './clinic-agent-number.service';
     ClinicAdminGuard,
   ],
   exports: [
+    ClinicAgentDeploymentService,
     ClinicAgentNumberService,
     ClinicSettingsService,
     ClinicUsersService,

@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-4000-8000-000000000301';
@@ -22,19 +23,7 @@ async function mockDoctorHistoryApi(page: Page) {
   });
   const statusWrites: Array<{ path: string; body: Record<string, unknown> }> = [];
 
-  await page.addInitScript(
-    ({ clinicId, doctorId, userId }) => {
-      window.localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'doctor-history-test-token',
-          profile: { userId, clinicId, doctorId, role: 'doctor' },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, doctorId: DOCTOR_ID, userId: DOCTOR_USER_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const request = route.request();
@@ -44,6 +33,7 @@ async function mockDoctorHistoryApi(page: Page) {
 
     if (apiPath === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: DOCTOR_USER_ID,
           name: 'Dr. History Test',

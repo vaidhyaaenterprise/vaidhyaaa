@@ -12,6 +12,7 @@ const validVercelEnv = parseApiEnv({
     'postgresql://postgres.project-ref:password@aws-0-us-east-2.pooler.supabase.com:6543/postgres?sslmode=require',
   JWT_SECRET: 'valid-random-test-secret-with-more-than-32-characters',
   INTEGRATION_API_TOKEN: 'integration-test-token-with-at-least-32-characters',
+  PORTAL_LOGIN_PROXY_SECRET: 'preview-login-proxy-test-secret-with-at-least-32-characters',
 });
 
 describe('assertVercelDeploymentEnv', () => {
@@ -23,6 +24,12 @@ describe('assertVercelDeploymentEnv', () => {
 
   it('accepts a production-safe Vercel environment', () => {
     expect(() => assertVercelDeploymentEnv(validVercelEnv)).not.toThrow();
+  });
+
+  it('requires the server-only proxy secret for hosted sign-in', () => {
+    expect(() =>
+      assertVercelDeploymentEnv({ ...validVercelEnv, PORTAL_LOGIN_PROXY_SECRET: undefined }),
+    ).toThrow('PORTAL_LOGIN_PROXY_SECRET is required');
   });
 
   it('rejects the Supabase session pooler', () => {

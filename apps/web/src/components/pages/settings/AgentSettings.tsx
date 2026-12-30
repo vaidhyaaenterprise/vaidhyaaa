@@ -20,6 +20,11 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
   const { effectiveRole } = useAuth();
   const isAdmin = effectiveRole === 'admin';
   const bookingRulesRequired = !settings.bookingRulesConfirmed && !settings.agentEnabled;
+  const agentStatus = settings.agentLimitReached
+    ? 'Daily limit reached'
+    : settings.agentEnabled
+      ? 'Active'
+      : 'Inactive';
 
   const [isEditing, setIsEditing] = useState(false);
   const [tempSettings, setTempSettings] = useState<AgentSettings>(settings);
@@ -92,7 +97,7 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
             <span
               className={`text-sm font-bold ${settings.agentEnabled ? 'text-green-700' : 'text-slate-500'}`}
             >
-              {settings.agentEnabled ? 'Active' : 'Inactive'}
+              {agentStatus}
             </span>
           </div>
           <div className="flex justify-between rounded-lg bg-slate-50 p-3">
@@ -169,7 +174,15 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
         </div>
       ) : null}
 
-      {bookingRulesRequired && (
+      {settings.agentLimitReached && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm">
+          <p>Daily call limit reached. Get back to answering patient calls.</p>
+          <Link href="/pricing" className="font-bold text-brand-700 underline">
+            Upgrade plan
+          </Link>
+        </div>
+      )}
+      {bookingRulesRequired && !settings.agentLimitReached && (
         <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           <p>Review and save your booking rules before enabling the voice agent.</p>
           <Link href="/clinic-setup?section=booking" className="mt-1 inline-block font-bold underline">
@@ -185,7 +198,7 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
             <span
               className={`text-sm font-bold ${settings.agentEnabled ? 'text-green-700' : 'text-slate-500'}`}
             >
-              {settings.agentEnabled ? 'Active' : 'Inactive'}
+              {agentStatus}
             </span>
           </div>
           <div className="flex justify-between rounded-lg bg-slate-50 p-3">
@@ -210,11 +223,11 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
               <label className="flex cursor-pointer items-center gap-3">
                 <input
                   type="checkbox"
-                  checked={tempSettings.agentEnabled}
+                  checked={!settings.agentLimitReached && tempSettings.agentEnabled}
                   onChange={(e) =>
                     setTempSettings({ ...tempSettings, agentEnabled: e.target.checked })
                   }
-                  disabled={saving || bookingRulesRequired}
+                  disabled={saving || bookingRulesRequired || settings.agentLimitReached}
                   className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                 />
                 <div>

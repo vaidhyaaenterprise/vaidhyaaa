@@ -21,6 +21,7 @@ export type DoctorActivityPage = {
   timezone: string;
   earliestDate: string;
   todayDate: string;
+  visibleDays?: number;
 };
 
 export function fetchDoctorActivity(

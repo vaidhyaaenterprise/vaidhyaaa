@@ -24,6 +24,7 @@ function agentSnapshot(clinicId: string, settings: ClinicSettingsResponse) {
   return {
     clinicId,
     enabled: settings.agent_enabled,
+    limitReached: settings.agent_limit_reached,
     numberRequired:
       settings.agent_number_required ?? (!settings.agent_phone_number && !settings.agent_enabled),
     numberRequested: Boolean(settings.agent_number_requested_at),
@@ -33,9 +34,11 @@ function agentSnapshot(clinicId: string, settings: ClinicSettingsResponse) {
 export function AgentToggle({
   setupStatus,
   onRetrySetup,
+  agentLimitReached,
 }: {
   setupStatus: SetupStatus;
   onRetrySetup?: () => void;
+  agentLimitReached?: boolean | undefined;
 }) {
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
@@ -45,10 +48,12 @@ export function AgentToggle({
   const [pendingAction, setPendingAction] = useState<AgentAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
+  const actionButtonRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
   const scopeRef = useRef({ clinicId, isAdmin });
   const pendingMutationRef = useRef<symbol | null>(null);
   const setupMessageId = useId();
+  const errorMessageId = useId();
   scopeRef.current = { clinicId, isAdmin };
 
   useEffect(() => {
@@ -106,10 +111,14 @@ export function AgentToggle({
   }, [clinicId, isAdmin, readAttempt]);
 
   const saved = snapshot?.clinicId === clinicId ? snapshot : null;
-  const enabled = saved?.enabled ?? false;
-  const canRequestNumber = saved?.numberRequired && !saved.numberRequested && !enabled;
-  const waitingForNumber = Boolean(saved?.numberRequired && saved.numberRequested && !enabled);
-  const needsActivation = Boolean(saved && !enabled && !saved.numberRequired);
+  const limitReached = agentLimitReached ?? saved?.limitReached ?? false;
+  const enabled = !limitReached && (saved?.enabled ?? false);
+  const canRequestNumber =
+    !limitReached && saved?.numberRequired && !saved.numberRequested && !enabled;
+  const waitingForNumber = Boolean(
+    !limitReached && saved?.numberRequired && saved.numberRequested && !enabled,
+  );
+  const needsActivation = Boolean(!limitReached && saved && !enabled && !saved.numberRequired);
   const canEnable = needsActivation && setupStatus === 'complete';
   const saving = pendingAction !== null;
 
@@ -180,22 +189,25 @@ export function AgentToggle({
 
   const status = !clinicId
     ? 'Select a clinic'
-    : pendingAction === 'enable'
-      ? 'Enabling…'
-      : pendingAction === 'pause'
-        ? 'Pausing…'
-        : loading
-          ? 'Loading…'
-          : !saved
-            ? 'Unavailable'
-            : enabled
-              ? 'Active'
-              : saved.numberRequired
-                ? saved.numberRequested
-                  ? 'Number requested'
-                  : 'Agent number needed'
-                : 'Inactive';
+    : limitReached
+      ? 'Daily limit reached'
+      : pendingAction === 'enable'
+        ? 'Enabling…'
+        : pendingAction === 'pause'
+          ? 'Pausing…'
+          : loading
+            ? 'Loading…'
+            : !saved
+              ? 'Unavailable'
+              : enabled
+                ? 'Active'
+                : saved.numberRequired
+                  ? saved.numberRequested
+                    ? 'Number requested'
+                    : 'Agent number needed'
+                  : 'Inactive';
   const showSetupMessage = needsActivation && !loading && !saving && setupStatus !== 'complete';
+  const canRetryStatus = Boolean(clinicId && !loading && !saved);
 
   return (
     <div className="flex flex-col items-start gap-2">
@@ -218,7 +230,9 @@ export function AgentToggle({
         </div>
         {canRequestNumber || pendingAction === 'request-number' ? (
           <button
+            ref={actionButtonRef}
             type="button"
+            aria-describedby={error ? errorMessageId : undefined}
             disabled={saving}
             onClick={() => void handleAction('request-number')}
             className={actionClassName}
@@ -231,17 +245,28 @@ export function AgentToggle({
           </Link>
         ) : (
           <button
+            ref={actionButtonRef}
             type="button"
             role="switch"
             aria-label="AI Voice Agent"
             aria-checked={enabled}
-            aria-describedby={showSetupMessage ? setupMessageId : undefined}
-            disabled={!clinicId || !saved || loading || saving || (!enabled && !canEnable)}
+            aria-describedby={
+              error ? errorMessageId : showSetupMessage ? setupMessageId : undefined
+            }
+            disabled={
+              limitReached || !clinicId || !saved || loading || saving || (!enabled && !canEnable)
+            }
             onClick={() => void handleAction(enabled ? 'pause' : 'enable')}
             className={`relative h-[26px] w-[46px] rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
               enabled ? 'bg-brand-700' : 'bg-slate-400'
             }`}
-            title={enabled ? 'Pause AI voice agent' : 'Enable AI voice agent'}
+            title={
+              limitReached
+                ? 'Upgrade your plan to enable the AI Voice Agent'
+                : enabled
+                  ? 'Pause AI voice agent'
+                  : 'Enable AI voice agent'
+            }
           >
             <span
               className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow-sm ${
@@ -273,19 +298,43 @@ export function AgentToggle({
           )}
         </p>
       )}
-      {error && (
-        <p role="alert" className="max-w-md text-xs font-semibold text-red-600">
-          {error}
-        </p>
-      )}
-      {clinicId && !loading && !saved && (
-        <button
-          type="button"
-          onClick={() => setReadAttempt((attempt) => attempt + 1)}
-          className="text-xs font-bold text-brand-700 underline hover:text-brand-800"
-        >
-          Retry voice agent status
-        </button>
+      {/* The Home action row anchors feedback below both controls when they wrap. */}
+      {(error || canRetryStatus) && (
+        <div className="absolute inset-x-0 top-full z-10 mt-2 max-w-md rounded-xl border border-red-200 bg-white px-3 py-2.5 text-xs shadow-card">
+          <div className="flex items-start gap-3">
+            {error && (
+              <p
+                id={errorMessageId}
+                role="alert"
+                className="min-w-0 flex-1 break-words font-semibold text-red-700"
+              >
+                {error}
+              </p>
+            )}
+            {!canRetryStatus && (
+              <button
+                type="button"
+                aria-label="Dismiss voice agent error"
+                onClick={() => {
+                  setError(null);
+                  actionButtonRef.current?.focus();
+                }}
+                className="font-bold text-slate-600 hover:text-slate-900 hover:underline"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+          {canRetryStatus && (
+            <button
+              type="button"
+              onClick={() => setReadAttempt((attempt) => attempt + 1)}
+              className="mt-2 font-bold text-brand-700 underline hover:text-brand-800"
+            >
+              Retry voice agent status
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

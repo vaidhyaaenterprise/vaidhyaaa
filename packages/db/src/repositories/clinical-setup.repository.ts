@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 
 import type { Database } from '../client';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../schema';
 import { calls } from '../schema/tables/appointments';
 import { callbackRequests } from '../schema/tables/extended';
+import { ACTIVE_APPOINTMENT_STATUSES } from '../services/slot-capacity';
 
 export class ClinicalSetupRepository {
   constructor(private readonly db: Database) {}
@@ -140,8 +141,10 @@ export class ClinicalSetupRepository {
         diagnosis: patientVisits.diagnosis,
         advice: patientVisits.advice,
         visitedAt: patientVisits.visitedAt,
+        visitedAtLocal: sql<string>`(${patientVisits.visitedAt} AT TIME ZONE ${clinics.timezone})`,
       })
       .from(patientVisits)
+      .innerJoin(clinics, eq(clinics.id, patientVisits.clinicId))
       .leftJoin(
         appointmentRequests,
         and(
@@ -167,7 +170,7 @@ export class ClinicalSetupRepository {
           doctorId ? eq(patientVisits.doctorId, doctorId) : undefined,
         ),
       )
-      .orderBy(desc(patientVisits.visitedAt));
+      .orderBy(desc(patientVisits.visitedAt), desc(patientVisits.createdAt), desc(patientVisits.id));
   }
 
   listAppointmentsForPatientHistory(clinicId: string, patientIds: string[], doctorId?: string) {
@@ -184,11 +187,16 @@ export class ClinicalSetupRepository {
         clinicServiceId: appointmentRequests.clinicServiceId,
         clinicServiceName: clinicServices.serviceName,
         appointmentStart: appointmentRequests.appointmentStart,
+        appointmentStartInstant:
+          sql`(${appointmentRequests.appointmentStart} AT TIME ZONE ${clinics.timezone})`.mapWith(
+            patientVisits.visitedAt,
+          ),
         appointmentEnd: appointmentRequests.appointmentEnd,
         reasonForVisit: appointmentRequests.reasonForVisit,
         status: appointmentRequests.status,
       })
       .from(appointmentRequests)
+      .innerJoin(clinics, eq(clinics.id, appointmentRequests.clinicId))
       .innerJoin(
         doctors,
         and(
@@ -614,6 +622,27 @@ export class ClinicalSetupRepository {
       .select()
       .from(doctors)
       .where(and(eq(doctors.clinicId, clinicId), eq(doctors.active, true)));
+  }
+
+  listPreviouslyBookedInactiveDoctors(clinicId: string) {
+    const lastAppointment = sql`(${this.db
+      .select({ start: appointmentRequests.appointmentStart })
+      .from(appointmentRequests)
+      .where(
+        and(
+          eq(appointmentRequests.clinicId, clinicId),
+          eq(appointmentRequests.doctorId, doctors.id),
+          inArray(appointmentRequests.status, [...ACTIVE_APPOINTMENT_STATUSES, 'visited']),
+        ),
+      )
+      .orderBy(desc(appointmentRequests.appointmentStart))
+      .limit(1)})`;
+
+    return this.db
+      .select()
+      .from(doctors)
+      .where(and(eq(doctors.clinicId, clinicId), eq(doctors.active, false), isNotNull(lastAppointment)))
+      .orderBy(desc(lastAppointment));
   }
 
   listServices(clinicId: string) {

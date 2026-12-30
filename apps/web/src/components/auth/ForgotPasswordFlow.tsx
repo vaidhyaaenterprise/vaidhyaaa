@@ -1,11 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import type { ClinicRole } from '@vaidya/shared';
 
 import {
   forgotPassword,
+  requestDoctorPasswordReset,
   resendPasswordResetCode,
+  resetDoctorPassword,
   resetPassword,
+  verifyDoctorPasswordResetCode,
   verifyPasswordResetCode,
 } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
@@ -15,9 +19,11 @@ const inputClasses =
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
-type Step = 'email' | 'verify' | 'new_password' | 'success';
+type Step = 'identify' | 'verify' | 'new_password' | 'success';
 
 export type ForgotPasswordFlowProps = {
+  role?: ClinicRole;
+  initialIdentifier?: string;
   onBack: () => void;
   onDone: () => void;
 };
@@ -35,9 +41,18 @@ function maskEmail(email: string): string {
   return `${visible}${'*'.repeat(Math.max(1, local.length - 1))}@${domain}`;
 }
 
-export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) {
-  const [step, setStep] = useState<Step>('email');
-  const [email, setEmail] = useState('');
+export function ForgotPasswordFlow({
+  role = 'clinic_admin',
+  initialIdentifier = '',
+  onBack,
+  onDone,
+}: ForgotPasswordFlowProps) {
+  const [step, setStep] = useState<Step>('identify');
+  const [channel, setChannel] = useState<'whatsapp' | 'email'>(
+    role === 'doctor' ? 'whatsapp' : 'email',
+  );
+  const [identifier, setIdentifier] = useState(initialIdentifier);
+  const [challengeId, setChallengeId] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -46,7 +61,16 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
   const [codeSentAt, setCodeSentAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const useWhatsApp = channel === 'whatsapp';
+  const login = identifier.trim();
+  const identifierValid = useWhatsApp
+    ? login.length > 0 && login.length <= 80
+    : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(login);
+  const codeValid = /^\d{6}$/.test(otp);
+  const passwordValid =
+    newPassword.length >= 6 &&
+    (!useWhatsApp || newPassword.length <= 128) &&
+    confirmPassword === newPassword;
 
   const remainingCooldown = useMemo(() => {
     if (!codeSentAt) {
@@ -67,15 +91,22 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
   }, [codeSentAt, now]);
 
   const handleSendCode = async (resend = false) => {
-    if (!emailValid || busy) {
+    if (!identifierValid || busy || (resend && remainingCooldown > 0)) {
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const send = resend ? resendPasswordResetCode : forgotPassword;
-      await send(email.trim());
-      setCodeSentAt(Date.now());
+      if (useWhatsApp) {
+        const result = await requestDoctorPasswordReset(login);
+        setChallengeId(result.challenge_id);
+      } else {
+        const send = resend ? resendPasswordResetCode : forgotPassword;
+        await send(login);
+      }
+      const sentAt = Date.now();
+      setCodeSentAt(sentAt);
+      setNow(sentAt);
       setOtp('');
       setStep('verify');
     } catch (err) {
@@ -91,13 +122,14 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
   };
 
   const handleVerify = async () => {
-    if (!/^\d{6}$/.test(otp) || busy) {
+    if (!codeValid || busy || (useWhatsApp && !challengeId)) {
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await verifyPasswordResetCode(email.trim(), otp);
+      if (challengeId) await verifyDoctorPasswordResetCode(challengeId, otp);
+      else await verifyPasswordResetCode(login, otp);
       setStep('new_password');
     } catch (err) {
       setError(errorMessage(err, 'Invalid verification code. Please try again.'));
@@ -107,13 +139,18 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
   };
 
   const handleReset = async () => {
-    if (newPassword.length < 6 || confirmPassword !== newPassword || busy) {
+    if (!passwordValid || busy || (useWhatsApp && !challengeId)) {
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await resetPassword(email.trim(), otp, newPassword);
+      if (challengeId) await resetDoctorPassword(challengeId, otp, newPassword, confirmPassword);
+      else await resetPassword(login, otp, newPassword);
+      setOtp('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setChallengeId(null);
       setStep('success');
     } catch (err) {
       setError(errorMessage(err, 'Could not reset your password. Please try again.'));
@@ -123,10 +160,19 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
   };
 
   return (
-    <div>
+    <form
+      aria-labelledby="forgot-password-heading"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (step === 'identify') void handleSendCode();
+        if (step === 'verify') void handleVerify();
+        if (step === 'new_password') void handleReset();
+      }}
+    >
       <button
         type="button"
         onClick={onBack}
+        disabled={busy}
         className="mb-4 inline-flex items-center gap-1 text-xs font-bold text-slate-500 transition-colors hover:text-slate-800"
       >
         <svg viewBox="0 0 24 24" fill="none" className="h-3.5 w-3.5" aria-hidden>
@@ -141,50 +187,81 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
         Back to sign in
       </button>
 
-      <h1 className="text-[28px] font-black leading-none text-slate-900">
-        {step === 'email' && 'Forgot password'}
+      <h1
+        id="forgot-password-heading"
+        className="text-[28px] font-black leading-none text-slate-900"
+      >
+        {step === 'identify' && 'Forgot password'}
         {step === 'verify' && 'Verification code'}
         {step === 'new_password' && 'Create new password'}
         {step === 'success' && 'Password reset complete'}
       </h1>
 
-      {step === 'email' ? (
+      {step === 'identify' ? (
         <>
           <p className="mt-2 text-sm text-slate-600">
-            Enter your registered email address and we&apos;ll send you a verification code.
+            {useWhatsApp
+              ? 'Enter your doctor username or email. We’ll send a code to the WhatsApp number saved for your account.'
+              : 'Enter your registered email address and we’ll send you a verification code.'}
           </p>
           <div className="mt-5">
-            <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="fp-email">
-              Email Address
+            <label
+              className="mb-1 block text-sm font-semibold text-slate-700"
+              htmlFor="fp-identifier"
+            >
+              {useWhatsApp ? 'Username or email' : 'Email Address'}
             </label>
             <input
-              id="fp-email"
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="user@example.com"
-              autoComplete="email"
+              id="fp-identifier"
+              type={useWhatsApp ? 'text' : 'email'}
+              value={identifier}
+              onChange={(event) => setIdentifier(event.target.value)}
+              placeholder={useWhatsApp ? 'Doctor username or email' : 'user@example.com'}
+              autoComplete={useWhatsApp ? 'username' : 'email'}
+              autoCapitalize="none"
+              disabled={busy}
               className={inputClasses}
             />
           </div>
           <button
-            type="button"
-            onClick={() => void handleSendCode()}
-            disabled={!emailValid || busy}
+            type="submit"
+            disabled={!identifierValid || busy}
             className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? 'Sending...' : 'Send Code'}
+            {busy ? 'Sending...' : useWhatsApp ? 'Send WhatsApp code' : 'Send Code'}
           </button>
+          {role === 'doctor' ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setChannel(useWhatsApp ? 'email' : 'whatsapp');
+                setError(null);
+              }}
+              className="mt-3 text-xs font-bold text-brand-700 hover:underline disabled:opacity-50"
+            >
+              {useWhatsApp ? 'Use registered email instead' : 'Use WhatsApp instead'}
+            </button>
+          ) : null}
         </>
       ) : null}
 
       {step === 'verify' ? (
         <>
           <div className="mt-5 rounded-xl border border-brand-200 bg-brand-50/60 p-4">
-            <p className="text-xs font-semibold text-slate-700">
-              We sent a verification code to:
-            </p>
-            <p className="mt-1 text-sm font-black text-slate-900">{maskEmail(email.trim())}</p>
+            {useWhatsApp ? (
+              <p className="text-sm text-slate-700">
+                If your account has a recovery number, check WhatsApp for a six-digit code. Contact
+                your clinic if the saved number needs to be updated.
+              </p>
+            ) : (
+              <>
+                <p className="text-xs font-semibold text-slate-700">
+                  We sent a verification code to
+                </p>
+                <p className="mt-1 text-sm font-black text-slate-900">{maskEmail(login)}</p>
+              </>
+            )}
           </div>
           <div className="mt-4">
             <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="fp-otp">
@@ -193,6 +270,8 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
             <input
               id="fp-otp"
               inputMode="numeric"
+              autoComplete="one-time-code"
+              disabled={busy}
               value={otp}
               onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
               placeholder="6-digit code"
@@ -200,9 +279,8 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
             />
           </div>
           <button
-            type="button"
-            onClick={() => void handleVerify()}
-            disabled={!/^\d{6}$/.test(otp) || busy}
+            type="submit"
+            disabled={!codeValid || busy}
             className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? 'Verifying...' : 'Verify'}
@@ -226,7 +304,8 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
       {step === 'new_password' ? (
         <>
           <p className="mt-2 text-sm text-slate-600">
-            Choose a new password for <span className="font-bold">{maskEmail(email.trim())}</span>.
+            Choose a new password for{' '}
+            <span className="font-bold">{useWhatsApp ? login : maskEmail(login)}</span>.
           </p>
           <div className="mt-5">
             <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="fp-new-password">
@@ -239,6 +318,8 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
               onChange={(event) => setNewPassword(event.target.value)}
               placeholder="At least 6 characters"
               autoComplete="new-password"
+              maxLength={useWhatsApp ? 128 : undefined}
+              disabled={busy}
               className={inputClasses}
             />
           </div>
@@ -253,6 +334,8 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
               onChange={(event) => setConfirmPassword(event.target.value)}
               placeholder="Repeat password"
               autoComplete="new-password"
+              maxLength={useWhatsApp ? 128 : undefined}
+              disabled={busy}
               className={inputClasses}
             />
           </div>
@@ -260,13 +343,28 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
             <p className="mt-1 text-xs font-semibold text-red-600">Passwords do not match.</p>
           ) : null}
           <button
-            type="button"
-            onClick={() => void handleReset()}
-            disabled={newPassword.length < 6 || confirmPassword !== newPassword || busy}
+            type="submit"
+            disabled={!passwordValid || busy}
             className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-brand-700 px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? 'Resetting...' : 'Reset Password'}
           </button>
+          {useWhatsApp ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setStep('verify');
+                setOtp('');
+                setNewPassword('');
+                setConfirmPassword('');
+                setError(null);
+              }}
+              className="mt-3 text-xs font-bold text-brand-700 hover:underline disabled:opacity-50"
+            >
+              Use a different code
+            </button>
+          ) : null}
         </>
       ) : null}
 
@@ -302,8 +400,10 @@ export function ForgotPasswordFlow({ onBack, onDone }: ForgotPasswordFlowProps) 
       ) : null}
 
       {error ? (
-        <p className="mt-3 text-xs font-semibold text-red-600">{error}</p>
+        <p role="alert" className="mt-3 text-xs font-semibold text-red-600">
+          {error}
+        </p>
       ) : null}
-    </div>
+    </form>
   );
 }

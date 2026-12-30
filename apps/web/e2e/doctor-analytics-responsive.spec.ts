@@ -1,3 +1,4 @@
+import { seedPortalCookie } from './portal-session.fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const CLINIC_ID = '00000000-0000-0000-0000-000000000001';
@@ -12,24 +13,7 @@ function success(data: unknown) {
 }
 
 async function mockDoctorPortalApi(page: Page) {
-  await page.addInitScript(
-    ({ clinicId, doctorId, userId }) => {
-      window.localStorage.setItem(
-        'vaidya_shared_auth_session_v1',
-        JSON.stringify({
-          version: 1,
-          token: 'doctor-analytics-test-token',
-          profile: {
-            userId,
-            clinicId,
-            doctorId,
-            role: 'doctor',
-          },
-        }),
-      );
-    },
-    { clinicId: CLINIC_ID, doctorId: DOCTOR_ID, userId: DOCTOR_USER_ID },
-  );
+  await seedPortalCookie(page, 'fixture-session');
 
   await page.route('**/api/backend/**', async (route) => {
     const apiPath = new URL(route.request().url()).pathname.replace('/api/backend', '');
@@ -37,6 +21,7 @@ async function mockDoctorPortalApi(page: Page) {
 
     if (apiPath === '/v1/me') {
       data = {
+        session_id: 'fixture-session',
         user: {
           id: DOCTOR_USER_ID,
           name: 'Dr. Responsive Test',
@@ -236,7 +221,7 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
   await expect(trendChart.locator('[data-axis-value]')).toHaveText(['0', '1', '2', '3', '4', '5']);
   await trendChart.getByTestId('confirmed-trend-chart-period-2026-11-17').hover();
   const trendTooltip = page.getByRole('tooltip');
-  await expect(trendTooltip).toContainText('17 Nov');
+  await expect(trendTooltip).toContainText('17/11/2026');
   await expect(trendTooltip).toContainText('Total5');
   await expect(trendTooltip).toContainText('New2');
   await expect(trendTooltip).toContainText('Follow-up3');
@@ -245,7 +230,7 @@ test('doctor analytics cards remain contained at desktop breakpoints', async ({ 
   await visitedChart.getByTestId('visited-trend-chart-period-2026-11-17').hover();
   await expect(page.getByRole('tooltip')).toContainText('Total2');
 
-  const novemberRow = page.getByRole('row').filter({ hasText: 'Nov 2026' });
+  const novemberRow = page.getByRole('row').filter({ hasText: '11/2026' });
   await expect(novemberRow).toContainText('34');
   await expect(novemberRow).toContainText('14');
   await expect(novemberRow).toContainText('20');

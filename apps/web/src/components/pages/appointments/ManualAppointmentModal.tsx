@@ -4,6 +4,7 @@ import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { DateInput } from '@/components/ui/DateInput';
 import { DigitsInput } from '@/components/ui/DigitsInput';
 import { useActiveClinicId } from '@/hooks/useActiveClinicId';
 import { useModalFocus } from '@/hooks/useModalFocus';
@@ -13,6 +14,7 @@ import {
 } from '@/lib/api/appointments';
 import { fetchHolidays, searchPatientHistory, type HolidayApiRow } from '@/lib/api/clinic-clinical';
 import { isAbortError } from '@/lib/api/client';
+import { formatCalendarDate, parseCalendarDate } from '@/lib/clinic-time';
 import { getClinicDate } from '@/lib/home-dashboard';
 import type { BookingRules } from './types';
 
@@ -98,18 +100,6 @@ function startOfMonth(date: Date): Date {
 
 function addMonths(date: Date, delta: number): Date {
   return new Date(date.getFullYear(), date.getMonth() + delta, 1);
-}
-
-function formatDisplayDate(isoDate: string): string {
-  const parsed = parseIsoDate(isoDate);
-  if (!parsed) {
-    return isoDate;
-  }
-  return parsed.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
 }
 
 function monthLabel(date: Date): string {
@@ -678,15 +668,14 @@ export function ManualAppointmentModal({
       return;
     }
 
+    const clinicToday = getCurrentClinicDate(clinicTimezone);
     if (formData.patientDateOfBirth) {
-      const dobDate = new Date(formData.patientDateOfBirth);
-      if (Number.isNaN(dobDate.getTime())) {
+      if (!parseCalendarDate(formData.patientDateOfBirth)) {
         alert('Patient DOB must be a valid date.');
         return;
       }
 
-      const today = new Date();
-      if (dobDate > today) {
+      if (clinicToday && formData.patientDateOfBirth > clinicToday) {
         alert('Patient DOB cannot be in the future.');
         return;
       }
@@ -697,7 +686,6 @@ export function ManualAppointmentModal({
       return;
     }
 
-    const clinicToday = getCurrentClinicDate(clinicTimezone);
     setTodayIsoDate(clinicToday);
     if (!clinicToday) {
       setSubmitError('The clinic date is unavailable. Refresh the page and try again.');
@@ -970,12 +958,11 @@ export function ManualAppointmentModal({
                 <label htmlFor="manual-patient-dob" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
                   Patient DOB (optional)
                 </label>
-                <input
+                <DateInput
                   id="manual-patient-dob"
-                  type="date"
                   value={formData.patientDateOfBirth}
-                  onChange={(e) => setFormData({ ...formData, patientDateOfBirth: e.target.value })}
-                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/12"
+                  onValueChange={(date) => setFormData({ ...formData, patientDateOfBirth: date })}
+                  className="w-full rounded-xl border-1.5 border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/12"
                   max={todayIsoDate ?? undefined}
                 />
                 {formData.visitType === 'follow_up' &&
@@ -1076,7 +1063,7 @@ export function ManualAppointmentModal({
                   >
                     <span>
                       {formData.appointmentDate
-                        ? formatDisplayDate(formData.appointmentDate)
+                        ? formatCalendarDate(formData.appointmentDate)
                         : todayIsoDate
                           ? 'Select date'
                           : 'Clinic date unavailable'}
@@ -1158,7 +1145,7 @@ export function ManualAppointmentModal({
                               key={day.isoDate}
                               type="button"
                               disabled={isPastDate}
-                              aria-label={`${isPastDate ? 'Unavailable' : 'Select'} ${day.isoDate}`}
+                              aria-label={`${isPastDate ? 'Unavailable' : 'Select'} ${formatCalendarDate(day.isoDate)}`}
                               aria-current={isToday ? 'date' : undefined}
                               aria-pressed={isSelected}
                               title={title || undefined}

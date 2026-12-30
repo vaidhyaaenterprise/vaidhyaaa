@@ -1,4 +1,4 @@
-import type { EditableAppointmentStatus } from '@vaidya/shared';
+import type { DashboardAppointmentsResponse, EditableAppointmentStatus } from '@vaidya/shared';
 
 import { apiGet, apiPatch, apiPost } from '@/lib/api/client';
 
@@ -91,6 +91,13 @@ export async function fetchAppointments(
     signal,
   );
   return data.appointments;
+}
+
+export function fetchDashboardAppointments(clinicId: string, signal?: AbortSignal) {
+  return apiGet<DashboardAppointmentsResponse>(
+    `/v1/clinics/${clinicId}/appointments/dashboard`,
+    signal,
+  );
 }
 
 export async function fetchAppointmentActionRequests(clinicId: string, signal?: AbortSignal) {
