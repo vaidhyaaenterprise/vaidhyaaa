@@ -151,7 +151,7 @@ async function mockClinicSetupApi(
                 reset_at: new Date(now.getTime() + 60 * 60_000).toISOString(),
                 plan_name: 'Hospital plan',
                 included_voice_minutes: 30,
-                used_voice_seconds: 59.064943313598634,
+                used_voice_seconds: 59.06494331359863,
               }
             : null,
       };

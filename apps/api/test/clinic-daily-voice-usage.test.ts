@@ -52,7 +52,7 @@ describe('clinic daily voice usage', () => {
   it('switches dates and keeps the plan limit at midnight in the clinic timezone', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     getInteractionDurationSeconds
-      .mockResolvedValueOnce(59.064943313598634)
+      .mockResolvedValueOnce(59.06494331359863)
       .mockResolvedValueOnce(0);
 
     vi.setSystemTime(new Date('2026-12-30T18:29:59.999Z'));
@@ -61,7 +61,7 @@ describe('clinic daily voice usage', () => {
       reset_at: '2026-12-30T18:30:00.000Z',
       plan_name: 'Hospital plan',
       included_voice_minutes: 30,
-      used_voice_seconds: 59.064943313598634,
+      used_voice_seconds: 59.06494331359863,
       agent_limit_reached: false,
     });
     expect(repos.sarvamDeployments.find).toHaveBeenCalledWith('clinic-a');

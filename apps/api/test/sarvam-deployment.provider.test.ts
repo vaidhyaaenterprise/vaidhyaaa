@@ -90,10 +90,10 @@ describe('Sarvam interaction usage', () => {
       );
     const provider = new SarvamDeploymentProvider(environment({ sarvam_app_version: undefined }));
     await expect(provider.getInteractionDurationSeconds(input)).resolves.toBeCloseTo(
-      59.064943313598634,
+      59.06494331359863,
     );
     await expect(provider.getInteractionDurationSeconds(input)).resolves.toBeCloseTo(
-      59.064943313598634,
+      59.06494331359863,
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
 

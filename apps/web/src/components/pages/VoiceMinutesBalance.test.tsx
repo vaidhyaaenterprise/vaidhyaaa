@@ -31,7 +31,7 @@ describe('VoiceMinutesBalance', () => {
 
   it.each([
     [30, '0.5'],
-    [59.064943313598634, '0.98'],
+    [59.06494331359863, '0.98'],
     [90, '2'],
   ])('formats %s used seconds as %s minutes', async (seconds, minutes) => {
     vi.mocked(fetchTodayVoiceUsage).mockResolvedValue({ ...usage, used_voice_seconds: seconds });
