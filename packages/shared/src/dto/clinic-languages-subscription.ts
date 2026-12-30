@@ -70,6 +70,28 @@ export const clinicUsageResponseSchema = z.object({
   voice_call_count: z.number().int(),
 });
 
+export const CLINIC_SUBSCRIPTION_UPGRADE_EVENT = 'clinic.subscription_upgrade_requested';
+export const CLINIC_REQUESTED_PLAN_MAX_LENGTH = 500;
+
+export const clinicSubscriptionUpgradeRequestSchema = z
+  .object({
+    request_id: z.string().uuid(),
+    requested_plan: z
+      .string()
+      .trim()
+      .min(1)
+      .max(CLINIC_REQUESTED_PLAN_MAX_LENGTH)
+      .refine((value) => !value.includes('\0')),
+  })
+  .strict();
+
+export function formatClinicUpgradeRequestSubject(planName?: string): string {
+  const name = planName?.replace(/\s+/gu, ' ').trim().slice(0, 100);
+  return name
+    ? `AI Voice Agent quota upgrade request — ${name}`
+    : 'AI Voice Agent quota upgrade request';
+}
+
 export const clinicDailyVoiceUsageResponseSchema = z.object({
   date: z.string().date(),
   reset_at: z.string().datetime(),
@@ -95,6 +117,9 @@ export const platformSubscriptionChangeSchema = z
 export type ClinicLanguagesResponse = z.infer<typeof clinicLanguagesResponseSchema>;
 export type ReplaceClinicLanguagesInput = z.infer<typeof replaceClinicLanguagesSchema>;
 export type ClinicSubscriptionResponse = z.infer<typeof clinicSubscriptionResponseSchema>;
+export type ClinicSubscriptionUpgradeRequest = z.infer<
+  typeof clinicSubscriptionUpgradeRequestSchema
+>;
 export type ClinicSubscriptionPlan = z.infer<typeof clinicSubscriptionPlanSchema>;
 export type ClinicPlanLimits = z.infer<typeof clinicPlanLimitsSchema>;
 export type ClinicUsageResponse = z.infer<typeof clinicUsageResponseSchema>;

@@ -62,7 +62,10 @@ describe('VoiceMinutesBalance', () => {
     await act(async () => {
       render(<VoiceMinutesBalance clinicId="clinic-a" onAgentLimitChange={onAgentLimitChange} />);
     });
-    expect(screen.getByRole('link', { name: 'Upgrade plan' })).toHaveAttribute('href', '/pricing');
+    expect(screen.getByRole('link', { name: 'Upgrade plan' })).toHaveAttribute(
+      'href',
+      '/settings#agent-settings',
+    );
     expect(screen.getByText('Get back to answering patient calls.')).toBeInTheDocument();
 
     await act(async () => {

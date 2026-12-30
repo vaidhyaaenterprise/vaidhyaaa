@@ -206,7 +206,9 @@ export {
 } from './conflicts';
 
 export {
+  CLINIC_REQUESTED_PLAN_MAX_LENGTH,
   CLINIC_SUBSCRIPTION_PLANS,
+  CLINIC_SUBSCRIPTION_UPGRADE_EVENT,
   PORTAL_ACTIVITY_RETENTION_DAYS,
   clinicDailyVoiceUsageResponseSchema,
   clinicLanguageItemSchema,
@@ -214,7 +216,9 @@ export {
   clinicPlanLimitsSchema,
   clinicSubscriptionPlanSchema,
   clinicSubscriptionResponseSchema,
+  clinicSubscriptionUpgradeRequestSchema,
   clinicUsageResponseSchema,
+  formatClinicUpgradeRequestSubject,
   platformSubscriptionChangeSchema,
   replaceClinicLanguagesSchema,
   supportedLanguageResponseSchema,
@@ -223,6 +227,7 @@ export {
   type ClinicPlanLimits,
   type ClinicSubscriptionPlan,
   type ClinicSubscriptionResponse,
+  type ClinicSubscriptionUpgradeRequest,
   type ClinicUsageResponse,
   type PlatformSubscriptionChangeInput,
   type ReplaceClinicLanguagesInput,

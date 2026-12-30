@@ -127,7 +127,7 @@ export function VoiceMinutesBalance({
           <p className="text-xs text-slate-600">Get back to answering patient calls.</p>
         </div>
         <Link
-          href="/pricing"
+          href="/settings#agent-settings"
           className="rounded-xl bg-brand-700 px-3 py-2 text-xs font-bold text-white hover:bg-brand-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
         >
           Upgrade plan <span aria-hidden="true">→</span>

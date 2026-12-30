@@ -4,10 +4,13 @@ import { createRepositories, type clinicSubscriptions, type Repositories } from 
 import {
   AppError,
   CLINIC_SUBSCRIPTION_PLANS,
+  CLINIC_SUBSCRIPTION_UPGRADE_EVENT,
   DEFAULT_CLINIC_TIMEZONE,
+  PLATFORM_OPERATIONS_EMAIL,
   clinicPlanLimitsSchema,
   clinicSubscriptionPlanSchema,
   type ClinicDailyVoiceUsageResponse,
+  type ClinicSubscriptionUpgradeRequest,
   type PlatformSubscriptionChangeInput,
   type ReplaceClinicLanguagesInput,
 } from '@vaidya/shared';
@@ -19,6 +22,7 @@ import {
   nextActivityDate,
 } from '../audit/doctor-activity.time';
 import { DATABASE_CONNECTION } from '../database/database.module';
+import { NotificationOutboxService } from '../notification/notification-outbox.service';
 import type { DatabaseConnection } from '@vaidya/db';
 
 const USAGE_PLAN_STATUSES = new Set(['active', 'trialing', 'manual_free']);
@@ -53,6 +57,7 @@ export class ClinicSubscriptionService {
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(SarvamDeploymentProvider) private readonly sarvam: SarvamDeploymentProvider,
+    @Inject(NotificationOutboxService) private readonly outbox: NotificationOutboxService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -110,6 +115,44 @@ export class ClinicSubscriptionService {
       trial_end: typeof snapshot.trial_end === 'string' ? snapshot.trial_end : null,
       notes: typeof snapshot.notes === 'string' ? snapshot.notes : null,
     };
+  }
+
+  async requestUpgrade(
+    clinicId: string,
+    requesterId: string,
+    input: ClinicSubscriptionUpgradeRequest,
+  ) {
+    const [[clinic], { details }, [requester]] = await Promise.all([
+      this.repos.clinics.findClinicById(clinicId),
+      this.readPlan(clinicId),
+      this.repos.auth.findUserById(requesterId),
+    ]);
+    if (!clinic) throw new AppError('CLINIC_NOT_FOUND', 'Clinic not found.');
+
+    const event = await this.outbox.enqueue({
+      clinicId,
+      eventType: CLINIC_SUBSCRIPTION_UPGRADE_EVENT,
+      recipientType: 'platform_admin',
+      recipientEmail: PLATFORM_OPERATIONS_EMAIL,
+      channel: 'email',
+      templateKey: CLINIC_SUBSCRIPTION_UPGRADE_EVENT,
+      deduplicationKey: `${CLINIC_SUBSCRIPTION_UPGRADE_EVENT}:${input.request_id}`,
+      payload: {
+        clinic_name: clinic.name,
+        clinic_number: String(clinic.uniqueNumber),
+        current_plan: details.plan_name,
+        ...(details.limits
+          ? { daily_agent_minutes_limit: String(details.limits.daily_agent_minutes_limit) }
+          : {}),
+        requested_plan: input.requested_plan,
+        requester_name: requester?.name,
+        requester_email: requester?.email,
+      },
+    });
+    if (!event) {
+      throw new AppError('INTERNAL_ERROR', 'Could not submit the upgrade request.');
+    }
+    return { submitted: true };
   }
 
   async getCurrentMonthUsage(clinicId: string) {

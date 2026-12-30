@@ -1,13 +1,27 @@
-import { Body, Controller, Get, Header, Inject, Param, Put } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Req,
+} from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 
 import {
   AppError,
+  clinicSubscriptionUpgradeRequestSchema,
   replaceClinicLanguagesSchema,
 } from '@vaidya/shared';
 
 import { ClinicAdmin } from '../../common/decorators/platform-admin.decorator';
 import { ClinicScoped } from '../../common/decorators/clinic-scoped.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { getAuthContext } from '../../common/guards/auth.guard';
 
 import { ClinicSubscriptionService } from './clinic-subscription.service';
 import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
@@ -27,6 +41,25 @@ export class ClinicSubscriptionController {
   async getSubscription(@Param('clinicId') clinicId: string) {
     const subscription = await this.subscriptionService.getSubscription(clinicId);
     return { subscription };
+  }
+
+  @Post('subscription/upgrade-request')
+  @Roles('clinic_admin')
+  @HttpCode(202)
+  async requestSubscriptionUpgrade(
+    @Param('clinicId') clinicId: string,
+    @Body() body: unknown,
+    @Req() request: FastifyRequest,
+  ) {
+    const auth = getAuthContext(request);
+    if (auth.clinicId !== clinicId) {
+      throw new AppError('FORBIDDEN', 'Clinic access denied.');
+    }
+    const parsed = clinicSubscriptionUpgradeRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_ERROR', 'Enter the plan you want to request and try again.');
+    }
+    return this.subscriptionService.requestUpgrade(clinicId, auth.userId, parsed.data);
   }
 
   @Get('usage/current-month')
