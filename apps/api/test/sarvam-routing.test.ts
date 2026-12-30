@@ -69,6 +69,12 @@ function setup(extraMappings: typeof mappings = []) {
       listServices: vi.fn().mockResolvedValue(services),
       listActiveDoctorServices: vi.fn().mockResolvedValue([...mappings, ...extraMappings]),
     },
+    clinicalSetup: {
+      listActiveDoctors: vi.fn().mockResolvedValue([
+        ...mappings.map(({ doctorId, doctorName }) => ({ id: doctorId, name: doctorName })),
+        { id: 'bala', name: 'Dr. Bala' },
+      ]),
+    },
     clinics: { getClinicLocation: vi.fn().mockResolvedValue([{ timezone: 'Asia/Kolkata' }]) },
     patients: { upsertByPhone: vi.fn().mockResolvedValue([{ id: 'patient-1' }]) },
     slots: { findSlotByExactTime: vi.fn() },
@@ -94,7 +100,9 @@ function setup(extraMappings: typeof mappings = []) {
 
 describe('Sarvam service and doctor routing', () => {
   it('lists all active services and every associated doctor rather than one default doctor', async () => {
-    const { controller, repos } = setup();
+    const { controller, repos } = setup([
+      { doctorId: 'arun', doctorName: 'Dr. Arun', clinicServiceId: 'skin', qualification: 'MBBS' },
+    ]);
     const result = await controller.listServices({ clinic_id: clinicId }, req);
     expect(result).toMatchObject({
       found: true,
@@ -105,13 +113,29 @@ describe('Sarvam service and doctor routing', () => {
           name: 'General Consultation',
           doctors: [{ doctorId: 'arun' }, { doctorId: 'ravi-general' }, { doctorId: 'zed' }],
         },
-        { name: 'Skin Consultation', doctors: [{ doctorId: 'ravi-skin' }] },
+        { name: 'Skin Consultation', doctors: [{ doctorId: 'arun' }, { doctorId: 'ravi-skin' }] },
       ],
     });
     expect(repos.clinical.listActiveDoctorServices).toHaveBeenCalledWith(clinicId);
     expect(
       await controller.getClinicInfo({ clinic_id: clinicId, topic: 'services' }, req),
-    ).toMatchObject(result);
+    ).toEqual({
+      ...result,
+      topic: 'services',
+      error: '',
+      doctorNamesText: 'Dr. Arun, Dr. Bala, Dr. Ravi, Dr. Ravi, Dr. Zed',
+    });
+    expect(repos.clinicalSetup.listActiveDoctors).toHaveBeenCalledWith(clinicId);
+  });
+
+  it('returns an empty doctor names string when the clinic has no active doctors', async () => {
+    const { controller, repos } = setup();
+    repos.clinicalSetup.listActiveDoctors.mockResolvedValueOnce([]);
+    repos.clinical.listActiveDoctorServices.mockResolvedValueOnce([]);
+
+    expect(
+      await controller.getClinicInfo({ clinic_id: clinicId, topic: 'services' }, req),
+    ).toMatchObject({ error: '', found: true, doctorNamesText: '' });
   });
 
   it('honours a named non-default doctor and keeps all service doctors in the result', async () => {

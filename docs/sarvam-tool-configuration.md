@@ -260,13 +260,14 @@ An empty error and `submitted=true` mean the clinic still needs to review the re
 
 ## 8. clinic_info
 
-GET `/clinic-info`, inputs `clinic_id`, `topic`, optional `doctor_id`, `day`. `topic=services` returns actual service names through this tool; the agent does not call the separate list-services API. Its response can internally share catalogue code without introducing another external tool call.
+GET `/clinic-info`, inputs `clinic_id`, `topic`, optional `doctor_id`, `day`. Use `topic=services` for the service catalogue and an alphabetical, comma-separated list of active clinic doctors. The list includes doctors without a service assignment.
 
 | Response field | Save into variable |
 | --- | --- |
 | `error` | `info_error` |
 | `found` | `info_found` |
 | `servicesText` | `info_services_text` |
+| `doctorNamesText` | `info_doctor_names_text` |
 | `doctorName` | `info_doctor_name` |
 | `consultationFee` | `info_consultation_fee` |
 | `followupFee` | `info_followup_fee` |
@@ -278,6 +279,8 @@ GET `/clinic-info`, inputs `clinic_id`, `topic`, optional `doctor_id`, `day`. `t
 | `address` | `info_address` |
 
 Only fields for the CURRENT topic are fresh; ignore unrelated variables left by other topics. `timingsText` is a new flat companion to `timings`, e.g. `9:00 AM - 1:00 PM, 4:00 PM - 7:00 PM`. A closed clinic day returns found=false with hours=closed; a missing doctor schedule returns available=false and timingsText empty. Fees are formatted strings or empty when unavailable.
+
+On a services response with `info_error` empty, read `info_doctor_names_text` as a String. It is empty when the clinic has no active doctors. `info_found` describes the service catalogue.
 
 ## 9. search_clinic_knowledge
 
