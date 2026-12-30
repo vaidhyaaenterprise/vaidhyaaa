@@ -17,6 +17,7 @@ import {
   fetchClinicSubscription,
   fetchClinicUsage,
   replaceClinicLanguages,
+  requestClinicSubscriptionUpgrade,
 } from '@/lib/api/clinic-subscription';
 import {
   fetchClinicSettings,
@@ -131,7 +132,7 @@ export function SettingsPageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(null);
   const [agentSettings, setAgentSettings] = useState<AgentSettingsType | null>(null);
-  const [subscription, setSubscription] = useState<SubscriptionPlan>(DEFAULT_SUBSCRIPTION);
+  const [subscription, setSubscription] = useState<SubscriptionPlan | null>(null);
   const activeLoadControllerRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
   const mountedRef = useRef(true);
@@ -216,7 +217,7 @@ export function SettingsPageContent() {
     if (!clinicId) {
       if (isCurrentLoad()) {
         setAgentSettings(null);
-        setSubscription(DEFAULT_SUBSCRIPTION);
+        setSubscription(null);
         setLoading(false);
         activeLoadControllerRef.current = null;
       }
@@ -225,7 +226,7 @@ export function SettingsPageContent() {
     setLoading(true);
     setError(null);
     setAgentSettings(null);
-    setSubscription(DEFAULT_SUBSCRIPTION);
+    setSubscription(null);
     try {
       // Core settings are required. Give this read priority so an optional
       // request cannot consume the last available upstream/database capacity.
@@ -276,13 +277,6 @@ export function SettingsPageContent() {
           ...(subscriptionRow.trial_end ? { trialEnd: subscriptionRow.trial_end } : {}),
           ...(subscriptionRow.notes ? { notes: subscriptionRow.notes } : {}),
         });
-      } else if (settings) {
-        setSubscription((prev) => ({
-          ...prev,
-          maxConcurrentCalls: settings.max_concurrent_calls,
-          recordingRetentionDays: settings.recording_retention_days,
-          transcriptRetentionDays: settings.transcript_retention_days,
-        }));
       }
     } catch (err) {
       if (!isCurrentLoad() || isAbortError(err)) {
@@ -412,7 +406,7 @@ export function SettingsPageContent() {
       planName: saved.plan_name,
       status: saved.status as SubscriptionPlan['status'],
       includedVoiceMinutes: saved.included_voice_minutes,
-      usedVoiceMinutes: previous.usedVoiceMinutes,
+      usedVoiceMinutes: previous?.usedVoiceMinutes ?? 0,
       maxConcurrentCalls: saved.max_concurrent_calls,
       recordingRetentionDays: saved.recording_retention_days,
       transcriptRetentionDays: saved.transcript_retention_days,
@@ -465,6 +459,7 @@ export function SettingsPageContent() {
             <AgentSettings
               key={clinicId}
               settings={agentSettings}
+              planName={subscription?.planName ?? null}
               onUpdateSettings={handleUpdateAgentSettings}
               onRequestNumber={async () => {
                 if (!clinicId) return;
@@ -475,6 +470,13 @@ export function SettingsPageContent() {
                   );
                 }
               }}
+              onRequestUpgrade={
+                clinicId && clinicRole?.role === 'clinic_admin'
+                  ? async (input) => {
+                      await requestClinicSubscriptionUpgrade(clinicId, input);
+                    }
+                  : undefined
+              }
             />
             <NotificationSettings>
               <PersonalNotificationPreferences embedded />
@@ -484,7 +486,7 @@ export function SettingsPageContent() {
 
         {isAdmin && (
           <PlatformSubscriptionManager
-            subscription={subscription}
+            subscription={subscription ?? DEFAULT_SUBSCRIPTION}
             onPlanChange={handlePlanChange}
           />
         )}

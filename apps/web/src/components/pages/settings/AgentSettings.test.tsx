@@ -29,6 +29,7 @@ describe('AgentSettings', () => {
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
     render(
       <AgentSettings
+        planName="Basic"
         settings={{
           ...assignedAgent,
           agentEnabled: true,
@@ -55,6 +56,7 @@ describe('AgentSettings', () => {
     const onUpdateSettings = vi.fn().mockReturnValue(save.promise);
     render(
       <AgentSettings
+        planName="Basic"
         settings={{
           ...assignedAgent,
           agentEnabled: false,
@@ -96,6 +98,7 @@ describe('AgentSettings', () => {
       const onUpdateSettings = vi.fn().mockReturnValue(save.promise);
       render(
         <AgentSettings
+          planName="Basic"
           settings={{
             ...assignedAgent,
             agentEnabled: enabled,
@@ -142,6 +145,7 @@ describe('AgentSettings', () => {
 
     render(
       <AgentSettings
+        planName="Basic"
         settings={{
           ...assignedAgent,
           agentEnabled: false,

@@ -2,8 +2,10 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import type { ClinicSubscriptionUpgradeRequest } from '@vaidya/shared';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { formatAgentActivationError } from '@/lib/agent-activation';
+import { AgentSubscriptionSettings } from './AgentSubscriptionSettings';
 import type { AgentLanguage, AgentSettings, BookingMode } from './types';
 
 function languageLabel(language: AgentLanguage): string {
@@ -12,11 +14,19 @@ function languageLabel(language: AgentLanguage): string {
 
 interface AgentSettingsProps {
   settings: AgentSettings;
+  planName: string | null;
   onUpdateSettings: (settings: Partial<AgentSettings>) => Promise<void>;
   onRequestNumber: () => Promise<void>;
+  onRequestUpgrade?: ((input: ClinicSubscriptionUpgradeRequest) => Promise<void>) | undefined;
 }
 
-export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: AgentSettingsProps) {
+export function AgentSettings({
+  settings,
+  planName,
+  onUpdateSettings,
+  onRequestNumber,
+  onRequestUpgrade,
+}: AgentSettingsProps) {
   const { effectiveRole } = useAuth();
   const isAdmin = effectiveRole === 'admin';
   const bookingRulesRequired = !settings.bookingRulesConfirmed && !settings.agentEnabled;
@@ -175,12 +185,9 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
       ) : null}
 
       {settings.agentLimitReached && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm">
-          <p>Daily call limit reached. Get back to answering patient calls.</p>
-          <Link href="/pricing" className="font-bold text-brand-700 underline">
-            Upgrade plan
-          </Link>
-        </div>
+        <p className="mb-3 rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm">
+          Daily call limit reached. Get back to answering patient calls.
+        </p>
       )}
       {bookingRulesRequired && !settings.agentLimitReached && (
         <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -305,6 +312,7 @@ export function AgentSettings({ settings, onUpdateSettings, onRequestNumber }: A
           </div>
         </div>
       )}
+      <AgentSubscriptionSettings planName={planName} onRequestUpgrade={onRequestUpgrade} />
     </div>
   );
 }

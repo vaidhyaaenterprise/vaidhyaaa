@@ -390,7 +390,21 @@ export class SarvamToolsController {
     if (!topic || !CLINIC_INFO_TOPICS.includes(topic)) {
       return { error: 'invalid_topic', allowed: CLINIC_INFO_TOPICS };
     }
-    if (topic === 'services') return { topic, error: '', ...(await this.listServices(query, req)) };
+    if (topic === 'services') {
+      const [serviceInfo, doctors] = await Promise.all([
+        this.listServices(query, req),
+        this.repos.clinicalSetup.listActiveDoctors(clinicId),
+      ]);
+      return {
+        topic,
+        error: '',
+        ...serviceInfo,
+        doctorNamesText: doctors
+          .map((doctor) => doctor.name)
+          .sort((left, right) => left.localeCompare(right))
+          .join(', '),
+      };
+    }
 
     const doctorId = readParam(b, req, 'doctor_id');
     const day = readParam(b, req, 'day');

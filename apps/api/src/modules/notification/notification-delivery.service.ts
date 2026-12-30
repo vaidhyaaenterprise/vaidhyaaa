@@ -12,6 +12,8 @@ import {
   ADAPTER_TOKENS,
   AppError,
   CLINIC_ACCOUNT_DELETED_EVENT,
+  CLINIC_SUBSCRIPTION_UPGRADE_EVENT,
+  formatClinicUpgradeRequestSubject,
   getDueAppointmentReminderHours,
   type MessagingProvider,
   type NotificationChannel,
@@ -96,6 +98,10 @@ const EMAIL_COPY: Record<string, readonly [string, string]> = {
     'Your AI Voice Agent number is ready',
     'Your agent number is ready. Open Agent settings to enable the AI Voice Agent.',
   ],
+  [CLINIC_SUBSCRIPTION_UPGRADE_EVENT]: [
+    formatClinicUpgradeRequestSubject(),
+    'A clinic administrator has requested a plan upgrade for the AI Voice Agent.',
+  ],
   [CLINIC_ACCOUNT_DELETED_EVENT]: [
     'Clinic account deleted',
     'A clinic administrator deleted a clinic account.',
@@ -117,28 +123,43 @@ function escapeHtml(value: string): string {
 }
 
 function renderNotificationEmail(templateKey: string, payload: Record<string, unknown>) {
-  const [subject, introduction] = Object.hasOwn(EMAIL_COPY, templateKey)
+  const [title, introduction] = Object.hasOwn(EMAIL_COPY, templateKey)
     ? EMAIL_COPY[templateKey]!
     : ['Clinic notification', 'A new update is available in the clinic portal.'];
+  const upgradeRequest = templateKey === CLINIC_SUBSCRIPTION_UPGRADE_EVENT;
+  const subject =
+    upgradeRequest && typeof payload.current_plan === 'string'
+      ? formatClinicUpgradeRequestSubject(payload.current_plan)
+      : title;
   // Allow only operational details. Never serialize the event payload, patient
   // concerns, diagnoses, examination notes or arbitrary HTML into email.
   const userManagement = templateKey === 'clinic.user_management_updated';
   const clinicDeleted = templateKey === CLINIC_ACCOUNT_DELETED_EVENT;
   const fields: Array<readonly [string, string]> =
-    templateKey === 'portal.major_update' || userManagement
+    upgradeRequest
       ? [
-          ['clinicName', 'Clinic'],
-          ['actorName', 'Updated by'],
-          ['summary', 'Update'],
-          ['occurredAt', 'Time'],
-        ]
-      : [
           ['clinic_name', 'Clinic'],
-          ['doctor_name', 'Doctor'],
-          ['appointment_date', 'Date'],
-          ['appointment_time', 'Time'],
-          ['appointment_start', 'Appointment'],
-        ];
+          ['clinic_number', 'Clinic number'],
+          ['current_plan', 'Current plan'],
+          ['daily_agent_minutes_limit', 'Daily AI call allowance (minutes)'],
+          ['requested_plan', 'Requested plan'],
+          ['requester_name', 'Requested by'],
+          ['requester_email', 'Contact email'],
+        ]
+      : templateKey === 'portal.major_update' || userManagement
+        ? [
+            ['clinicName', 'Clinic'],
+            ['actorName', 'Updated by'],
+            ['summary', 'Update'],
+            ['occurredAt', 'Time'],
+          ]
+        : [
+            ['clinic_name', 'Clinic'],
+            ['doctor_name', 'Doctor'],
+            ['appointment_date', 'Date'],
+            ['appointment_time', 'Time'],
+            ['appointment_start', 'Appointment'],
+          ];
   if (clinicDeleted) {
     fields.push(
       ['clinic_number', 'Clinic number'],
@@ -186,7 +207,7 @@ function renderNotificationEmail(templateKey: string, payload: Record<string, un
       : [];
     if (changedFields.length > 0) details.push(['Changed fields', changedFields.join(', ')]);
   }
-  const closing = clinicDeleted
+  const closing = clinicDeleted || upgradeRequest
     ? 'Review this clinic in the Vaidhyaa platform admin portal.'
     : 'Open the clinic portal to review the full details.';
   return {

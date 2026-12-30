@@ -151,10 +151,43 @@ async function mockClinicSetupApi(
                 reset_at: new Date(now.getTime() + 60 * 60_000).toISOString(),
                 plan_name: 'Hospital plan',
                 included_voice_minutes: 30,
-                used_voice_seconds: 59.064943313598634,
+                used_voice_seconds: 59.06494331359863,
               }
             : null,
       };
+    } else if (apiPath.endsWith('/subscription')) {
+      data = {
+        subscription: {
+          plan_key: 'basic',
+          subscription_plan: 'basic',
+          plan_name: 'Basic',
+          status: 'active',
+          included_voice_minutes: 30,
+          max_concurrent_calls: 2,
+          recording_retention_days: 30,
+          transcript_retention_days: 30,
+        },
+      };
+    } else if (apiPath.endsWith('/usage/current-month')) {
+      data = { usage: { used_voice_minutes: 30 } };
+    } else if (apiPath.endsWith('/languages')) {
+      data = { default_language_code: 'ta_tanglish', languages: [] };
+    } else if (apiPath.endsWith('/notification-preferences/appointments')) {
+      const events = [
+        'pending_appointment',
+        'confirmed_appointment',
+        'cancelled_appointment',
+        'missed_appointment_actions',
+        'visited_appointment',
+        'reschedule_cancel_requests',
+      ];
+      data = {
+        appointment_notifications: Object.fromEntries(
+          events.map((event) => [event, { clinic_admin: false, doctor: false }]),
+        ),
+      };
+    } else if (apiPath.endsWith('/notification-preferences')) {
+      data = { whatsapp_phone: '9876543210', whatsapp_phone_verified: true };
     } else if (apiPath.endsWith('/doctor-services')) {
       data = { doctor_services: stage === 'ready' ? doctorServices : [] };
     } else if (apiPath.endsWith('/setup-guide')) {
@@ -459,7 +492,7 @@ for (const width of [1440, 390]) {
     await page.goto('/');
     await expect(page.getByRole('link', { name: 'Upgrade plan' })).toHaveAttribute(
       'href',
-      '/pricing',
+      '/settings#agent-settings',
     );
     const toggle = page.getByRole('switch', { name: 'AI Voice Agent' });
     await expect(toggle).toBeDisabled();
@@ -476,6 +509,68 @@ for (const width of [1440, 390]) {
     await expect(toggle).toBeChecked();
   });
 }
+
+test('Home upgrade opens Agent settings and sends the requested plan', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await mockClinicSetupApi(page, 'ready');
+  const clinicApi = `**/api/backend/v1/clinics/${CLINIC_ID}`;
+  await page.route(`${clinicApi}/usage/today`, (route) =>
+    route.fulfill({
+      json: success({
+        usage: {
+          date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }),
+          reset_at: new Date(Date.now() + 60_000).toISOString(),
+          plan_name: 'Basic',
+          included_voice_minutes: 30,
+          used_voice_seconds: 1801,
+          agent_limit_reached: true,
+        },
+      }),
+    }),
+  );
+  const attempts: Array<{ request_id: string; requested_plan: string }> = [];
+  await page.route(`${clinicApi}/subscription/upgrade-request`, async (route) => {
+    expect(route.request().method()).toBe('POST');
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) {
+      await route.fulfill({
+        status: 503,
+        json: { error: { code: 'TEMPORARILY_UNAVAILABLE', message: 'Please try again.' } },
+      });
+      return;
+    }
+    await route.fulfill({ status: 202, json: success({ submitted: true }) });
+  });
+
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Upgrade plan' }).click();
+  await expect(page).toHaveURL(/\/settings#agent-settings$/);
+  const agentSettings = page.locator('#agent-settings');
+  await expect(agentSettings.getByRole('heading', { name: 'Agent settings' })).toBeInViewport();
+  await expect(agentSettings.getByText('Basic', { exact: true })).toBeVisible();
+  await agentSettings.getByRole('button', { name: 'Upgrade plan' }).click();
+  await expect(
+    agentSettings.getByText('AI Voice Agent quota upgrade request — Basic'),
+  ).toBeVisible();
+  await expect(agentSettings.getByText('vaidhyaaenterprise@gmail.com')).toBeVisible();
+  const send = agentSettings.getByRole('button', { name: 'Send request' });
+  const requestedPlan = agentSettings.getByRole('textbox', { name: 'Requested plan' });
+  await expect(send).toBeDisabled();
+  expect(attempts).toHaveLength(0);
+  await requestedPlan.fill('Custom with 90 minutes per day');
+  await expectNoPageOverflow(page);
+  await send.click();
+  await expect(agentSettings.getByRole('alert')).toBeVisible();
+  await expect(requestedPlan).toHaveValue('Custom with 90 minutes per day');
+  await send.click();
+  await expect(agentSettings.getByRole('status')).toHaveText('Upgrade request submitted.');
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual({
+    request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    requested_plan: 'Custom with 90 minutes per day',
+  });
+  expect(attempts[1]).toEqual(attempts[0]);
+});
 
 test('getting-started link opens the real doctor editor without saving data', async ({ page }) => {
   await mockClinicSetupApi(page);

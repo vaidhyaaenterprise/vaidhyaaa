@@ -3,6 +3,7 @@ import type {
   ClinicDailyVoiceUsageResponse,
   ClinicPlanLimits,
   ClinicSubscriptionPlan,
+  ClinicSubscriptionUpgradeRequest,
   ClinicUsageResponse,
   ScheduleConflictItem,
 } from '@vaidya/shared';
@@ -54,6 +55,16 @@ export async function fetchClinicSubscription(clinicId: string, signal?: AbortSi
     signal,
   );
   return data.subscription;
+}
+
+export async function requestClinicSubscriptionUpgrade(
+  clinicId: string,
+  payload: ClinicSubscriptionUpgradeRequest,
+) {
+  return apiPost<{ submitted: true }>(
+    clinicPath(clinicId, '/subscription/upgrade-request'),
+    payload,
+  );
 }
 
 export async function fetchClinicUsage(clinicId: string, signal?: AbortSignal) {

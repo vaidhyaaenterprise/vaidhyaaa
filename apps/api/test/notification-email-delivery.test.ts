@@ -352,6 +352,42 @@ describe('notification email delivery', () => {
     expect(messaging.sendWhatsApp).not.toHaveBeenCalled();
   });
 
+  it('renders the current and requested plans in the internal upgrade request email', async () => {
+    repository.claimForProcessing.mockResolvedValueOnce({
+      ...event,
+      channel: 'email',
+      recipientType: 'platform_admin',
+      recipientEmail: 'vaidhyaaenterprise@gmail.com',
+      eventType: 'clinic.subscription_upgrade_requested',
+      templateKey: 'clinic.subscription_upgrade_requested',
+      payloadJson: {
+        clinic_name: 'Example Clinic',
+        clinic_number: '1003',
+        current_plan: 'Basic',
+        daily_agent_minutes_limit: '30',
+        requested_plan: 'Custom with 90 minutes & <more doctors>',
+        requester_name: 'Clinic Admin',
+        requester_email: 'admin@example.test',
+        patient_name: 'UNRELATED_PATIENT',
+      },
+    });
+    await service.deliverNotificationEvent(CLINIC_ID, EVENT_ID);
+
+    expect(email.sendNotificationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'vaidhyaaenterprise@gmail.com',
+        subject: 'AI Voice Agent quota upgrade request — Basic',
+        html: expect.stringContaining('Custom with 90 minutes &amp; &lt;more doctors&gt;'),
+        text: expect.stringContaining('Requested plan: Custom with 90 minutes & <more doctors>'),
+      }),
+    );
+    const sent = email.sendNotificationEmail.mock.calls[0]![0];
+    expect(sent.text).toContain('Current plan: Basic');
+    expect(sent.text).toContain('Clinic number: 1003');
+    expect(sent.text).toContain('Daily AI call allowance (minutes): 30');
+    expect(sent.text).not.toContain('UNRELATED_PATIENT');
+  });
+
   it('escapes major-update fields and excludes unrelated patient and clinical data', async () => {
     repository.claimForProcessing.mockResolvedValue({
       ...event,
