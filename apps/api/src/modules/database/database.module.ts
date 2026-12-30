@@ -14,7 +14,12 @@ import { DatabaseLifecycleService } from './database-lifecycle.service';
 export const DATABASE_CONNECTION = Symbol('DATABASE_CONNECTION');
 
 export function apiDatabasePoolLimit(environment: NodeJS.ProcessEnv): 1 | 10 {
-  return environment.VERCEL_ENV === 'preview' && environment.VERCEL_GIT_COMMIT_REF === 'develop_prem'
+  if (environment.VERCEL_ENV === 'production') {
+    return 10;
+  }
+
+  return environment.VERCEL_ENV === 'preview' &&
+    environment.VERCEL_GIT_COMMIT_REF === 'develop_prem'
     ? 10
     : 1;
 }

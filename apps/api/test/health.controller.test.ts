@@ -20,14 +20,15 @@ function createSubject(infraStatus: InfraHealthStatus) {
   };
 }
 
-describe('develop_prem database pool', () => {
+describe('API database pool', () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it.each([
     ['preview', 'develop_prem', 10],
     ['preview', 'main', 1],
     ['preview', undefined, 1],
-    ['production', 'develop_prem', 1],
+    ['production', 'main', 10],
+    ['production', undefined, 10],
     [undefined, 'develop_prem', 1],
   ] as const)('sets the pool limit for %s on %s', (environment, ref, limit) => {
     vi.stubEnv('VERCEL_ENV', environment);

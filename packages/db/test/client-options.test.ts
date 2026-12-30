@@ -21,8 +21,9 @@ describe('database client options', () => {
       },
     });
 
-    // Postgres.js is lazy, so ending this unused client does not open a network
-    // connection. This keeps the test focused on configuration only.
-    await closeDatabaseConnection(connection);
-  });
+      // Postgres.js is lazy, so ending this unused client does not open a network
+      // connection. This keeps the test focused on configuration only.
+      await closeDatabaseConnection(connection);
+    },
+  );
 });
