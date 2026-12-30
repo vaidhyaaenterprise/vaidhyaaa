@@ -45,6 +45,18 @@ function isUniqueConstraintViolation(error: unknown): boolean {
   );
 }
 
+function doctorLoginLimitError(error: unknown): AppError | undefined {
+  if (typeof error !== 'object' || error === null) return;
+  const databaseError = error as { code?: string; constraint_name?: string; cause?: unknown };
+  const cause = (databaseError.cause ?? databaseError) as typeof databaseError;
+  if (cause.code === '23514' && cause.constraint_name === 'clinic_doctor_login_limit') {
+    return new AppError(
+      'CONFLICT',
+      'Doctor login limit reached. Upgrade your plan or revoke a doctor login.',
+    );
+  }
+}
+
 @Injectable()
 export class ClinicUsersService {
   private readonly repos: Repositories;
@@ -60,10 +72,15 @@ export class ClinicUsersService {
 
   async listUsers(clinicId: string) {
     await this.dbService.findClinicById(clinicId);
-    const [clinic] = await this.repos.clinics.findClinicUniqueNumber(clinicId);
+    const [[clinic], users, [subscription]] = await Promise.all([
+      this.repos.clinics.findClinicUniqueNumber(clinicId),
+      this.repos.auth.listClinicUsers(clinicId),
+      this.repos.platform.findClinicSubscription(clinicId),
+    ]);
     return {
-      users: await this.repos.auth.listClinicUsers(clinicId),
+      users,
       clinicLoginNumber: clinic?.uniqueNumber ?? null,
+      doctorLoginLimit: subscription?.doctorLoginLimit ?? null,
     };
   }
 
@@ -138,7 +155,7 @@ export class ClinicUsersService {
       if (isUniqueConstraintViolation(error)) {
         throw new AppError('CONFLICT', 'A user with that email or phone already exists.');
       }
-      throw error;
+      throw doctorLoginLimitError(error) ?? error;
     }
   }
 
@@ -225,7 +242,7 @@ export class ClinicUsersService {
       if (isUniqueConstraintViolation(error)) {
         throw this.usernameConflict();
       }
-      throw error;
+      throw doctorLoginLimitError(error) ?? error;
     }
   }
 

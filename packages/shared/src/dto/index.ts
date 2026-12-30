@@ -206,14 +206,22 @@ export {
 } from './conflicts';
 
 export {
+  CLINIC_SUBSCRIPTION_PLANS,
+  PORTAL_ACTIVITY_RETENTION_DAYS,
+  clinicDailyVoiceUsageResponseSchema,
   clinicLanguageItemSchema,
   clinicLanguagesResponseSchema,
+  clinicPlanLimitsSchema,
+  clinicSubscriptionPlanSchema,
   clinicSubscriptionResponseSchema,
   clinicUsageResponseSchema,
   platformSubscriptionChangeSchema,
   replaceClinicLanguagesSchema,
   supportedLanguageResponseSchema,
+  type ClinicDailyVoiceUsageResponse,
   type ClinicLanguagesResponse,
+  type ClinicPlanLimits,
+  type ClinicSubscriptionPlan,
   type ClinicSubscriptionResponse,
   type ClinicUsageResponse,
   type PlatformSubscriptionChangeInput,

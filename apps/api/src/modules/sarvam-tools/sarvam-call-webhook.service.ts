@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
@@ -6,6 +6,8 @@ import type { ApiEnv } from '@vaidya/config';
 import { createRepositories, type DatabaseConnection } from '@vaidya/db';
 import { AppError, CALL_HISTORY_RETENTION_DAYS, timestamptzSchema } from '@vaidya/shared';
 import { API_ENV } from '../../config/api-config.module';
+import { scheduleBackgroundWork } from '../../common/jobs/background-work';
+import { ClinicAgentDeploymentService } from '../clinic-setup/clinic-agent-deployment.service';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { SARVAM_INTERACTION_ID_PATTERN } from './sarvam-tool-headers';
 
@@ -60,10 +62,13 @@ function verifySignature(
 @Injectable()
 export class SarvamCallWebhookService {
   private readonly repos;
+  private readonly logger = new Logger(SarvamCallWebhookService.name);
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
     @Inject(API_ENV) private readonly env: ApiEnv,
+    @Inject(ClinicAgentDeploymentService)
+    private readonly agentDeployment: ClinicAgentDeploymentService,
   ) {
     this.repos = createRepositories(connection.db);
   }
@@ -98,6 +103,14 @@ export class SarvamCallWebhookService {
       deployment_id,
     );
     if (!clinic) throw new AppError('NOT_FOUND', 'Sarvam deployment is not linked to a clinic.');
+
+    scheduleBackgroundWork(async () => {
+      try {
+        await this.agentDeployment.syncVoiceUsage(clinic.id, true);
+      } catch {
+        this.logger.warn('Could not refresh the clinic voice usage after a Sarvam call.');
+      }
+    });
 
     const turns = (interaction_transcript ?? []).flatMap((turn, turnIndex) => {
       const transcriptText =

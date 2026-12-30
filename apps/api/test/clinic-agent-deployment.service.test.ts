@@ -11,6 +11,7 @@ import {
   type SarvamDeploymentRow,
 } from '@vaidya/db';
 import { ClinicAgentDeploymentService } from '../src/modules/clinic-setup/clinic-agent-deployment.service';
+import type { ClinicSubscriptionService } from '../src/modules/clinic-setup/clinic-subscription.service';
 import type { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
 import {
   SarvamDeploymentError,
@@ -228,7 +229,11 @@ function harness(enabled = false, initialDeployment?: SarvamDeploymentRow) {
       },
     };
   };
-  registry.resolve.mockImplementation((db: object) => ({ sarvamDeployments: repository(db) }));
+  const findClinicSubscription = vi.fn().mockResolvedValue([]);
+  registry.resolve.mockImplementation((db: object) => ({
+    sarvamDeployments: repository(db),
+    platform: { findClinicSubscription },
+  }));
   const withTransaction = vi.fn(async (work: (tx: Database) => Promise<unknown>) => {
     const store = cloneStore(state.store);
     const tx = {
@@ -323,8 +328,9 @@ function harness(enabled = false, initialDeployment?: SarvamDeploymentRow) {
     dbService as unknown as DatabaseService,
     provider as unknown as SarvamDeploymentProvider,
     {} as NotificationOutboxService,
+    { getTodayVoiceUsage: vi.fn().mockResolvedValue(null) } as unknown as ClinicSubscriptionService,
   );
-  return { service, state, provider, calls, events, withTransaction };
+  return { service, state, provider, calls, events, withTransaction, findClinicSubscription };
 }
 beforeEach(() => {
   vi.useFakeTimers();
@@ -333,6 +339,28 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('clinic voice deployment orchestration', () => {
+  it('blocks a direct enable request at the daily limit and pauses an active deployment', async () => {
+    const h = harness(true, deployment());
+    h.findClinicSubscription.mockResolvedValue([
+      {
+        dailyAgentMinutesLimit: 30,
+        currentAgentMinutes: 30,
+        agentUsageOn: '2026-12-01',
+        agentUsageDeploymentId: 'deployment-1',
+      },
+    ]);
+    await expect(h.service.apply(CLINIC, true, {}, ACTOR)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { reason: 'agent_minutes_exhausted' },
+    });
+    expect(h.provider.setStatus).not.toHaveBeenCalled();
+    await expect(h.service.apply(CLINIC, false, {}, null)).resolves.toMatchObject({
+      agentEnabled: false,
+    });
+    expect(h.provider.setStatus).toHaveBeenCalledWith('deployment-1', 'pause');
+    expect(h.state.store.audits.at(-1)).toMatchObject({ actorType: 'system' });
+  });
+
   it('commits a creation claim, performs HTTP outside the transaction, then saves ID before atomically enabling and auditing', async () => {
     const h = harness();
     await expect(

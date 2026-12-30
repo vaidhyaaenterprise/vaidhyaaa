@@ -1,6 +1,12 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { createRepositories, type DatabaseConnection, type Repositories } from '@vaidya/db';
-import { ADAPTER_TOKENS, AppError, JOB_TYPES, type JobRegistry } from '@vaidya/shared';
+import {
+  ADAPTER_TOKENS,
+  AppError,
+  JOB_TYPES,
+  PORTAL_ACTIVITY_RETENTION_DAYS,
+  type JobRegistry,
+} from '@vaidya/shared';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { doctorActivityCutoff } from './doctor-activity.time';
 
@@ -27,7 +33,7 @@ export class DoctorActivityRetentionService implements OnModuleInit {
     while (Date.now() - started < 20_000) {
       const rows = await this.repos.doctorActivity.deleteExpired(cutoff, 500);
       deleted += rows.length;
-      if (rows.length < 500) return { deleted, retention_months: 3 };
+      if (rows.length < 500) return { deleted, retention_days: PORTAL_ACTIVITY_RETENTION_DAYS };
     }
     throw new AppError('INTERNAL_ERROR', 'Activity-log cleanup is incomplete and must be retried.', { deleted });
   }

@@ -52,6 +52,110 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('Sarvam interaction usage', () => {
+  const input = {
+    orgId: 'org-test',
+    workspaceId: 'workspace-test',
+    deploymentId: 'deployment-test',
+    start: new Date('2026-12-29T18:30:00.000Z'),
+    end: new Date('2026-12-30T18:29:59.999Z'),
+  };
+
+  function interaction(id: string, duration: number | null, deploymentId = input.deploymentId) {
+    return {
+      interaction_id: id,
+      deployment_id: deploymentId,
+      duration_in_seconds: duration,
+      user_contact: 'sensitive-call-data',
+    };
+  }
+
+  it('sums durations across pages and keeps the deployment and date filters fixed', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [interaction('one', 30.6409969329834)],
+          next_page_uri: '?offset=1000&filter_conditions=other-deployment',
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [
+            interaction('one', 30.6409969329834),
+            interaction('two', 28.423946380615234),
+            interaction('three', null),
+          ],
+          next_page_uri: '',
+        }),
+      );
+    const provider = new SarvamDeploymentProvider(environment({ sarvam_app_version: undefined }));
+    await expect(provider.getInteractionDurationSeconds(input)).resolves.toBeCloseTo(
+      59.064943313598634,
+    );
+    await expect(provider.getInteractionDurationSeconds(input)).resolves.toBeCloseTo(
+      59.064943313598634,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const first = new URL(fetchMock.mock.calls[0]![0]);
+    const second = new URL(fetchMock.mock.calls[1]![0]);
+    expect(first.origin + first.pathname).toBe(
+      'https://apps.sarvam.ai/api/analytics/v1/org-test/workspace-test/app-test/interactions',
+    );
+    expect(first.searchParams.get('start_datetime')).toBe(input.start.toISOString());
+    expect(first.searchParams.get('end_datetime')).toBe(input.end.toISOString());
+    expect(first.searchParams.get('limit')).toBe('1000');
+    expect(JSON.parse(first.searchParams.get('filter_conditions')!)).toEqual([
+      { field: 'deployment_id', operator: 'equals', value: input.deploymentId },
+    ]);
+    expect(second.searchParams.get('offset')).toBe('1000');
+    second.searchParams.delete('offset');
+    expect(second.href).toBe(first.href);
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({
+      redirect: 'error',
+      headers: { 'X-API-Key': AUTHORING_KEY },
+    });
+  });
+
+  it('uses a fresh request after the clinic day changes', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({ items: [interaction('one', 1800)], next_page_uri: '' }),
+      )
+      .mockResolvedValueOnce(Response.json({ items: [], next_page_uri: '' }));
+    const provider = new SarvamDeploymentProvider(environment());
+    await expect(provider.getInteractionDurationSeconds(input)).resolves.toBe(1800);
+    await expect(
+      provider.getInteractionDurationSeconds({
+        ...input,
+        start: new Date('2026-12-30T18:30:00.000Z'),
+        end: new Date('2026-12-31T18:29:59.999Z'),
+      }),
+    ).resolves.toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects deployments outside the configured workspace before fetching', async () => {
+    const provider = new SarvamDeploymentProvider(environment());
+    await expect(
+      provider.getInteractionDurationSeconds({ ...input, workspaceId: 'other' }),
+    ).rejects.toMatchObject({ code: 'PROVIDER_FAILURE' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects interaction rows from another deployment', async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        items: [interaction('one', 30, 'other-deployment')],
+        next_page_uri: '',
+      }),
+    );
+    await expect(
+      new SarvamDeploymentProvider(environment()).getInteractionDurationSeconds(input),
+    ).rejects.toThrow('Call usage is temporarily unavailable.');
+  });
+});
+
 describe('Sarvam deployment authoring client', () => {
   it('returns only safe configuration and keeps authoring and model credentials separate', () => {
     const configuration = new SarvamDeploymentProvider(environment()).getConfiguration();

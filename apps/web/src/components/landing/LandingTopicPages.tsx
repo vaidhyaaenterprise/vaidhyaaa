@@ -2357,7 +2357,7 @@ function SecurityTopic() {
               <h3 className={styles.pageCardTitle}>{'Data does not sit around forever'}</h3>
               <p className={styles.pageCardBody}>
                 {
-                  'Call logs and transcripts are permanently deleted after 45 days by a daily cleanup job, and portal activity entries are kept for three calendar months.'
+                  'Call logs and transcripts are permanently deleted after 45 days by a daily cleanup job, and portal activity entries are kept for 60 days.'
                 }
               </p>
             </article>
@@ -2408,7 +2408,7 @@ function SecurityTopic() {
                   <th scope={'row'}>{'Portal activity log'}</th>
                   <td>
                     {
-                      'Administrator and doctor activity entries are kept for three calendar months.'
+                      'Administrator and doctor activity entries are kept for 60 days. The portal shows the activity window included in the clinic’s plan.'
                     }
                   </td>
                 </tr>
@@ -3850,7 +3850,7 @@ function PrivacyTopic() {
                       <th scope={'row'}>{'Portal activity log'}</th>
                       <td>
                         {
-                          'Administrator and doctor activity entries are kept for three calendar months.'
+                          'Administrator and doctor activity entries are kept for 60 days. The portal shows the activity window included in the clinic’s plan.'
                         }
                       </td>
                     </tr>

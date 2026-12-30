@@ -26,6 +26,7 @@ export async function fetchClinicUsers(clinicId: string, signal?: AbortSignal) {
   const data = await apiGet<{
     users: ClinicUserRow[];
     clinic_login_number?: string | number | null;
+    doctor_login_limit?: number | null;
   }>(`/v1/clinics/${clinicId}/users`, signal);
   return data;
 }

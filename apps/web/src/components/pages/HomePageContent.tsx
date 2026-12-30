@@ -8,6 +8,7 @@ import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
 import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
 import { AgentToggle } from '@/components/layout/AgentToggle';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { VoiceMinutesBalance } from '@/components/pages/VoiceMinutesBalance';
 import {
   ManualAppointmentModal,
   type ManualAppointmentData,
@@ -337,6 +338,11 @@ export function HomePageContent() {
   const [manualReferenceStatus, setManualReferenceStatus] = useState<ManualReferenceStatus>('idle');
   const [manualReferenceError, setManualReferenceError] = useState<string | null>(null);
   const [agentStatus, setAgentStatus] = useState('unknown');
+  const [usageLimit, setUsageLimit] = useState<{
+    clinicId: string;
+    reached: boolean | undefined;
+  } | null>(null);
+  const agentLimitReached = usageLimit?.clinicId === clinicId ? usageLimit?.reached : undefined;
   const [now, setNow] = useState(() => new Date());
   const [actionError, setActionError] = useState<string | null>(null);
   const [updatingAppointmentIds, setUpdatingAppointmentIds] = useState<Set<string>>(
@@ -804,7 +810,14 @@ export function HomePageContent() {
         actions={
           isAdmin && (
             <div className="relative flex min-w-0 flex-wrap items-center gap-2.5">
-              <AgentToggle setupStatus={agentSetupStatus} onRetrySetup={setup.refresh} />
+              {clinicId && (
+                <VoiceMinutesBalance clinicId={clinicId} onAgentLimitChange={setUsageLimit} />
+              )}
+              <AgentToggle
+                setupStatus={agentSetupStatus}
+                onRetrySetup={setup.refresh}
+                agentLimitReached={agentLimitReached}
+              />
               <button
                 ref={manualBookingButtonRef}
                 type="button"
@@ -858,7 +871,7 @@ export function HomePageContent() {
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-extrabold">
-                    Agent: {agentStatus}
+                    Agent: {agentLimitReached ? 'Daily limit reached' : agentStatus}
                   </span>
                 </div>
               </div>

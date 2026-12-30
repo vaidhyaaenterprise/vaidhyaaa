@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { DEFAULT_CLINIC_TIMEZONE } from '@vaidya/shared';
 
 import type { Database } from '../client';
@@ -52,6 +52,27 @@ function callTimestampFields(clinicId: string, values: Pick<CallWrite, 'startedA
 
 export class VoiceRepository {
   constructor(private readonly db: Database) {}
+
+  async sumCallDurationSeconds(clinicId: string, from: Date, to: Date) {
+    const occurredAt = sql`coalesce(${calls.startedAt}, ${calls.createdAt})`;
+    const duration = sql`coalesce(
+      ${calls.durationSeconds}, extract(epoch from ${calls.endedAt} - ${calls.startedAt}), 0
+    )`;
+    const [usage] = await this.db
+      .select({
+        seconds: sql<number>`coalesce(sum(greatest(0, ${duration})), 0)`.mapWith(Number),
+      })
+      .from(calls)
+      .where(
+        and(
+          eq(calls.clinicId, clinicId),
+          gte(occurredAt, sql.param(from, calls.startedAt)),
+          lt(occurredAt, sql.param(to, calls.startedAt)),
+          sql`${calls.outcome} is distinct from 'forwarded'`,
+        ),
+      );
+    return Math.floor(usage?.seconds ?? 0);
+  }
 
   findTelephonyByProviderNumber(provider: string, providerNumber: string) {
     return this.db

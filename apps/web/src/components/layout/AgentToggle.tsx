@@ -24,6 +24,7 @@ function agentSnapshot(clinicId: string, settings: ClinicSettingsResponse) {
   return {
     clinicId,
     enabled: settings.agent_enabled,
+    limitReached: settings.agent_limit_reached,
     numberRequired:
       settings.agent_number_required ?? (!settings.agent_phone_number && !settings.agent_enabled),
     numberRequested: Boolean(settings.agent_number_requested_at),
@@ -33,9 +34,11 @@ function agentSnapshot(clinicId: string, settings: ClinicSettingsResponse) {
 export function AgentToggle({
   setupStatus,
   onRetrySetup,
+  agentLimitReached,
 }: {
   setupStatus: SetupStatus;
   onRetrySetup?: () => void;
+  agentLimitReached?: boolean | undefined;
 }) {
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
@@ -108,10 +111,14 @@ export function AgentToggle({
   }, [clinicId, isAdmin, readAttempt]);
 
   const saved = snapshot?.clinicId === clinicId ? snapshot : null;
-  const enabled = saved?.enabled ?? false;
-  const canRequestNumber = saved?.numberRequired && !saved.numberRequested && !enabled;
-  const waitingForNumber = Boolean(saved?.numberRequired && saved.numberRequested && !enabled);
-  const needsActivation = Boolean(saved && !enabled && !saved.numberRequired);
+  const limitReached = agentLimitReached ?? saved?.limitReached ?? false;
+  const enabled = !limitReached && (saved?.enabled ?? false);
+  const canRequestNumber =
+    !limitReached && saved?.numberRequired && !saved.numberRequested && !enabled;
+  const waitingForNumber = Boolean(
+    !limitReached && saved?.numberRequired && saved.numberRequested && !enabled,
+  );
+  const needsActivation = Boolean(!limitReached && saved && !enabled && !saved.numberRequired);
   const canEnable = needsActivation && setupStatus === 'complete';
   const saving = pendingAction !== null;
 
@@ -182,21 +189,23 @@ export function AgentToggle({
 
   const status = !clinicId
     ? 'Select a clinic'
-    : pendingAction === 'enable'
-      ? 'Enabling…'
-      : pendingAction === 'pause'
-        ? 'Pausing…'
-        : loading
-          ? 'Loading…'
-          : !saved
-            ? 'Unavailable'
-            : enabled
-              ? 'Active'
-              : saved.numberRequired
-                ? saved.numberRequested
-                  ? 'Number requested'
-                  : 'Agent number needed'
-                : 'Inactive';
+    : limitReached
+      ? 'Daily limit reached'
+      : pendingAction === 'enable'
+        ? 'Enabling…'
+        : pendingAction === 'pause'
+          ? 'Pausing…'
+          : loading
+            ? 'Loading…'
+            : !saved
+              ? 'Unavailable'
+              : enabled
+                ? 'Active'
+                : saved.numberRequired
+                  ? saved.numberRequested
+                    ? 'Number requested'
+                    : 'Agent number needed'
+                  : 'Inactive';
   const showSetupMessage = needsActivation && !loading && !saving && setupStatus !== 'complete';
   const canRetryStatus = Boolean(clinicId && !loading && !saved);
 
@@ -244,12 +253,20 @@ export function AgentToggle({
             aria-describedby={
               error ? errorMessageId : showSetupMessage ? setupMessageId : undefined
             }
-            disabled={!clinicId || !saved || loading || saving || (!enabled && !canEnable)}
+            disabled={
+              limitReached || !clinicId || !saved || loading || saving || (!enabled && !canEnable)
+            }
             onClick={() => void handleAction(enabled ? 'pause' : 'enable')}
             className={`relative h-[26px] w-[46px] rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
               enabled ? 'bg-brand-700' : 'bg-slate-400'
             }`}
-            title={enabled ? 'Pause AI voice agent' : 'Enable AI voice agent'}
+            title={
+              limitReached
+                ? 'Upgrade your plan to enable the AI Voice Agent'
+                : enabled
+                  ? 'Pause AI voice agent'
+                  : 'Enable AI voice agent'
+            }
           >
             <span
               className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow-sm ${

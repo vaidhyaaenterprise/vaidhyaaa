@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { PORTAL_ACTIVITY_RETENTION_DAYS } from '@vaidya/shared';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { DateInput } from '@/components/ui/DateInput';
@@ -51,7 +52,10 @@ function queryFor(filters: Filters, adminMode: boolean, cursor?: string): Clinic
   };
 }
 
-function validateDates({ from, to }: Filters, { earliestDate, todayDate }: ActivityPage) {
+function validateDates(
+  { from, to }: Filters,
+  { earliestDate, todayDate, visibleDays }: ActivityPage,
+) {
   const futureFrom = from > todayDate;
   const futureTo = to > todayDate;
   if (futureFrom || futureTo) {
@@ -67,7 +71,7 @@ function validateDates({ from, to }: Filters, { earliestDate, todayDate }: Activ
     return {
       from: expiredFrom,
       to: expiredTo,
-      message: 'Choose dates within the last three months, up to today.',
+      message: `Choose dates within the last ${visibleDays ?? PORTAL_ACTIVITY_RETENTION_DAYS} days, up to today.`,
     };
   }
   if (from && to && from > to) {
@@ -216,9 +220,10 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
           <h1 className="text-[26px] font-black tracking-tight text-slate-900">Activity Log</h1>
           <p className="mt-1 text-sm text-slate-500">
             {adminMode
-              ? 'Clinic admin and doctor sign-outs and saved changes from the last three months.'
-              : 'Your sign-outs and saved changes from the last three months.'}{' '}
-            Recorded entries are read-only.
+              ? 'Clinic admin and doctor sign-outs and saved changes.'
+              : 'Your sign-outs and saved changes.'}{' '}
+            {page &&
+              `Your plan shows the last ${page.visibleDays ?? PORTAL_ACTIVITY_RETENTION_DAYS} days.`}
           </p>
         </div>
       </div>
@@ -325,8 +330,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
             ) : null}
             <p className="mt-3 text-xs text-slate-500">
               Filters update the activity list automatically. Select the same From and To date to
-              see one day. Choose dates within the last three months, up to today. Older logs are
-              automatically deleted.
+              see one day. Choose dates within your plan’s activity window, up to today.
               {page ? ` Dates and times use ${page.timezone}.` : ''}
             </p>
             {page && !filterError && refreshing ? (
@@ -382,7 +386,7 @@ export function ActivityLog({ mode }: { mode: 'doctor' | 'clinic_admin' }) {
                   }
                   description={
                     hasFilters
-                      ? 'Choose another date range or activity filter within the last three months.'
+                      ? 'Choose another date range or activity filter within your plan’s activity window.'
                       : adminMode
                         ? 'Sign-outs and saved changes by clinic admins and doctors will appear here.'
                         : 'Your sign-outs and saved changes will appear here.'

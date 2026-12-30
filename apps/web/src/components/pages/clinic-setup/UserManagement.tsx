@@ -124,6 +124,7 @@ export function UserManagement() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [users, setUsers] = useState<ClinicUser[]>([]);
+  const [doctorLoginLimit, setDoctorLoginLimit] = useState<number | null>(null);
   const [clinicLoginNumber, setClinicLoginNumber] = useState<string | null>(null);
   const [doctors, setDoctors] = useState<DoctorApiRow[]>([]);
   const [credentialModal, setCredentialModal] = useState<CredentialModalState>(null);
@@ -145,6 +146,7 @@ export function UserManagement() {
       if (!isAdmin || !clinicId) {
         if (request.isCurrent()) {
           setUsers([]);
+          setDoctorLoginLimit(null);
           setClinicLoginNumber(null);
           setDoctors([]);
           setLoading(false);
@@ -164,6 +166,7 @@ export function UserManagement() {
         ]);
         if (!request.isCurrent()) return false;
         setUsers(userData.users.map(mapUser));
+        setDoctorLoginLimit(userData.doctor_login_limit ?? null);
         setClinicLoginNumber(
           userData.clinic_login_number === null || userData.clinic_login_number === undefined
             ? null
@@ -241,6 +244,8 @@ export function UserManagement() {
     [users],
   );
   const userManagementBusy = preparingCreate || updatingUserId !== null;
+  const doctorLogins = users.filter((user) => user.role === 'doctor').length;
+  const doctorLimitReached = doctorLoginLimit !== null && doctorLogins >= doctorLoginLimit;
 
   const refreshAfterMutation = async () => {
     if (!isActive()) {
@@ -366,6 +371,11 @@ export function UserManagement() {
             <p className="mt-1 max-w-lg text-sm leading-5 text-slate-500">
               Create and manage secure logins for doctors and clinic administrators.
             </p>
+            {doctorLoginLimit !== null && (
+              <p className="mt-1 text-sm font-semibold text-slate-600">
+                {doctorLogins} of {doctorLoginLimit} doctor logins used
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -582,6 +592,7 @@ export function UserManagement() {
         <UserCredentialModal
           clinicLoginNumber={clinicLoginNumber}
           doctors={availableDoctors}
+          doctorLimitReached={doctorLimitReached}
           editingUser={credentialModal.kind === 'edit' ? credentialModal.user : null}
           onClose={closeCredentialModal}
           onCreate={handleCreate}

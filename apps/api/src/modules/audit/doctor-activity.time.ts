@@ -1,12 +1,7 @@
-/** Three calendar months, clamped at month end; never a configurable retention window. */
-export function doctorActivityCutoff(now: Date): Date {
-  const result = new Date(now);
-  const day = result.getUTCDate();
-  result.setUTCDate(1);
-  result.setUTCMonth(result.getUTCMonth() - 3);
-  const lastDay = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
-  result.setUTCDate(Math.min(day, lastDay));
-  return result;
+import { PORTAL_ACTIVITY_RETENTION_DAYS } from '@vaidya/shared';
+
+export function doctorActivityCutoff(now: Date, days = PORTAL_ACTIVITY_RETENTION_DAYS): Date {
+  return new Date(now.getTime() - days * 86_400_000);
 }
 
 export function activityDateInTimezone(instant: Date, timezone: string): string {

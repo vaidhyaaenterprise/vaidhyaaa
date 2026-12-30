@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { type ApiEnv } from '@vaidya/config';
 import { AppError } from '@vaidya/shared';
+import { z } from 'zod';
 import { API_ENV } from '../../config/api-config.module';
 import { getApiLogger } from '../logger/logger.service';
 
@@ -59,7 +60,20 @@ export type SarvamDeploymentConfiguration = {
 export const SARVAM_DEPLOYMENT_TIMEOUT_MS = 10_000;
 export const DEFAULT_SARVAM_CONNECTION_ID = '5bc23980-75-29d4b79e-28de';
 const BASE_URL = 'https://apps.sarvam.ai/api/app-authoring/v1';
+const ANALYTICS_URL = 'https://apps.sarvam.ai/api/analytics/v1';
+const ANALYTICS_CACHE_MS = 60_000;
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+const interactionUsagePageSchema = z.object({
+  items: z.array(
+    z.object({
+      interaction_id: z.string().min(1),
+      deployment_id: z.string(),
+      duration_in_seconds: z.number().finite().nonnegative().nullish(),
+    }),
+  ),
+  next_page_uri: z.string(),
+});
 
 function identifier(
   value: unknown,
@@ -106,6 +120,9 @@ function responseFailure(status: number): SarvamDeploymentError {
 
 @Injectable()
 export class SarvamDeploymentProvider {
+  private readonly usageCache = new Map<string, { expiresAt: number; result: Promise<number> }>();
+  private analyticsRetryAt = 0;
+
   constructor(@Inject(API_ENV) private readonly env: ApiEnv) {}
 
   getScope(): { orgId: string; workspaceId: string } {
@@ -132,6 +149,101 @@ export class SarvamDeploymentProvider {
         ? identifier(this.env.sarvam_connection_id, 'configuration_invalid')
         : DEFAULT_SARVAM_CONNECTION_ID,
     };
+  }
+
+  async getInteractionDurationSeconds(input: {
+    orgId: string;
+    workspaceId: string;
+    deploymentId: string;
+    start: Date;
+    end: Date;
+  }): Promise<number> {
+    const { orgId, workspaceId, apiKey } = this.authoringConfiguration();
+    const appId = identifier(this.env.sarvam_app_id, 'configuration_missing');
+    const deploymentId = identifier(input.deploymentId, 'invalid_input');
+    if (input.orgId !== orgId || input.workspaceId !== workspaceId) {
+      throw new AppError(
+        'PROVIDER_FAILURE',
+        'The clinic is linked to a different Sarvam workspace.',
+      );
+    }
+
+    const path = [orgId, workspaceId, appId].map(encodeURIComponent).join('/');
+    const url = new URL(`${ANALYTICS_URL}/${path}/interactions`);
+    url.searchParams.set('start_datetime', input.start.toISOString());
+    url.searchParams.set('end_datetime', input.end.toISOString());
+    url.searchParams.set(
+      'filter_conditions',
+      JSON.stringify([{ field: 'deployment_id', operator: 'equals', value: deploymentId }]),
+    );
+    url.searchParams.set('limit', '1000');
+
+    const key = url.href;
+    const now = Date.now();
+    const cached = this.usageCache.get(key);
+    if (cached && cached.expiresAt > now) return cached.result;
+    if (this.analyticsRetryAt > now) {
+      throw new AppError('PROVIDER_FAILURE', 'Call usage is temporarily unavailable.');
+    }
+
+    for (const [cachedKey, entry] of this.usageCache) {
+      if (entry.expiresAt <= now) this.usageCache.delete(cachedKey);
+    }
+    const result = this.sumInteractionPages(url, apiKey, deploymentId);
+    this.usageCache.set(key, { expiresAt: now + ANALYTICS_CACHE_MS, result });
+    return result;
+  }
+
+  private async sumInteractionPages(
+    url: URL,
+    apiKey: string,
+    deploymentId: string,
+  ): Promise<number> {
+    const signal = AbortSignal.timeout(SARVAM_DEPLOYMENT_TIMEOUT_MS);
+    const seen = new Set<string>();
+    let seconds = 0;
+    let offset = 0;
+
+    try {
+      for (;;) {
+        const response = await fetch(url.href, {
+          redirect: 'error',
+          signal,
+          headers: { Accept: 'application/json', 'X-API-Key': apiKey },
+        });
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => undefined);
+          if (response.status === 429) {
+            const retryAfter = Number(response.headers.get('Retry-After'));
+            const delay =
+              Number.isSafeInteger(retryAfter) && retryAfter > 0
+                ? retryAfter * 1000
+                : ANALYTICS_CACHE_MS;
+            this.analyticsRetryAt = Math.max(this.analyticsRetryAt, Date.now() + delay);
+          }
+          throw new Error('Analytics request failed');
+        }
+
+        const page = interactionUsagePageSchema.parse(await response.json());
+        for (const item of page.items) {
+          if (item.deployment_id !== deploymentId) throw new Error('Deployment mismatch');
+          if (seen.has(item.interaction_id)) continue;
+          seen.add(item.interaction_id);
+          seconds += item.duration_in_seconds ?? 0;
+        }
+        if (!page.next_page_uri) return seconds;
+
+        // Reuse only the next offset so pagination cannot change the requested clinic or date range.
+        const next = Number(new URLSearchParams(page.next_page_uri).get('offset'));
+        if (!page.next_page_uri.startsWith('?') || !Number.isSafeInteger(next) || next <= offset) {
+          throw new Error('Invalid analytics pagination');
+        }
+        offset = next;
+        url.searchParams.set('offset', String(offset));
+      }
+    } catch {
+      throw new AppError('PROVIDER_FAILURE', 'Call usage is temporarily unavailable.');
+    }
   }
 
   private authoringConfiguration() {

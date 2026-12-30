@@ -137,7 +137,7 @@ describe('DoctorActivityLog', () => {
     render(<DoctorActivityLog />);
     await screen.findByText('Marked an appointment as visited.');
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-08-20' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('within the last three months');
+    expect(screen.getByRole('alert')).toHaveTextContent('within the last 60 days');
     expect(screen.getByLabelText('From')).toHaveValue('20/08/2026');
     expect(fetchDoctorActivity).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-21' } });

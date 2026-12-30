@@ -35,6 +35,7 @@ type CreatedCredentials = {
 type UserCredentialModalProps = {
   clinicLoginNumber: string;
   doctors: DoctorApiRow[];
+  doctorLimitReached?: boolean;
   editingUser?: EditableClinicLogin | null;
   onClose: () => void;
   onCreate: (payload: CreateClinicUserLoginPayload) => Promise<{ username: string }>;
@@ -86,6 +87,7 @@ function CloseIcon() {
 export function UserCredentialModal({
   clinicLoginNumber,
   doctors,
+  doctorLimitReached = false,
   editingUser = null,
   onClose,
   onCreate,
@@ -97,7 +99,9 @@ export function UserCredentialModal({
   const dialogRef = useRef<HTMLElement>(null);
   const prefixInputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
-  const [role, setRole] = useState<'doctor' | 'admin'>(editingUser?.role ?? 'doctor');
+  const [role, setRole] = useState<'doctor' | 'admin'>(
+    editingUser?.role ?? (doctorLimitReached ? 'admin' : 'doctor'),
+  );
   const [doctorId, setDoctorId] = useState(editingUser?.doctorId ?? '');
   const [loginPrefix, setLoginPrefix] = useState(() =>
     extractLoginPrefix(editingUser?.username ?? null, clinicLoginNumber),
@@ -140,7 +144,7 @@ export function UserCredentialModal({
       (!passwordChanged || (passwordLongEnough && passwordMatches))
     : normalizedPrefix.length > 0 &&
       Boolean(clinicLoginNumber) &&
-      (role === 'admin' || Boolean(doctorId)) &&
+      (role === 'admin' || (!doctorLimitReached && Boolean(doctorId))) &&
       (role === 'admin' || phoneIsValid) &&
       passwordLongEnough &&
       passwordMatches;
@@ -382,8 +386,9 @@ export function UserCredentialModal({
                       key={option}
                       type="button"
                       onClick={() => selectRole(option)}
+                      disabled={option === 'doctor' && doctorLimitReached}
                       aria-pressed={role === option}
-                      className={`rounded-xl px-4 py-2.5 text-sm font-bold transition ${
+                      className={`rounded-xl px-4 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
                         role === option
                           ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200'
                           : 'text-slate-500 hover:text-slate-800'
@@ -393,6 +398,11 @@ export function UserCredentialModal({
                     </button>
                   ))}
                 </div>
+                {doctorLimitReached && (
+                  <p className="mt-2 text-xs text-slate-600">
+                    Doctor login limit reached. Upgrade your plan or revoke a doctor login.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="mb-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">

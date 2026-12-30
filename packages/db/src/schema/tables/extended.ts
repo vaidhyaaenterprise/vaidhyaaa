@@ -118,6 +118,9 @@ export const clinicUsageMonthly = pgTable(
     clinicId: uuid('clinic_id').notNull(),
     billingMonth: date('billing_month').notNull(),
     voiceCallCount: integer('voice_call_count').notNull().default(0),
+    voiceMinutesUsed: numeric('voice_minutes_used', { precision: 12, scale: 2 })
+      .notNull()
+      .default('0'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

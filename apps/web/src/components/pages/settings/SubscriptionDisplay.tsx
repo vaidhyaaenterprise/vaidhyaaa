@@ -15,6 +15,7 @@ const STATUS_CONFIG: Record<SubscriptionStatus, { label: string; classes: string
   expired: { label: 'Expired', classes: 'bg-red-50 text-red-700 border-red-300' },
   past_due: { label: 'Past Due', classes: 'bg-amber-50 text-amber-700 border-amber-300' },
   canceled: { label: 'Canceled', classes: 'bg-red-50 text-red-700 border-red-300' },
+  cancelled: { label: 'Cancelled', classes: 'bg-red-50 text-red-700 border-red-300' },
 };
 
 function UsageBar({ used, included }: { used: number; included: number }) {
