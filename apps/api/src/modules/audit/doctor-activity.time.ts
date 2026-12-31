@@ -4,12 +4,20 @@ export function doctorActivityCutoff(now: Date, days = PORTAL_ACTIVITY_RETENTION
   return new Date(now.getTime() - days * 86_400_000);
 }
 
-export function activityDateInTimezone(instant: Date, timezone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
+function dateFormatter(timezone: string) {
+  return new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(instant);
+  });
+}
+
+function formattedActivityDate(instant: Date, formatter: Intl.DateTimeFormat): string {
+  const parts = formatter.formatToParts(instant);
   const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)!.value;
   return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
+export function activityDateInTimezone(instant: Date, timezone: string): string {
+  return formattedActivityDate(instant, dateFormatter(timezone));
 }
 
 export function nextActivityDate(day: string): string {
@@ -21,11 +29,12 @@ export function nextActivityDate(day: string): string {
 /** First instant of a clinic-local date, including days with a daylight-saving transition. */
 export function activityDateStart(day: string, timezone: string): Date {
   const anchor = Date.parse(`${day}T00:00:00.000Z`);
+  const formatter = dateFormatter(timezone);
   let low = anchor - 36 * 60 * 60 * 1000;
   let high = anchor + 36 * 60 * 60 * 1000;
   while (low < high) {
     const middle = low + Math.floor((high - low) / 2);
-    if (activityDateInTimezone(new Date(middle), timezone) < day) low = middle + 1;
+    if (formattedActivityDate(new Date(middle), formatter) < day) low = middle + 1;
     else high = middle;
   }
   return new Date(low);

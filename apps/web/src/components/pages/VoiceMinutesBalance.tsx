@@ -8,6 +8,7 @@ import { refreshClinicSettings } from '@/lib/api/clinic-settings';
 import { fetchTodayVoiceUsage } from '@/lib/api/clinic-subscription';
 
 const USAGE_REFRESH_MS = 60_000;
+const INITIAL_USAGE_RECHECK_MS = 4_000;
 const minuteFormatter = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 const cardClass = 'w-40 min-w-0 max-w-full rounded-xl border border-brand-200 bg-white px-3 py-1.5';
 
@@ -19,28 +20,72 @@ function formatMinutes(seconds: number, roundWhole = Math.round): string {
 
 export function VoiceMinutesBalance({
   clinicId,
-  onAgentLimitChange,
+  initialUsage,
+  onUsageChange,
 }: {
   clinicId: string;
-  onAgentLimitChange?: (status: { clinicId: string; reached: boolean | undefined }) => void;
+  initialUsage?: ClinicDailyVoiceUsageResponse | null | undefined;
+  onUsageChange?: (status: {
+    clinicId: string;
+    usage: ClinicDailyVoiceUsageResponse | null;
+    reached: boolean | undefined;
+  }) => void;
 }) {
   const [snapshot, setSnapshot] = useState<{
     clinicId: string;
     usage: ClinicDailyVoiceUsageResponse | null;
     failed: boolean;
     limitReached: boolean | undefined;
-  } | null>(null);
+  } | null>(() =>
+    initialUsage === undefined
+      ? null
+      : {
+          clinicId,
+          usage: initialUsage,
+          failed: false,
+          limitReached: initialUsage?.agent_limit_reached,
+        },
+  );
 
   useEffect(() => {
     const controller = new AbortController();
     let pending = false;
     let resetTimer: number | undefined;
-    let limitReached: boolean | undefined;
+    let pendingUsageTimer: number | undefined;
+    let quickChecks = 0;
+    let limitReached = initialUsage?.agent_limit_reached;
 
     function clearExpiredUsage() {
       setSnapshot((current) =>
         current?.clinicId === clinicId ? { ...current, usage: null } : current,
       );
+    }
+
+    function showUsage(usage: ClinicDailyVoiceUsageResponse | null, requestedAt: number) {
+      window.clearTimeout(resetTimer);
+      window.clearTimeout(pendingUsageTimer);
+      if (usage) {
+        const resetAt = Date.parse(usage.reset_at);
+        const delay = resetAt - Date.now();
+        if (delay <= 0) {
+          clearExpiredUsage();
+          // An in-flight request can finish on the following day.
+          if (resetAt > requestedAt) resetTimer = window.setTimeout(refresh, 0);
+          return;
+        }
+        resetTimer = window.setTimeout(() => {
+          clearExpiredUsage();
+          quickChecks = 0;
+          void refresh();
+        }, delay);
+        if (usage.synced_at === null && !usage.agent_limit_reached && quickChecks < 2) {
+          quickChecks += 1;
+          pendingUsageTimer = window.setTimeout(refresh, INITIAL_USAGE_RECHECK_MS);
+        }
+      }
+
+      limitReached = usage?.agent_limit_reached;
+      setSnapshot({ clinicId, usage, failed: false, limitReached });
     }
 
     async function refresh() {
@@ -56,24 +101,7 @@ export function VoiceMinutesBalance({
           await refreshClinicSettings(clinicId, controller.signal);
           if (controller.signal.aborted) return;
         }
-        window.clearTimeout(resetTimer);
-        if (usage) {
-          const resetAt = Date.parse(usage.reset_at);
-          const delay = resetAt - Date.now();
-          if (delay <= 0) {
-            clearExpiredUsage();
-            // An in-flight request can finish on the following day.
-            if (resetAt > requestedAt) resetTimer = window.setTimeout(refresh, 0);
-            return;
-          }
-          resetTimer = window.setTimeout(() => {
-            clearExpiredUsage();
-            void refresh();
-          }, delay);
-        }
-
-        limitReached = usage?.agent_limit_reached;
-        setSnapshot({ clinicId, usage, failed: false, limitReached });
+        showUsage(usage, requestedAt);
       } catch {
         if (controller.signal.aborted) return;
         setSnapshot((current) =>
@@ -88,23 +116,31 @@ export function VoiceMinutesBalance({
       }
     }
 
-    void refresh();
+    if (
+      initialUsage === undefined ||
+      (initialUsage && Date.parse(initialUsage.reset_at) <= Date.now())
+    ) {
+      void refresh();
+    } else {
+      showUsage(initialUsage, Date.now());
+    }
     const interval = window.setInterval(refresh, USAGE_REFRESH_MS);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       controller.abort();
       window.clearInterval(interval);
       window.clearTimeout(resetTimer);
+      window.clearTimeout(pendingUsageTimer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [clinicId]);
+  }, [clinicId, initialUsage]);
 
   const current = snapshot?.clinicId === clinicId ? snapshot : null;
-  const usage = current?.usage;
+  const usage = current?.usage ?? null;
   const limitReached = current?.limitReached;
   useEffect(() => {
-    onAgentLimitChange?.({ clinicId, reached: limitReached });
-  }, [clinicId, limitReached, onAgentLimitChange]);
+    onUsageChange?.({ clinicId, usage, reached: limitReached });
+  }, [clinicId, limitReached, onUsageChange, usage]);
   if (!usage) {
     return current?.failed ? (
       <div role="status" className={cardClass}>
@@ -132,6 +168,18 @@ export function VoiceMinutesBalance({
         >
           Upgrade plan <span aria-hidden="true">→</span>
         </Link>
+      </div>
+    );
+  }
+
+  if (usage.synced_at === null) {
+    return (
+      <div role="status" className={cardClass}>
+        <p className="truncate text-xs font-semibold text-slate-600" title={usage.plan_name}>
+          {usage.plan_name}
+        </p>
+        <p className="text-sm font-extrabold text-brand-800">Checking usage…</p>
+        <p className="text-xs text-slate-600">{usage.included_voice_minutes} min daily allowance</p>
       </div>
     );
   }

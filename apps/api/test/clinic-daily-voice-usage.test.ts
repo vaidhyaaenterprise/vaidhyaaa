@@ -6,10 +6,13 @@ import { ClinicSubscriptionService } from '../src/modules/clinic-setup/clinic-su
 import type { NotificationOutboxService } from '../src/modules/notification/notification-outbox.service';
 
 const repos = vi.hoisted(() => ({
-  platform: { findClinicSubscriptionWithPlan: vi.fn(), saveDailyAgentUsage: vi.fn() },
+  platform: {
+    findClinicSubscriptionWithPlan: vi.fn(),
+    claimDailyAgentUsageRefresh: vi.fn(),
+    saveDailyAgentUsage: vi.fn(),
+  },
   clinics: { findClinicById: vi.fn() },
   auth: { findUserById: vi.fn() },
-  sarvamDeployments: { find: vi.fn() },
 }));
 
 vi.mock('@vaidya/db', async (importOriginal) => ({
@@ -18,31 +21,40 @@ vi.mock('@vaidya/db', async (importOriginal) => ({
 }));
 
 describe('clinic daily voice usage', () => {
-  const deployment = { orgId: 'org', workspaceId: 'workspace', deploymentId: 'clinic-deployment' };
-  let getInteractionDurationSeconds: ReturnType<typeof vi.fn>;
+  const deployment = { orgId: 'org', workspaceId: 'workspace', id: 'clinic-deployment' };
+  const plan = {
+    id: 'subscription-a',
+    status: 'active',
+    planName: 'Hospital plan',
+    includedVoiceMinutes: 30,
+    clinicActive: true,
+    timezone: 'Asia/Kolkata',
+    deployment,
+  };
+  let getInteractionUsage: ReturnType<typeof vi.fn>;
   let service: ClinicSubscriptionService;
   let enqueue: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    repos.platform.findClinicSubscriptionWithPlan.mockResolvedValue([
-      { status: 'active', planName: 'Hospital plan', includedVoiceMinutes: 30 },
-    ]);
-    repos.clinics.findClinicById.mockResolvedValue([{ timezone: 'Asia/Kolkata' }]);
-    repos.sarvamDeployments.find.mockResolvedValue(deployment);
+    vi.clearAllMocks();
+    repos.platform.findClinicSubscriptionWithPlan.mockResolvedValue([plan]);
+    repos.platform.claimDailyAgentUsageRefresh.mockResolvedValue([{ id: plan.id }]);
     repos.platform.saveDailyAgentUsage.mockImplementation(
-      async ({ date, deploymentId, minutes }) => [
+      async ({ date, deploymentId, minutes, callCount, checkedAt }) => [
         {
           agentUsageOn: date,
           agentUsageDeploymentId: deploymentId,
           currentAgentMinutes: minutes,
+          currentAgentCallCount: callCount,
+          agentUsageCheckedAt: checkedAt,
         },
       ],
     );
-    getInteractionDurationSeconds = vi.fn();
+    getInteractionUsage = vi.fn();
     enqueue = vi.fn().mockResolvedValue({ id: 'upgrade-email' });
     service = new ClinicSubscriptionService(
       {} as DatabaseConnection,
-      { getInteractionDurationSeconds } as unknown as SarvamDeploymentProvider,
+      { getInteractionUsage } as unknown as SarvamDeploymentProvider,
       { enqueue } as unknown as NotificationOutboxService,
     );
   });
@@ -51,51 +63,80 @@ describe('clinic daily voice usage', () => {
 
   it('switches dates and keeps the plan limit at midnight in the clinic timezone', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    getInteractionDurationSeconds
-      .mockResolvedValueOnce(59.06494331359863)
-      .mockResolvedValueOnce(0);
+    getInteractionUsage
+      .mockResolvedValueOnce({ appId: 'app', callCount: 2, durationSeconds: 59.06494331359863 })
+      .mockResolvedValueOnce({ appId: 'app', callCount: 0, durationSeconds: 0 });
 
     vi.setSystemTime(new Date('2026-12-30T18:29:59.999Z'));
-    await expect(service.getTodayVoiceUsage('clinic-a')).resolves.toEqual({
+    await expect(service.refreshVoiceUsage('clinic-a')).resolves.toEqual({
       date: '2026-12-30',
       reset_at: '2026-12-30T18:30:00.000Z',
       plan_name: 'Hospital plan',
       included_voice_minutes: 30,
       used_voice_seconds: 59.06494331359863,
+      call_count: 2,
+      synced_at: '2026-12-30T18:29:59.999Z',
       agent_limit_reached: false,
     });
-    expect(repos.sarvamDeployments.find).toHaveBeenCalledWith('clinic-a');
     expect(repos.platform.saveDailyAgentUsage).toHaveBeenCalledWith(
       expect.objectContaining({
         clinicId: 'clinic-a',
-        deploymentId: deployment.deploymentId,
+        subscriptionId: plan.id,
+        deploymentId: deployment.id,
+        appId: 'app',
         date: '2026-12-30',
+        callCount: 2,
       }),
     );
-    expect(getInteractionDurationSeconds).toHaveBeenNthCalledWith(1, {
-      ...deployment,
+    expect(getInteractionUsage).toHaveBeenNthCalledWith(1, {
+      orgId: deployment.orgId,
+      workspaceId: deployment.workspaceId,
+      deploymentId: deployment.id,
+      appId: null,
       start: new Date('2026-12-29T18:30:00.000Z'),
       end: new Date('2026-12-30T18:29:59.999Z'),
     });
 
     vi.setSystemTime(new Date('2026-12-30T18:30:00.000Z'));
-    await expect(service.getTodayVoiceUsage('clinic-a')).resolves.toMatchObject({
+    await expect(service.refreshVoiceUsage('clinic-a')).resolves.toMatchObject({
       date: '2026-12-31',
       reset_at: '2026-12-31T18:30:00.000Z',
       included_voice_minutes: 30,
       used_voice_seconds: 0,
     });
-    expect(getInteractionDurationSeconds).toHaveBeenNthCalledWith(2, {
-      ...deployment,
+    expect(getInteractionUsage).toHaveBeenNthCalledWith(2, {
+      orgId: deployment.orgId,
+      workspaceId: deployment.workspaceId,
+      deploymentId: deployment.id,
+      appId: null,
       start: new Date('2026-12-30T18:30:00.000Z'),
       end: new Date('2026-12-31T18:29:59.999Z'),
     });
   });
 
   it('does not request analytics until a Sarvam deployment is linked', async () => {
-    repos.sarvamDeployments.find.mockResolvedValue(null);
-    await expect(service.getTodayVoiceUsage('clinic-a')).resolves.toBeNull();
-    expect(getInteractionDurationSeconds).not.toHaveBeenCalled();
+    repos.platform.findClinicSubscriptionWithPlan.mockResolvedValueOnce([{ ...plan, deployment: null }]);
+    await expect(service.refreshVoiceUsage('clinic-a')).resolves.toBeNull();
+    expect(getInteractionUsage).not.toHaveBeenCalled();
+  });
+
+  it('returns saved usage while Sarvam is slow or another worker holds the refresh lease', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-30T12:00:00.000Z'));
+    repos.platform.findClinicSubscriptionWithPlan.mockResolvedValue([{
+      ...plan,
+      agentUsageDeploymentId: deployment.id,
+      agentUsageOn: '2026-12-30',
+      agentUsageCheckedAt: new Date('2026-12-30T11:58:00.000Z'),
+      currentAgentMinutes: 12.5,
+      currentAgentCallCount: 3,
+    }]);
+    repos.platform.claimDailyAgentUsageRefresh.mockResolvedValueOnce([]);
+    const saved = { included_voice_minutes: 30, call_count: 3, used_voice_seconds: 750 };
+    await expect(service.getStoredVoiceUsage('clinic-a')).resolves.toMatchObject({ usage: saved });
+    await expect(service.refreshVoiceUsage('clinic-a')).resolves.toMatchObject(saved);
+    expect(getInteractionUsage).not.toHaveBeenCalled();
+    expect(repos.platform.saveDailyAgentUsage).not.toHaveBeenCalled();
   });
 
   it('queues an upgrade email using the saved clinic plan and the administrator’s request', async () => {
@@ -144,6 +185,6 @@ describe('clinic daily voice usage', () => {
         requester_email: 'admin@example.test',
       },
     });
-    expect(getInteractionDurationSeconds).not.toHaveBeenCalled();
+    expect(getInteractionUsage).not.toHaveBeenCalled();
   });
 });

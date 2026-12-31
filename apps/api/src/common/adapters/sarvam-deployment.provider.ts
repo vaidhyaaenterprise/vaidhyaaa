@@ -75,6 +75,17 @@ const interactionUsagePageSchema = z.object({
   next_page_uri: z.string(),
 });
 
+type SarvamUsageRequest = {
+  orgId: string;
+  workspaceId: string;
+  deploymentId: string;
+  appId: string | null;
+  start: Date;
+  end: Date;
+};
+
+type SarvamInteractionUsage = { appId: string; callCount: number; durationSeconds: number };
+
 function identifier(
   value: unknown,
   reason: 'configuration_missing' | 'configuration_invalid' | 'invalid_input' | 'invalid_response',
@@ -120,7 +131,10 @@ function responseFailure(status: number): SarvamDeploymentError {
 
 @Injectable()
 export class SarvamDeploymentProvider {
-  private readonly usageCache = new Map<string, { expiresAt: number; result: Promise<number> }>();
+  private readonly usageCache = new Map<
+    string,
+    { expiresAt: number; result: Promise<SarvamInteractionUsage> }
+  >();
   private analyticsRetryAt = 0;
 
   constructor(@Inject(API_ENV) private readonly env: ApiEnv) {}
@@ -151,15 +165,8 @@ export class SarvamDeploymentProvider {
     };
   }
 
-  async getInteractionDurationSeconds(input: {
-    orgId: string;
-    workspaceId: string;
-    deploymentId: string;
-    start: Date;
-    end: Date;
-  }): Promise<number> {
+  async getInteractionUsage(input: SarvamUsageRequest): Promise<SarvamInteractionUsage> {
     const { orgId, workspaceId, apiKey } = this.authoringConfiguration();
-    const appId = identifier(this.env.sarvam_app_id, 'configuration_missing');
     const deploymentId = identifier(input.deploymentId, 'invalid_input');
     if (input.orgId !== orgId || input.workspaceId !== workspaceId) {
       throw new AppError(
@@ -168,17 +175,7 @@ export class SarvamDeploymentProvider {
       );
     }
 
-    const path = [orgId, workspaceId, appId].map(encodeURIComponent).join('/');
-    const url = new URL(`${ANALYTICS_URL}/${path}/interactions`);
-    url.searchParams.set('start_datetime', input.start.toISOString());
-    url.searchParams.set('end_datetime', input.end.toISOString());
-    url.searchParams.set(
-      'filter_conditions',
-      JSON.stringify([{ field: 'deployment_id', operator: 'equals', value: deploymentId }]),
-    );
-    url.searchParams.set('limit', '1000');
-
-    const key = url.href;
+    const key = JSON.stringify([deploymentId, input.appId, input.start, input.end]);
     const now = Date.now();
     const cached = this.usageCache.get(key);
     if (cached && cached.expiresAt > now) return cached.result;
@@ -189,23 +186,19 @@ export class SarvamDeploymentProvider {
     for (const [cachedKey, entry] of this.usageCache) {
       if (entry.expiresAt <= now) this.usageCache.delete(cachedKey);
     }
-    const result = this.sumInteractionPages(url, apiKey, deploymentId);
+    const result = this.loadInteractionUsage({ ...input, deploymentId }, apiKey);
     this.usageCache.set(key, { expiresAt: now + ANALYTICS_CACHE_MS, result });
     return result;
   }
 
-  private async sumInteractionPages(
-    url: URL,
+  private async loadInteractionUsage(
+    input: SarvamUsageRequest,
     apiKey: string,
-    deploymentId: string,
-  ): Promise<number> {
+  ): Promise<SarvamInteractionUsage> {
+    const startedAt = performance.now();
     const signal = AbortSignal.timeout(SARVAM_DEPLOYMENT_TIMEOUT_MS);
-    const seen = new Set<string>();
-    let seconds = 0;
-    let offset = 0;
-
     try {
-      for (;;) {
+      const get = async (url: URL) => {
         const response = await fetch(url.href, {
           redirect: 'error',
           signal,
@@ -221,28 +214,88 @@ export class SarvamDeploymentProvider {
                 : ANALYTICS_CACHE_MS;
             this.analyticsRetryAt = Math.max(this.analyticsRetryAt, Date.now() + delay);
           }
-          throw new Error('Analytics request failed');
+          throw responseFailure(response.status);
         }
+        return response.json() as Promise<unknown>;
+      };
 
-        const page = interactionUsagePageSchema.parse(await response.json());
+      const { deploymentId } = input;
+      const org = encodeURIComponent(input.orgId);
+      const workspace = encodeURIComponent(input.workspaceId);
+      let appId = input.appId;
+      if (!appId) {
+        const deployment = z
+          .object({ deployment_id: z.string(), app_id: z.string() })
+          .parse(
+            await get(new URL(
+              `${BASE_URL}/orgs/${org}/workspaces/${workspace}/deployments/${encodeURIComponent(deploymentId)}`,
+            )),
+          );
+        if (deployment.deployment_id !== deploymentId)
+          throw new SarvamDeploymentError('response_mismatch');
+        appId = deployment.app_id;
+      }
+      appId = identifier(appId, 'invalid_response');
+      const url = new URL(
+        `${ANALYTICS_URL}/${org}/${workspace}/${encodeURIComponent(appId)}/interactions`,
+      );
+      url.searchParams.set('start_datetime', input.start.toISOString());
+      url.searchParams.set('end_datetime', input.end.toISOString());
+      url.searchParams.set(
+        'filter_conditions',
+        JSON.stringify([{ field: 'deployment_id', operator: 'equals', value: deploymentId }]),
+      );
+      url.searchParams.set('limit', '1000');
+
+      const durations = new Map<string, number>();
+      let offset = 0;
+      for (;;) {
+        const page = interactionUsagePageSchema.parse(await get(url));
         for (const item of page.items) {
-          if (item.deployment_id !== deploymentId) throw new Error('Deployment mismatch');
-          if (seen.has(item.interaction_id)) continue;
-          seen.add(item.interaction_id);
-          seconds += item.duration_in_seconds ?? 0;
+          if (item.deployment_id !== deploymentId)
+            throw new SarvamDeploymentError('response_mismatch');
+          durations.set(
+            item.interaction_id,
+            Math.max(durations.get(item.interaction_id) ?? 0, item.duration_in_seconds ?? 0),
+          );
         }
-        if (!page.next_page_uri) return seconds;
+        if (!page.next_page_uri) break;
 
         // Reuse only the next offset so pagination cannot change the requested clinic or date range.
         const next = Number(new URLSearchParams(page.next_page_uri).get('offset'));
         if (!page.next_page_uri.startsWith('?') || !Number.isSafeInteger(next) || next <= offset) {
-          throw new Error('Invalid analytics pagination');
+          throw new SarvamDeploymentError('invalid_response');
         }
         offset = next;
         url.searchParams.set('offset', String(offset));
       }
-    } catch {
-      throw new AppError('PROVIDER_FAILURE', 'Call usage is temporarily unavailable.');
+      let durationSeconds = 0;
+      for (const seconds of durations.values()) durationSeconds += seconds;
+      getApiLogger().info('Sarvam call usage received', {
+        event: 'provider_request_completed',
+        provider: 'sarvam_analytics',
+        execution_time: performance.now() - startedAt,
+      });
+      return { appId, callCount: durations.size, durationSeconds };
+    } catch (error) {
+      const reason =
+        error instanceof SarvamDeploymentError
+          ? error.reason
+          : signal.aborted
+            ? 'timeout'
+            : error instanceof z.ZodError || error instanceof SyntaxError
+              ? 'invalid_response'
+              : 'network_error';
+      getApiLogger().warn('Sarvam call usage request failed', {
+        event: 'provider_request_failed',
+        provider: 'sarvam_analytics',
+        reason,
+        execution_time: performance.now() - startedAt,
+      });
+      throw new AppError('PROVIDER_FAILURE', 'Call usage is temporarily unavailable.', {
+        provider: 'sarvam_analytics',
+        reason,
+      });
     }
   }
 

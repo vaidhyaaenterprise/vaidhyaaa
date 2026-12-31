@@ -98,6 +98,8 @@ export const clinicDailyVoiceUsageResponseSchema = z.object({
   plan_name: z.string(),
   included_voice_minutes: z.number().int().nonnegative(),
   used_voice_seconds: z.number().finite().nonnegative(),
+  call_count: z.number().int().nonnegative().nullable().optional(),
+  synced_at: z.string().datetime().nullable().optional(),
   agent_limit_reached: z.boolean().optional(),
 });
 

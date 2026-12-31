@@ -64,9 +64,9 @@ export class ClinicSettingsService {
   }
 
   async getSettings(clinicId: string) {
-    await this.dbService.findClinicById(clinicId);
     const [settings] = await this.repos.clinics.findClinicSettings(clinicId);
     if (!settings) {
+      await this.dbService.findClinicById(clinicId);
       throw new AppError('NOT_FOUND', 'Clinic settings not found.', { clinic_id: clinicId });
     }
     return settings;
@@ -78,17 +78,17 @@ export class ClinicSettingsService {
   }
 
   async getClinicProfile(clinicId: string) {
-    await this.dbService.findClinicById(clinicId);
     const [profile] = await this.repos.clinics.getClinicLocation(clinicId);
     if (!profile) {
+      await this.dbService.findClinicById(clinicId);
       throw new AppError('NOT_FOUND', 'Clinic not found.', { clinic_id: clinicId });
     }
     return profile;
   }
 
   async getSetupGuide(clinicId: string) {
-    await this.dbService.findClinicById(clinicId);
     const [checklist] = await this.repos.clinics.findOnboardingChecklist(clinicId);
+    if (!checklist) await this.dbService.findClinicById(clinicId);
     return {
       completedOnce: completedClinicSetupOnce(checklist),
       bookingRulesConfirmed: Boolean(checklist?.bookingRulesConfirmedAt),

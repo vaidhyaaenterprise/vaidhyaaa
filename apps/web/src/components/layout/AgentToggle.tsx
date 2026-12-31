@@ -35,16 +35,21 @@ export function AgentToggle({
   setupStatus,
   onRetrySetup,
   agentLimitReached,
+  initialSettings,
 }: {
   setupStatus: SetupStatus;
   onRetrySetup?: () => void;
   agentLimitReached?: boolean | undefined;
+  initialSettings?: ClinicSettingsResponse | undefined;
 }) {
   const { effectiveRole } = useAuth();
   const clinicId = useActiveClinicId();
   const isAdmin = canToggleAgent(effectiveRole);
-  const [snapshot, setSnapshot] = useState<ReturnType<typeof agentSnapshot> | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initial = clinicId && initialSettings?.clinic_id === clinicId ? initialSettings : null;
+  const [snapshot, setSnapshot] = useState<ReturnType<typeof agentSnapshot> | null>(() =>
+    initial ? agentSnapshot(initial.clinic_id, initial) : null,
+  );
+  const [loading, setLoading] = useState(!initial);
   const [pendingAction, setPendingAction] = useState<AgentAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
@@ -69,7 +74,8 @@ export function AgentToggle({
     let current = true;
     let receivedUpdate = false;
     pendingMutationRef.current = null;
-    setSnapshot(null);
+    const prefetched = readAttempt === 0 ? initial : null;
+    setSnapshot(prefetched ? agentSnapshot(prefetched.clinic_id, prefetched) : null);
     setPendingAction(null);
     setError(null);
     if (!isAdmin || !clinicId) {
@@ -82,7 +88,7 @@ export function AgentToggle({
       mountedRef.current &&
       scopeRef.current.isAdmin &&
       scopeRef.current.clinicId === targetClinicId;
-    setLoading(true);
+    setLoading(!prefetched);
     const unsubscribe = subscribeClinicSettings((updatedClinicId, settings) => {
       if (updatedClinicId !== targetClinicId || !isCurrent()) return;
       receivedUpdate = true;
@@ -91,24 +97,26 @@ export function AgentToggle({
       setLoading(false);
       setError(null);
     });
-    void fetchClinicSettings(targetClinicId, controller.signal)
-      .then((settings) => {
-        if (!isCurrent() || receivedUpdate) return;
-        setSnapshot(agentSnapshot(targetClinicId, settings));
-      })
-      .catch((cause: unknown) => {
-        if (!isCurrent() || receivedUpdate || controller.signal.aborted) return;
-        setError(`Could not load voice agent status. ${formatAgentActivationError(cause)}`);
-      })
-      .finally(() => {
-        if (isCurrent() && !receivedUpdate) setLoading(false);
-      });
+    if (!prefetched) {
+      void fetchClinicSettings(targetClinicId, controller.signal)
+        .then((settings) => {
+          if (!isCurrent() || receivedUpdate) return;
+          setSnapshot(agentSnapshot(targetClinicId, settings));
+        })
+        .catch((cause: unknown) => {
+          if (!isCurrent() || receivedUpdate || controller.signal.aborted) return;
+          setError(`Could not load voice agent status. ${formatAgentActivationError(cause)}`);
+        })
+        .finally(() => {
+          if (isCurrent() && !receivedUpdate) setLoading(false);
+        });
+    }
     return () => {
       current = false;
       controller.abort();
       unsubscribe();
     };
-  }, [clinicId, isAdmin, readAttempt]);
+  }, [clinicId, initial, isAdmin, readAttempt]);
 
   const saved = snapshot?.clinicId === clinicId ? snapshot : null;
   const limitReached = agentLimitReached ?? saved?.limitReached ?? false;

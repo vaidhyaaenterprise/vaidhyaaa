@@ -510,6 +510,69 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('Home renders saved voice usage and the dashboard together on reload', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await mockClinicSetupApi(page, 'ready');
+  const clinicApi = `**/api/backend/v1/clinics/${CLINIC_ID}`;
+  const requested: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.includes(`/clinics/${CLINIC_ID}/`)) requested.push(url.pathname);
+  });
+  await page.route(`${clinicApi}/settings?include_agent_usage=true`, (route) =>
+    route.fulfill({
+      json: success({
+        settings: {
+          clinic_id: CLINIC_ID,
+          agent_enabled: true,
+          agent_number_required: false,
+          setup_completed_once: true,
+          booking_rules_confirmed: true,
+          agent_usage: {
+            date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }),
+            reset_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+            plan_name: 'Pro',
+            included_voice_minutes: 60,
+            used_voice_seconds: 12 * 60,
+            call_count: 4,
+            synced_at: new Date().toISOString(),
+            agent_limit_reached: false,
+          },
+        },
+      }),
+    }),
+  );
+  let releaseAppointments!: () => void;
+  const appointmentsGate = new Promise<void>((resolve) => { releaseAppointments = resolve; });
+  await page.route(`${clinicApi}/appointments/dashboard`, async (route) => {
+    await appointmentsGate;
+    await route.fallback();
+  });
+
+  await page.goto('/');
+  try {
+    await expect(page.getByText('Loading dashboard', { exact: true })).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'AI Voice Agent' })).toHaveCount(0);
+    await expect(page.getByText('48 min left')).toHaveCount(0);
+  } finally {
+    releaseAppointments();
+  }
+  const assertDashboard = async () => {
+    await expect(page.getByText('48 min left')).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'AI Voice Agent' })).toBeChecked();
+    await expect(page.getByRole('region', { name: "Today's summary" }).getByText('4', {
+      exact: true,
+    })).toBeVisible();
+  };
+  await assertDashboard();
+  requested.length = 0;
+  await page.reload();
+  await assertDashboard();
+  expect(requested.filter((path) => path.endsWith('/settings'))).toHaveLength(1);
+  expect(requested.some((path) => path.endsWith('/usage/today') || path.endsWith('/setup-guide'))).toBe(false);
+  await expectNoPageOverflow(page);
+});
+
 test('Home upgrade opens Agent settings and sends the requested plan', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 850 });
   await mockClinicSetupApi(page, 'ready');

@@ -16,6 +16,7 @@ import {
 } from '@vaidya/shared';
 
 import { SarvamDeploymentProvider } from '../../common/adapters/sarvam-deployment.provider';
+import { getApiLogger } from '../../common/logger/logger.service';
 import {
   activityDateInTimezone,
   activityDateStart,
@@ -26,6 +27,7 @@ import { NotificationOutboxService } from '../notification/notification-outbox.s
 import type { DatabaseConnection } from '@vaidya/db';
 
 const USAGE_PLAN_STATUSES = new Set(['active', 'trialing', 'manual_free']);
+const AGENT_USAGE_REFRESH_MS = 60_000;
 type ClinicSubscription = typeof clinicSubscriptions.$inferSelect;
 type AgentUsage = Pick<
   ClinicSubscription,
@@ -182,80 +184,112 @@ export class ClinicSubscriptionService {
     };
   }
 
-  async getTodayVoiceUsage(
-    clinicId: string,
-    managedOnly = false,
-  ): Promise<ClinicDailyVoiceUsageResponse | null> {
-    const [{ details, subscription }, [clinic], deployment] = await Promise.all([
-      this.readPlan(clinicId),
-      this.repos.clinics.findClinicById(clinicId),
-      this.repos.sarvamDeployments.find(clinicId),
-    ]);
-    const limit = details.limits?.daily_agent_minutes_limit ?? details.included_voice_minutes;
-    const deploymentId = deployment?.deploymentId ?? null;
+  private async readDailyVoiceUsage(clinicId: string) {
+    const plan = await this.readPlan(clinicId);
+    const { subscription } = plan;
+    const timezone = subscription.timezone ?? DEFAULT_CLINIC_TIMEZONE;
+    const checkedAt = new Date();
+    const date = activityDateInTimezone(checkedAt, timezone);
+    const deployment =
+      subscription.clinicActive && !subscription.clinicDeletedAt ? subscription.deployment : null;
+    return { ...plan, timezone, checkedAt, date, deployment };
+  }
+
+  private presentDailyVoiceUsage(
+    context: Awaited<ReturnType<ClinicSubscriptionService['readDailyVoiceUsage']>>,
+    saved: ClinicSubscription = context.subscription,
+  ): ClinicDailyVoiceUsageResponse | null {
+    const { details, date, timezone, deployment } = context;
+    const limit = saved.dailyAgentMinutesLimit ?? details.included_voice_minutes;
+    const deploymentId = deployment?.id ?? null;
     if (
-      !clinic ||
-      (!details.limits &&
-        (managedOnly || !USAGE_PLAN_STATUSES.has(details.status) || limit <= 0)) ||
+      (saved.dailyAgentMinutesLimit == null &&
+        (!USAGE_PLAN_STATUSES.has(details.status) || limit <= 0)) ||
       (!deploymentId && limit > 0)
     ) {
       return null;
     }
 
-    const timezone = clinic.timezone ?? DEFAULT_CLINIC_TIMEZONE;
-    const checkedAt = new Date();
-    const date = activityDateInTimezone(checkedAt, timezone);
-    const start = activityDateStart(date, timezone);
-    const resetAt = activityDateStart(nextActivityDate(date), timezone);
-    let saved: ClinicSubscription = subscription;
-    if (deployment && deploymentId && limit > 0) {
-      const seconds = await this.sarvam
-        .getInteractionDurationSeconds({
-          orgId: deployment.orgId,
-          workspaceId: deployment.workspaceId,
-          deploymentId,
-          start,
-          end: new Date(
-            managedOnly
-              ? Math.max(start.getTime() + 1, checkedAt.getTime())
-              : resetAt.getTime() - 1,
-          ),
-        })
-        .catch((error: unknown) => {
-          if (
-            !managedOnly &&
-            subscription.agentUsageOn === date &&
-            subscription.agentUsageDeploymentId === deploymentId
-          )
-            return null;
-          throw error;
-        });
-      if (seconds !== null) {
-        const [updated] = await this.repos.platform.saveDailyAgentUsage({
-          clinicId,
-          deploymentId,
-          date,
-          minutes: seconds / 60,
-          checkedAt,
-        });
-        const current = updated ?? (await this.repos.platform.findClinicSubscription(clinicId))[0];
-        if (!current) return null;
-        saved = current;
-      }
-    }
-
     const usedMinutes = currentAgentMinutes(saved, date, deploymentId);
-    const dailyLimit = saved.dailyAgentMinutesLimit ?? limit;
+    const current = saved.agentUsageOn === date && saved.agentUsageDeploymentId === deploymentId;
     return {
       date,
-      reset_at: resetAt.toISOString(),
+      reset_at: activityDateStart(nextActivityDate(date), timezone).toISOString(),
       plan_name: saved.subscriptionPlan
         ? CLINIC_SUBSCRIPTION_PLANS[saved.subscriptionPlan].name
         : details.plan_name,
-      included_voice_minutes: dailyLimit,
+      included_voice_minutes: limit,
       used_voice_seconds: usedMinutes * 60,
-      agent_limit_reached: saved.dailyAgentMinutesLimit != null && usedMinutes >= dailyLimit,
+      call_count: current ? saved.currentAgentCallCount ?? null : null,
+      synced_at: current ? saved.agentUsageCheckedAt?.toISOString() ?? null : null,
+      agent_limit_reached: saved.dailyAgentMinutesLimit != null && usedMinutes >= limit,
     };
+  }
+
+  async getStoredVoiceUsage(clinicId: string) {
+    const context = await this.readDailyVoiceUsage(clinicId);
+    const { subscription, deployment, checkedAt } = context;
+    return {
+      usage: this.presentDailyVoiceUsage(context),
+      refreshDue: Boolean(
+        deployment?.id &&
+        (!subscription.agentUsageSyncAfter || subscription.agentUsageSyncAfter <= checkedAt),
+      ),
+    };
+  }
+
+  async refreshVoiceUsage(clinicId: string, verifyBeforeEnable = false) {
+    const context = await this.readDailyVoiceUsage(clinicId);
+    const { subscription, deployment, checkedAt, date, timezone } = context;
+    if (!deployment?.id) return this.presentDailyVoiceUsage(context);
+    const deploymentId = deployment.id;
+    if (!verifyBeforeEnable) {
+      if (subscription.agentUsageSyncAfter && subscription.agentUsageSyncAfter > checkedAt) {
+        return this.presentDailyVoiceUsage(context);
+      }
+      const [claimed] = await this.repos.platform.claimDailyAgentUsageRefresh({
+        clinicId,
+        subscriptionId: subscription.id,
+        deploymentId,
+        now: checkedAt,
+        syncAfter: new Date(checkedAt.getTime() + AGENT_USAGE_REFRESH_MS),
+      });
+      if (!claimed) return this.presentDailyVoiceUsage(context);
+    }
+
+    const start = activityDateStart(date, timezone);
+    const resetAt = activityDateStart(nextActivityDate(date), timezone);
+    const totals = await this.sarvam.getInteractionUsage({
+      orgId: deployment.orgId,
+      workspaceId: deployment.workspaceId,
+      deploymentId,
+      appId:
+        subscription.agentUsageDeploymentId === deploymentId ? subscription.agentUsageAppId : null,
+      start,
+      end: new Date(
+        verifyBeforeEnable
+          ? Math.max(start.getTime() + 1, checkedAt.getTime())
+          : resetAt.getTime() - 1,
+      ),
+    });
+    const [saved] = await this.repos.platform.saveDailyAgentUsage({
+      clinicId,
+      subscriptionId: subscription.id,
+      deploymentId,
+      appId: totals.appId,
+      date,
+      minutes: totals.durationSeconds / 60,
+      callCount: totals.callCount,
+      checkedAt,
+    });
+    if (!saved) return (await this.getStoredVoiceUsage(clinicId)).usage;
+    getApiLogger().info('Clinic voice usage saved', {
+      event: 'clinic_voice_usage_synced',
+      clinic_id: clinicId,
+      usage_date: date,
+      call_count: totals.callCount,
+    });
+    return this.presentDailyVoiceUsage(context, saved);
   }
 
   async listSupportedLanguages() {

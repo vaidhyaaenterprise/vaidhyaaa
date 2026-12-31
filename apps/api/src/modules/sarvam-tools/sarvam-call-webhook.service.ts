@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
@@ -62,7 +62,6 @@ function verifySignature(
 @Injectable()
 export class SarvamCallWebhookService {
   private readonly repos;
-  private readonly logger = new Logger(SarvamCallWebhookService.name);
 
   constructor(
     @Inject(DATABASE_CONNECTION) connection: DatabaseConnection,
@@ -104,13 +103,7 @@ export class SarvamCallWebhookService {
     );
     if (!clinic) throw new AppError('NOT_FOUND', 'Sarvam deployment is not linked to a clinic.');
 
-    scheduleBackgroundWork(async () => {
-      try {
-        await this.agentDeployment.syncVoiceUsage(clinic.id, true);
-      } catch {
-        this.logger.warn('Could not refresh the clinic voice usage after a Sarvam call.');
-      }
-    });
+    scheduleBackgroundWork(() => this.agentDeployment.syncVoiceUsage(clinic.id));
 
     const turns = (interaction_transcript ?? []).flatMap((turn, turnIndex) => {
       const transcriptText =

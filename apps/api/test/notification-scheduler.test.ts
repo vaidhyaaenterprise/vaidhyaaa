@@ -8,6 +8,7 @@ import {
   dailyDigestReportDate,
 } from '../src/modules/notification/notification-scheduler.service';
 import { NotificationSchedulerController } from '../src/modules/notification/notification-scheduler.controller';
+import type { ClinicAgentDeploymentService } from '../src/modules/clinic-setup/clinic-agent-deployment.service';
 
 const now = new Date('2026-11-27T02:30:00.000Z');
 const appointment = {
@@ -407,18 +408,22 @@ describe('scheduled WhatsApp notifications', () => {
 
   it('rejects invalid cron credentials before scheduling anything', async () => {
     const run = vi.fn().mockResolvedValue({ remindersQueued: 1 });
-    const controller = new NotificationSchedulerController({
-      run,
-    } as unknown as NotificationSchedulerService);
+    const scheduleDueVoiceUsage = vi.fn();
+    const controller = new NotificationSchedulerController(
+      { run } as unknown as NotificationSchedulerService,
+      { scheduleDueVoiceUsage } as unknown as ClinicAgentDeploymentService,
+    );
     vi.stubEnv('CRON_SECRET', 'scheduler-test-secret');
     for (const credential of [undefined, '', 'Bearer wrong', 'scheduler-test-secret'])
       expect(() => controller.run(credential)).toThrow('A valid cron secret is required');
     expect(run).not.toHaveBeenCalled();
+    expect(scheduleDueVoiceUsage).not.toHaveBeenCalled();
     await expect(controller.run('Bearer scheduler-test-secret')).resolves.toEqual({
       remindersQueued: 1,
       reminderLeadHours: 3,
       dayBeforeReminderLeadHours: 24,
     });
+    expect(scheduleDueVoiceUsage).toHaveBeenCalledOnce();
     vi.stubEnv('CRON_SECRET', '');
     expect(() => controller.run('Bearer ')).toThrow('A valid cron secret is required');
   });
