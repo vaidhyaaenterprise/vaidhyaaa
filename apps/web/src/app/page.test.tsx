@@ -355,7 +355,7 @@ describe('HomePage dashboard', () => {
     render(<HomePageContent />);
 
     expect(screen.getByRole('heading', { name: /^home$/i })).toBeInTheDocument();
-    expect(screen.getByLabelText('AI Voice Agent status')).toBeInTheDocument();
+    expect(await screen.findByLabelText('AI Voice Agent status')).toBeInTheDocument();
     expect(await screen.findByText('Vaidhyaa dashboard for Clinic Admin')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Missed actions' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: "Today's summary" })).toBeInTheDocument();
@@ -496,6 +496,19 @@ describe('HomePage dashboard', () => {
     const today = getClinicDate(new Date(), 'Asia/Kolkata');
     const yesterday = shiftDate(today, -1);
     const tomorrow = shiftDate(today, 1);
+    const saved = await mockedFetchClinicSettings(CLINIC_ID);
+    mockedFetchClinicSettings.mockResolvedValue({
+      ...saved,
+      agent_usage: {
+        date: today,
+        reset_at: new Date(`${tomorrow}T00:00:00+05:30`).toISOString(),
+        plan_name: 'Pro',
+        included_voice_minutes: 60,
+        used_voice_seconds: 180,
+        call_count: 3,
+        synced_at: new Date().toISOString(),
+      },
+    });
     mockedFetchDashboardAppointments.mockResolvedValue(
       dashboardResponse([
         appointmentRow('today-pending', 'Today Pending', today, '09:30', 'pending_confirmation'),
@@ -539,7 +552,7 @@ describe('HomePage dashboard', () => {
     expect(screen.queryByText('Future Pending')).not.toBeInTheDocument();
     expect(screen.queryByText('Today Cancelled')).not.toBeInTheDocument();
     expect(within(todaySummary).getByText('Total calls')).toBeInTheDocument();
-    expect(within(todaySummary).getByText('0')).toBeInTheDocument();
+    expect(within(todaySummary).getByText('3')).toBeInTheDocument();
     expect(within(todaySummary).getByText('Pending confirmations')).toBeInTheDocument();
     expect(within(todaySummary).getByText('1')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Session' })).not.toBeInTheDocument();

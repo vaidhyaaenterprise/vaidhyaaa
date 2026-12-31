@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
@@ -32,6 +33,7 @@ import {
 
 import { ClinicSettingsService } from './clinic-settings.service';
 import { ClinicAgentNumberService } from './clinic-agent-number.service';
+import { ClinicAgentDeploymentService } from './clinic-agent-deployment.service';
 import { ClinicUsersService } from './clinic-users.service';
 
 function mapSettingsResponse(
@@ -174,27 +176,47 @@ export class ClinicSettingsController {
   constructor(
     @Inject(ClinicSettingsService) private readonly settingsService: ClinicSettingsService,
     @Inject(ClinicAgentNumberService) private readonly agentNumbers: ClinicAgentNumberService,
+    @Inject(ClinicAgentDeploymentService) private readonly agentDeployment: ClinicAgentDeploymentService,
   ) {}
 
-  private async settingsResponse(settings: Awaited<ReturnType<ClinicSettingsService['getSettings']>>) {
-    const [agentNumber, guide, agentLimitReached] = await Promise.all([
+  private async agentUsageResponse(clinicId: string, includeUsage: boolean) {
+    if (includeUsage) {
+      try {
+        const usage = await this.agentDeployment.getVoiceUsageSnapshot(clinicId);
+        return { agent_usage: usage, agent_limit_reached: usage?.agent_limit_reached ?? false };
+      } catch {
+        // Settings and the switch are still useful when the optional usage read fails.
+      }
+    }
+    return { agent_limit_reached: await this.settingsService.getAgentLimitReached(clinicId) };
+  }
+
+  private async settingsResponse(
+    settings: Awaited<ReturnType<ClinicSettingsService['getSettings']>>,
+    includeUsage = false,
+  ) {
+    const [agentNumber, guide, usage] = await Promise.all([
       this.agentNumbers.status(settings),
       this.settingsService.getSetupGuide(settings.clinicId),
-      this.settingsService.getAgentLimitReached(settings.clinicId),
+      this.agentUsageResponse(settings.clinicId, includeUsage),
     ]);
     return {
       settings: {
         ...mapSettingsResponse(settings, agentNumber, guide.bookingRulesConfirmed),
-        agent_limit_reached: agentLimitReached,
+        setup_completed_once: guide.completedOnce,
+        ...usage,
       },
     };
   }
 
   @Get()
   @ClinicAdmin()
-  async getSettings(@Param('clinicId') clinicId: string) {
+  async getSettings(
+    @Param('clinicId') clinicId: string,
+    @Query('include_agent_usage') includeAgentUsage?: string,
+  ) {
     const settings = await this.settingsService.getSettings(clinicId);
-    return this.settingsResponse(settings);
+    return this.settingsResponse(settings, includeAgentUsage === 'true');
   }
 
   @Post('agent-number-request')

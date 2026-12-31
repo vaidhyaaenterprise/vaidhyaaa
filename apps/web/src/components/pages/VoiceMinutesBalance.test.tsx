@@ -41,9 +41,24 @@ describe('VoiceMinutesBalance', () => {
     expect(screen.getByText(`${minutes} of 30 min used today`)).toBeInTheDocument();
   });
 
+  it('shows a pending snapshot while the server fetches the first usage of the day', async () => {
+    vi.mocked(fetchTodayVoiceUsage).mockResolvedValue({
+      ...usage, used_voice_seconds: 90, call_count: 2, synced_at: '2026-12-30T06:30:02.000Z',
+    });
+    render(
+      <VoiceMinutesBalance clinicId="clinic-a" initialUsage={{ ...usage, synced_at: null }} />,
+    );
+    expect(fetchTodayVoiceUsage).not.toHaveBeenCalled();
+    expect(screen.getByText('Checking usage…')).toBeInTheDocument();
+    expect(screen.queryByText('30 min left')).not.toBeInTheDocument();
+
+    await act(async () => vi.advanceTimersByTimeAsync(4_000));
+    expect(screen.getByText('2 of 30 min used today')).toBeInTheDocument();
+  });
+
   it('offers an upgrade at the exact limit and refreshes the switch before unlocking at midnight', async () => {
     vi.setSystemTime(new Date('2026-12-30T18:29:59.990Z'));
-    const onAgentLimitChange = vi.fn();
+    const onUsageChange = vi.fn();
     let confirmSettings!: () => void;
     vi.mocked(refreshClinicSettings).mockReturnValue(
       new Promise<void>((resolve) => {
@@ -60,7 +75,7 @@ describe('VoiceMinutesBalance', () => {
       });
 
     await act(async () => {
-      render(<VoiceMinutesBalance clinicId="clinic-a" onAgentLimitChange={onAgentLimitChange} />);
+      render(<VoiceMinutesBalance clinicId="clinic-a" onUsageChange={onUsageChange} />);
     });
     expect(screen.getByRole('link', { name: 'Upgrade plan' })).toHaveAttribute(
       'href',
@@ -73,10 +88,14 @@ describe('VoiceMinutesBalance', () => {
     });
     expect(fetchTodayVoiceUsage).toHaveBeenCalledTimes(2);
     expect(refreshClinicSettings).toHaveBeenCalledWith('clinic-a', expect.any(AbortSignal));
-    expect(onAgentLimitChange).toHaveBeenLastCalledWith({ clinicId: 'clinic-a', reached: true });
+    expect(onUsageChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ clinicId: 'clinic-a', reached: true }),
+    );
 
     await act(async () => confirmSettings());
-    expect(onAgentLimitChange).toHaveBeenLastCalledWith({ clinicId: 'clinic-a', reached: false });
+    expect(onUsageChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ clinicId: 'clinic-a', reached: false }),
+    );
     expect(screen.queryByRole('link', { name: 'Upgrade plan' })).not.toBeInTheDocument();
     expect(screen.getByText('30 min left')).toBeInTheDocument();
     expect(screen.getByText('0 of 30 min used today')).toBeInTheDocument();

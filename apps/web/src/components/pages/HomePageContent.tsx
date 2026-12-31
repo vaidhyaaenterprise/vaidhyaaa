@@ -3,6 +3,7 @@
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ClinicDailyVoiceUsageResponse } from '@vaidya/shared';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useClinicProfile } from '@/components/clinic/ClinicProfileProvider';
 import { ClinicGettingStarted } from '@/components/clinic/ClinicGettingStarted';
@@ -32,7 +33,11 @@ import {
   fetchServices,
   type CallbackRequestApiRow,
 } from '@/lib/api/clinic-clinical';
-import { fetchClinicSettings, subscribeClinicSettings } from '@/lib/api/clinic-settings';
+import {
+  fetchClinicSettings,
+  subscribeClinicSettings,
+  type ClinicSettingsResponse,
+} from '@/lib/api/clinic-settings';
 import { ApiRequestError, isAbortError } from '@/lib/api/client';
 import { formatCalendarDate } from '@/lib/clinic-time';
 import {
@@ -338,11 +343,18 @@ export function HomePageContent() {
   const [manualReferenceStatus, setManualReferenceStatus] = useState<ManualReferenceStatus>('idle');
   const [manualReferenceError, setManualReferenceError] = useState<string | null>(null);
   const [agentStatus, setAgentStatus] = useState('unknown');
-  const [usageLimit, setUsageLimit] = useState<{
+  const [dashboardSettings, setDashboardSettings] = useState<ClinicSettingsResponse | null>(null);
+  const [voiceUsage, setVoiceUsage] = useState<{
     clinicId: string;
+    usage: ClinicDailyVoiceUsageResponse | null;
     reached: boolean | undefined;
   } | null>(null);
-  const agentLimitReached = usageLimit?.clinicId === clinicId ? usageLimit?.reached : undefined;
+  const currentSettings = dashboardSettings?.clinic_id === clinicId ? dashboardSettings : null;
+  const initialVoiceUsage = currentSettings?.agent_usage;
+  const currentVoiceUsage = voiceUsage?.clinicId === clinicId ? voiceUsage : null;
+  const agentLimitReached = currentVoiceUsage
+    ? currentVoiceUsage.reached
+    : initialVoiceUsage?.agent_limit_reached;
   const [now, setNow] = useState(() => new Date());
   const [actionError, setActionError] = useState<string | null>(null);
   const [updatingAppointmentIds, setUpdatingAppointmentIds] = useState<Set<string>>(
@@ -373,8 +385,7 @@ export function HomePageContent() {
     });
   }, [clinicId, isAdmin]);
 
-  // Call inbox / emergency stats require backend endpoints not yet implemented (P04/P08).
-  const todayCalls = 0;
+  const todayCalls = (currentVoiceUsage ? currentVoiceUsage.usage : initialVoiceUsage)?.call_count;
   const emergencyAlerts = 0;
 
   const loadDashboard = useCallback(
@@ -392,6 +403,8 @@ export function HomePageContent() {
       if (includeSettings) {
         setLoading(true);
         setAgentStatus('unknown');
+        setDashboardSettings(null);
+        setVoiceUsage(null);
         setAppointmentSnapshot(null);
         setCallbackRequests([]);
       }
@@ -399,7 +412,7 @@ export function HomePageContent() {
       try {
         const settingsRequest =
           includeSettings && isAdmin
-            ? fetchClinicSettings(clinicId, signal).catch((error: unknown) => {
+            ? fetchClinicSettings(clinicId, signal, true).catch((error: unknown) => {
                 if (isAbortError(error)) {
                   throw error;
                 }
@@ -426,6 +439,7 @@ export function HomePageContent() {
         });
         setCallbackRequests(callbacks);
         if (settings) {
+          setDashboardSettings(settings);
           if (agentRevision === agentSettingsRevisionRef.current) {
             setAgentStatus(settings.agent_enabled ? 'active' : 'inactive');
           }
@@ -629,7 +643,8 @@ export function HomePageContent() {
         clinicProfileStatus === 'idle' ||
         clinicProfileStatus === 'loading'));
 
-  const canCheckSetup = isAdmin && Boolean(clinicId) && !dashboardLoading;
+  const setupCompleted = currentSettings?.setup_completed_once === true;
+  const canCheckSetup = isAdmin && Boolean(clinicId) && !dashboardLoading && !setupCompleted;
   const checkInitialSetup =
     canCheckSetup &&
     !actionError &&
@@ -790,13 +805,15 @@ export function HomePageContent() {
   const showSetupWelcome =
     checkInitialSetup && (unfinishedSetup !== null || (setup.status === 'loading' && !setup.data));
   const agentSetupStatus =
-    setup.status === 'error'
-      ? 'error'
-      : setup.status !== 'ready' || !setup.data
-        ? 'loading'
-        : unfinishedSetup
-          ? 'incomplete'
-          : 'complete';
+    setupCompleted
+      ? 'complete'
+      : setup.status === 'error'
+        ? 'error'
+        : setup.status !== 'ready' || !setup.data
+          ? 'loading'
+          : unfinishedSetup
+            ? 'incomplete'
+            : 'complete';
 
   return (
     <>
@@ -808,15 +825,22 @@ export function HomePageContent() {
             : 'What the receptionist or doctor needs to act on now.'
         }
         actions={
-          isAdmin && (
+          isAdmin && !dashboardLoading && (
             <div className="relative flex min-w-0 flex-wrap items-center gap-2.5">
               {clinicId && (
-                <VoiceMinutesBalance clinicId={clinicId} onAgentLimitChange={setUsageLimit} />
+                <VoiceMinutesBalance
+                  key={`usage:${clinicId}`}
+                  clinicId={clinicId}
+                  initialUsage={initialVoiceUsage}
+                  onUsageChange={setVoiceUsage}
+                />
               )}
               <AgentToggle
+                key={`agent:${clinicId}`}
                 setupStatus={agentSetupStatus}
                 onRetrySetup={setup.refresh}
                 agentLimitReached={agentLimitReached}
+                initialSettings={currentSettings ?? undefined}
               />
               <button
                 ref={manualBookingButtonRef}
@@ -927,7 +951,7 @@ export function HomePageContent() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <span className="text-sm font-semibold text-slate-700">Total calls</span>
-                  <span className="text-lg font-bold text-slate-900">{todayCalls}</span>
+                  <span className="text-lg font-bold text-slate-900">{todayCalls ?? '—'}</span>
                 </div>
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <span className="text-sm font-semibold text-slate-700">

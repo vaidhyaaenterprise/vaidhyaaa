@@ -57,6 +57,7 @@ describe('Sarvam interaction usage', () => {
     orgId: 'org-test',
     workspaceId: 'workspace-test',
     deploymentId: 'deployment-test',
+    appId: 'app-test',
     start: new Date('2026-12-29T18:30:00.000Z'),
     end: new Date('2026-12-30T18:29:59.999Z'),
   };
@@ -89,12 +90,10 @@ describe('Sarvam interaction usage', () => {
         }),
       );
     const provider = new SarvamDeploymentProvider(environment({ sarvam_app_version: undefined }));
-    await expect(provider.getInteractionDurationSeconds(input)).resolves.toBeCloseTo(
-      59.06494331359863,
-    );
-    await expect(provider.getInteractionDurationSeconds(input)).resolves.toBeCloseTo(
-      59.06494331359863,
-    );
+    const totals = await provider.getInteractionUsage(input);
+    expect(totals).toMatchObject({ appId: 'app-test', callCount: 3 });
+    expect(totals.durationSeconds).toBeCloseTo(59.06494331359863);
+    await expect(provider.getInteractionUsage(input)).resolves.toEqual(totals);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     const first = new URL(fetchMock.mock.calls[0]![0]);
@@ -117,6 +116,27 @@ describe('Sarvam interaction usage', () => {
     });
   });
 
+  it('finds the agent app from the linked deployment before querying its analytics', async () => {
+    fetchMock
+      .mockResolvedValueOnce(Response.json({
+        deployment_id: input.deploymentId,
+        app_id: 'linked-app',
+      }))
+      .mockResolvedValueOnce(Response.json({
+        items: [interaction('call', 90)],
+        next_page_uri: '',
+      }));
+    await expect(
+      new SarvamDeploymentProvider(environment()).getInteractionUsage({ ...input, appId: null }),
+    ).resolves.toEqual({ appId: 'linked-app', callCount: 1, durationSeconds: 90 });
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      'https://apps.sarvam.ai/api/app-authoring/v1/orgs/org-test/workspaces/workspace-test/deployments/deployment-test',
+    );
+    expect(new URL(fetchMock.mock.calls[1]![0]).pathname).toBe(
+      '/api/analytics/v1/org-test/workspace-test/linked-app/interactions',
+    );
+  });
+
   it('uses a fresh request after the clinic day changes', async () => {
     fetchMock
       .mockResolvedValueOnce(
@@ -124,21 +144,23 @@ describe('Sarvam interaction usage', () => {
       )
       .mockResolvedValueOnce(Response.json({ items: [], next_page_uri: '' }));
     const provider = new SarvamDeploymentProvider(environment());
-    await expect(provider.getInteractionDurationSeconds(input)).resolves.toBe(1800);
+    await expect(provider.getInteractionUsage(input)).resolves.toMatchObject({
+      callCount: 1, durationSeconds: 1800,
+    });
     await expect(
-      provider.getInteractionDurationSeconds({
+      provider.getInteractionUsage({
         ...input,
         start: new Date('2026-12-30T18:30:00.000Z'),
         end: new Date('2026-12-31T18:29:59.999Z'),
       }),
-    ).resolves.toBe(0);
+    ).resolves.toMatchObject({ callCount: 0, durationSeconds: 0 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('rejects deployments outside the configured workspace before fetching', async () => {
     const provider = new SarvamDeploymentProvider(environment());
     await expect(
-      provider.getInteractionDurationSeconds({ ...input, workspaceId: 'other' }),
+      provider.getInteractionUsage({ ...input, workspaceId: 'other' }),
     ).rejects.toMatchObject({ code: 'PROVIDER_FAILURE' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -151,7 +173,7 @@ describe('Sarvam interaction usage', () => {
       }),
     );
     await expect(
-      new SarvamDeploymentProvider(environment()).getInteractionDurationSeconds(input),
+      new SarvamDeploymentProvider(environment()).getInteractionUsage(input),
     ).rejects.toThrow('Call usage is temporarily unavailable.');
   });
 });

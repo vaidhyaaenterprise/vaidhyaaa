@@ -7,12 +7,14 @@ import {
 } from '@vaidya/shared';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { ClinicAgentDeploymentService } from '../clinic-setup/clinic-agent-deployment.service';
 import { NotificationSchedulerService } from './notification-scheduler.service';
 
 @Controller('internal/jobs/notifications')
 export class NotificationSchedulerController {
   constructor(
     @Inject(NotificationSchedulerService) private readonly scheduler: NotificationSchedulerService,
+    @Inject(ClinicAgentDeploymentService) private readonly agentUsage: ClinicAgentDeploymentService,
   ) {}
 
   @Get()
@@ -27,10 +29,13 @@ export class NotificationSchedulerController {
     ) {
       throw new AppError('UNAUTHORIZED', 'A valid cron secret is required.');
     }
-    return this.scheduler.run().then((result) => ({
-      ...result,
-      reminderLeadHours: APPOINTMENT_REMINDER_HOURS,
-      dayBeforeReminderLeadHours: APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
-    }));
+    return this.scheduler
+      .run()
+      .finally(() => this.agentUsage.scheduleDueVoiceUsage())
+      .then((result) => ({
+        ...result,
+        reminderLeadHours: APPOINTMENT_REMINDER_HOURS,
+        dayBeforeReminderLeadHours: APPOINTMENT_DAY_BEFORE_REMINDER_HOURS,
+      }));
   }
 }

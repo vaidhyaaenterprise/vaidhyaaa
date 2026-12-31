@@ -73,7 +73,7 @@ export class ClinicSubscriptionController {
   @ClinicAdmin()
   @Header('Cache-Control', 'private, no-store')
   async getTodayVoiceUsage(@Param('clinicId') clinicId: string) {
-    const usage = await this.agentDeployment.syncVoiceUsage(clinicId);
+    const usage = await this.agentDeployment.getVoiceUsageSnapshot(clinicId);
     return { usage };
   }
 

@@ -328,7 +328,7 @@ function harness(enabled = false, initialDeployment?: SarvamDeploymentRow) {
     dbService as unknown as DatabaseService,
     provider as unknown as SarvamDeploymentProvider,
     {} as NotificationOutboxService,
-    { getTodayVoiceUsage: vi.fn().mockResolvedValue(null) } as unknown as ClinicSubscriptionService,
+    { refreshVoiceUsage: vi.fn().mockResolvedValue(null) } as unknown as ClinicSubscriptionService,
   );
   return { service, state, provider, calls, events, withTransaction, findClinicSubscription };
 }

@@ -18,7 +18,6 @@ import { RecordingCleanupService } from './recording-cleanup.service';
 import { TranscriptCleanupService } from './transcript-cleanup.service';
 import { AppointmentWhatsAppService } from './appointment-whatsapp.service';
 import { NotificationSchedulerService } from './notification-scheduler.service';
-import { NotificationSchedulerController } from './notification-scheduler.controller';
 import { NotificationPreferencesService } from './notification-preferences.service';
 import { NotificationPreferencesController } from './notification-preferences.controller';
 import { AppAnnouncementsService } from './app-announcements.service';
@@ -37,7 +36,6 @@ import { UserManagementEmailService } from './user-management-email.service';
   ],
   controllers: [
     EvolutionWebhookController,
-    NotificationSchedulerController,
     NotificationPreferencesController,
     AppAnnouncementsController,
   ],

@@ -9,6 +9,7 @@ import {
   or,
   sql,
   getTableColumns,
+  type SQLWrapper,
 } from 'drizzle-orm';
 
 import type { Database } from '../client';
@@ -574,7 +575,7 @@ export class PlatformRepository {
       .limit(1);
   }
 
-  private currentSubscriptionId(clinicId: string) {
+  private currentSubscriptionId(clinicId: string | SQLWrapper) {
     return this.db
       .select({ id: clinicSubscriptions.id })
       .from(clinicSubscriptions)
@@ -597,8 +598,18 @@ export class PlatformRepository {
         planKey: subscriptionPlans.planKey,
         planName: subscriptionPlans.name,
         includedVoiceMinutes: subscriptionPlans.includedVoiceMinutes,
+        timezone: clinics.timezone,
+        clinicActive: clinics.active,
+        clinicDeletedAt: clinics.deletedAt,
+        deployment: {
+          id: clinicAgentDeployments.deploymentId,
+          orgId: clinicAgentDeployments.orgId,
+          workspaceId: clinicAgentDeployments.workspaceId,
+        },
       })
       .from(clinicSubscriptions)
+      .innerJoin(clinics, eq(clinics.id, clinicSubscriptions.clinicId))
+      .leftJoin(clinicAgentDeployments, eq(clinicAgentDeployments.clinicId, clinics.id))
       .leftJoin(subscriptionPlans, eq(subscriptionPlans.id, clinicSubscriptions.subscriptionPlanId))
       .where(eq(clinicSubscriptions.id, this.currentSubscriptionId(clinicId)));
   }
@@ -619,11 +630,72 @@ export class PlatformRepository {
       .where(eq(clinicSubscriptions.id, this.currentSubscriptionId(clinicId)));
   }
 
+  listClinicsDueForAgentUsage(now: Date, limit: number) {
+    return this.db
+      .select({ clinicId: clinics.id })
+      .from(clinics)
+      .innerJoin(clinicAgentDeployments, eq(clinicAgentDeployments.clinicId, clinics.id))
+      .innerJoin(
+        clinicSubscriptions,
+        eq(clinicSubscriptions.id, this.currentSubscriptionId(clinics.id)),
+      )
+      .where(
+        and(
+          eq(clinics.active, true),
+          isNull(clinics.deletedAt),
+          isNotNull(clinicAgentDeployments.deploymentId),
+          or(
+            isNull(clinicSubscriptions.agentUsageSyncAfter),
+            lte(clinicSubscriptions.agentUsageSyncAfter, now),
+          ),
+        ),
+      )
+      .orderBy(sql`${clinicSubscriptions.agentUsageSyncAfter} ASC NULLS FIRST`, clinics.id)
+      .limit(limit);
+  }
+
+  private hasActiveVoiceDeployment(clinicId: string, deploymentId: string) {
+    return sql`exists (
+      select 1 from ${clinicAgentDeployments}
+      join ${clinics} on ${clinics.id} = ${clinicAgentDeployments.clinicId}
+      where ${clinicAgentDeployments.clinicId} = ${clinicId}
+        and ${clinicAgentDeployments.deploymentId} = ${deploymentId}
+        and ${clinics.active} = true and ${clinics.deletedAt} is null
+    )`;
+  }
+
+  claimDailyAgentUsageRefresh(input: {
+    clinicId: string;
+    subscriptionId: string;
+    deploymentId: string;
+    now: Date;
+    syncAfter: Date;
+  }) {
+    return this.db
+      .update(clinicSubscriptions)
+      .set({ agentUsageSyncAfter: input.syncAfter })
+      .where(
+        and(
+          eq(clinicSubscriptions.id, input.subscriptionId),
+          eq(clinicSubscriptions.id, this.currentSubscriptionId(input.clinicId)),
+          this.hasActiveVoiceDeployment(input.clinicId, input.deploymentId),
+          or(
+            isNull(clinicSubscriptions.agentUsageSyncAfter),
+            lte(clinicSubscriptions.agentUsageSyncAfter, input.now),
+          ),
+        ),
+      )
+      .returning({ id: clinicSubscriptions.id });
+  }
+
   saveDailyAgentUsage(input: {
     clinicId: string;
+    subscriptionId: string;
     deploymentId: string;
+    appId: string;
     date: string;
     minutes: number;
+    callCount: number;
     checkedAt: Date;
   }) {
     return this.db
@@ -635,22 +707,26 @@ export class PlatformRepository {
         then greatest(${clinicSubscriptions.currentAgentMinutes}, ${input.minutes})
         else ${input.minutes}
       end`,
+        currentAgentCallCount: sql<number>`case
+        when ${clinicSubscriptions.agentUsageOn} = ${input.date}
+          and ${clinicSubscriptions.agentUsageDeploymentId} = ${input.deploymentId}
+        then greatest(${clinicSubscriptions.currentAgentCallCount}, ${input.callCount})
+        else ${input.callCount}
+      end`,
         agentUsageOn: input.date,
         agentUsageDeploymentId: input.deploymentId,
+        agentUsageAppId: input.appId,
         agentUsageCheckedAt: input.checkedAt,
       })
       .where(
         and(
+          eq(clinicSubscriptions.id, input.subscriptionId),
           eq(clinicSubscriptions.id, this.currentSubscriptionId(input.clinicId)),
           or(
             isNull(clinicSubscriptions.agentUsageCheckedAt),
             lte(clinicSubscriptions.agentUsageCheckedAt, input.checkedAt),
           ),
-          sql`exists (
-        select 1 from ${clinicAgentDeployments}
-        where ${clinicAgentDeployments.clinicId} = ${input.clinicId}
-          and ${clinicAgentDeployments.deploymentId} = ${input.deploymentId}
-      )`,
+          this.hasActiveVoiceDeployment(input.clinicId, input.deploymentId),
         ),
       )
       .returning();

@@ -18,6 +18,7 @@ import {
   SarvamDeploymentProvider,
 } from '../../common/adapters/sarvam-deployment.provider';
 import { scheduleBackgroundWork } from '../../common/jobs/background-work';
+import { getApiLogger } from '../../common/logger/logger.service';
 import { DATABASE_CONNECTION } from '../database/database.module';
 import { NotificationOutboxService } from '../notification/notification-outbox.service';
 import { agentMinutesExhausted, ClinicSubscriptionService } from './clinic-subscription.service';
@@ -68,18 +69,47 @@ export class ClinicAgentDeploymentService {
     this.repos = createRepositories(connection.db);
   }
 
-  async syncVoiceUsage(clinicId: string, managedOnly = false) {
-    const usage = await this.subscriptions.getTodayVoiceUsage(clinicId, managedOnly);
-    if (usage?.agent_limit_reached) {
-      scheduleBackgroundWork(async () => {
-        try {
-          await this.apply(clinicId, false, {}, null);
-        } catch {
-          this.logger.warn('Could not pause a voice agent after it used its daily minutes.');
-        }
-      });
-    }
+  async getVoiceUsageSnapshot(clinicId: string) {
+    const { usage, refreshDue } = await this.subscriptions.getStoredVoiceUsage(clinicId);
+    if (refreshDue) scheduleBackgroundWork(() => this.syncVoiceUsage(clinicId));
     return usage;
+  }
+
+  async syncVoiceUsage(clinicId: string): Promise<void> {
+    let usage;
+    try {
+      usage = await this.subscriptions.refreshVoiceUsage(clinicId);
+    } catch (error) {
+      getApiLogger().warn('Clinic voice usage refresh failed', {
+        event: 'clinic_voice_usage_sync_failed',
+        clinic_id: clinicId,
+        reason: error instanceof AppError ? (error.details.reason ?? error.code) : 'internal_error',
+      });
+      return;
+    }
+    if (usage?.agent_limit_reached) {
+      try {
+        await this.apply(clinicId, false, {}, null);
+      } catch {
+        this.logger.warn('Could not pause a voice agent after it used its daily minutes.');
+      }
+    }
+  }
+
+  scheduleDueVoiceUsage(): void {
+    scheduleBackgroundWork(async () => {
+      try {
+        const deadline = Date.now() + 20_000;
+        const due = await this.repos.platform.listClinicsDueForAgentUsage(new Date(), 30);
+        for (let offset = 0; offset < due.length && Date.now() < deadline; offset += 2) {
+          await Promise.all(
+            due.slice(offset, offset + 2).map(({ clinicId }) => this.syncVoiceUsage(clinicId)),
+          );
+        }
+      } catch {
+        this.logger.warn('Could not check clinics due for a Sarvam usage refresh.');
+      }
+    });
   }
 
   async apply(
@@ -99,7 +129,7 @@ export class ClinicAgentDeploymentService {
           deployment?.deploymentId &&
           !agentMinutesExhausted(subscription, clinic.timezone, deployment.deploymentId)
         ) {
-          await this.subscriptions.getTodayVoiceUsage(clinicId, true);
+          await this.subscriptions.refreshVoiceUsage(clinicId, true);
         }
       }
     }

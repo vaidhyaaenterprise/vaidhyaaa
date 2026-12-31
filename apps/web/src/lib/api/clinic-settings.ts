@@ -1,12 +1,19 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api/client';
 
-import type { AgentNumberStatus, ClinicProfilePatchInput, ClinicProfileResponse } from '@vaidya/shared';
+import type {
+  AgentNumberStatus,
+  ClinicDailyVoiceUsageResponse,
+  ClinicProfilePatchInput,
+  ClinicProfileResponse,
+} from '@vaidya/shared';
 
 export type ClinicSettingsResponse = Partial<AgentNumberStatus> & {
   clinic_id: string;
   agent_enabled: boolean;
   agent_limit_reached?: boolean;
+  agent_usage?: ClinicDailyVoiceUsageResponse | null;
   booking_rules_confirmed?: boolean;
+  setup_completed_once?: boolean;
   answering_mode: string;
   fallback_phone: string | null;
   overflow_after_rings: number | null;
@@ -31,9 +38,13 @@ export function subscribeClinicSettings(listener: SettingsListener): () => void 
   };
 }
 
-export async function fetchClinicSettings(clinicId: string, signal?: AbortSignal) {
+export async function fetchClinicSettings(
+  clinicId: string,
+  signal?: AbortSignal,
+  includeAgentUsage = false,
+) {
   const data = await apiGet<{ settings: ClinicSettingsResponse }>(
-    `/v1/clinics/${clinicId}/settings`,
+    `/v1/clinics/${clinicId}/settings${includeAgentUsage ? '?include_agent_usage=true' : ''}`,
     signal,
   );
   return data.settings;
